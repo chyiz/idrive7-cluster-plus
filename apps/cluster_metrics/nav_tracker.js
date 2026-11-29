@@ -25,6 +25,7 @@ const {
     unionOf,
     distOf,
 } = require('./redline_nav');
+const { inferIconFromText, inferSeverityFromText } = require('./hud_alert_tracker');
 
 const STALE_MS = 6000;
 const QUERY_MS = 1000;
@@ -239,8 +240,143 @@ function decodeEvent(e) {
     return base;
 }
 
+const KNOWN_NON_ALERT_KINDS = {
+    intersection: true,
+    branch: true,
+    roundabout: true,
+    destinationManeuver: true,
+    passiveManeuver: true,
+    alongMainRoad: true,
+    laneGuiding: true,
+    laneChange: true,
+    pointOfInterest: true,
+    tunnel: true,
+    placeholderElement: true,
+    trafficFlowItem: true,
+    routeSegmentItem: true,
+    tollgate: true,
+    border: true,
+    vehicleTransportation: true,
+    speedLimitAssist: true,
+};
+
+const CURVE_DIR_NAMES = ['LEFT', 'RIGHT', 'LEFT_RIGHT', 'RIGHT_LEFT'];
+
+function decodeGuidanceAlert(e, sourceOverride) {
+    const u = unionOf(e);
+    if (!u || !isObj(u.body)) return null;
+    const k = u.kind;
+    const b = u.body;
+    const src = sourceOverride || 'guidance_event_list';
+    const d = distOf(b);
+    const mDist = d.dist ? metres(d) : null;
+    const inside = b.isInsideEvent === true;
+    const desc = decodeDescription(b, false);
+    const uid = b.uid !== undefined && b.uid !== null ? String(b.uid) : '';
+
+    if (k === 'speedCamera') {
+        const title = desc.road || 'SPEED CAMERA';
+        const near = inside || (mDist !== null && mDist <= 250);
+        return {
+            id: src + ':cam:' + (uid || title),
+            source: src,
+            icon: 'camera',
+            title,
+            subtitle: desc.road ? 'SPEED CAMERA' : '',
+            dist: d.dist || null,
+            unit: d.unit || null,
+            metres: mDist,
+            severity: near ? 'red' : 'amber',
+            inside,
+            priority: near ? 94 : 84,
+        };
+    }
+
+    if (k === 'speedSectionCamera') {
+        const avg = (typeof b.averageSpeed === 'number' && isFinite(b.averageSpeed) && b.averageSpeed > 0) ? Math.round(b.averageSpeed) : null;
+        const spdUnit = typeof b.speedUnit === 'string' && /MPH/i.test(b.speedUnit) ? 'mph' : (b.speedUnit === 1 ? 'mph' : 'km/h');
+        const sub = avg ? ('AVG ' + avg + ' ' + spdUnit) : (desc.road || '');
+        return {
+            id: src + ':seccam:' + (uid || sub),
+            source: src,
+            icon: 'camera',
+            title: 'AVG SPEED ZONE',
+            subtitle: sub,
+            dist: d.dist || null,
+            unit: d.unit || null,
+            metres: mDist,
+            severity: inside ? 'red' : 'amber',
+            inside,
+            priority: inside ? 92 : 86,
+        };
+    }
+
+    if (k === 'dangerousCurve') {
+        const rawDir = b.dangerousCurveDirection;
+        const dir = enumName(CURVE_DIR_NAMES, rawDir) || (typeof rawDir === 'string' ? rawDir.toUpperCase() : '');
+        let icon = 'curve_s';
+        let title = 'SHARP CURVE';
+        if (dir === 'LEFT') { icon = 'curve_left'; title = 'SHARP LEFT'; }
+        else if (dir === 'RIGHT') { icon = 'curve_right'; title = 'SHARP RIGHT'; }
+        else if (dir === 'LEFT_RIGHT' || dir === 'RIGHT_LEFT') { icon = 'curve_s'; title = 'WINDING ROAD'; }
+        const near = inside || (mDist !== null && mDist <= 200);
+        return {
+            id: src + ':curve:' + (uid || dir),
+            source: src,
+            icon,
+            title,
+            subtitle: desc.road || '',
+            dist: d.dist || null,
+            unit: d.unit || null,
+            metres: mDist,
+            severity: near ? 'red' : 'amber',
+            inside,
+            priority: near ? 91 : 84,
+        };
+    }
+
+    if (k === 'schoolZone') {
+        return {
+            id: src + ':school:' + (uid || desc.road),
+            source: src,
+            icon: 'school',
+            title: 'SCHOOL ZONE',
+            subtitle: desc.road || '',
+            dist: d.dist || null,
+            unit: d.unit || null,
+            metres: mDist,
+            severity: inside ? 'red' : 'amber',
+            inside,
+            priority: inside ? 90 : 85,
+        };
+    }
+
+    if (k === 'trafficEvent') {
+        const title = desc.road || 'TRAFFIC AHEAD';
+        const icon = inferIconFromText(title);
+        const severity = inferSeverityFromText(title, icon);
+        const delaySec = (typeof b.delay === 'number' && isFinite(b.delay) && b.delay >= 60) ? b.delay : 0;
+        const delayTxt = delaySec ? ('+' + Math.round(delaySec / 60) + ' min') : '';
+        return {
+            id: src + ':traffic:' + (uid || title),
+            source: src,
+            icon,
+            title,
+            subtitle: delayTxt,
+            dist: d.dist || null,
+            unit: d.unit || null,
+            metres: mDist,
+            severity,
+            inside,
+            priority: severity === 'red' ? 90 : 78,
+        };
+    }
+
+    return null;
+}
+
 function decodeEvents(reply) {
-    const out = { ok: false, error: null, events: [], raw: 0, uids: [] };
+    const out = { ok: false, error: null, events: [], alerts: [], unknownEvents: [], raw: 0, uids: [] };
     if (!isObj(reply)) { out.error = 'no reply'; return out; }
     const err = reply.GuidanceEventListError;
     if (err !== undefined && err !== 'NO_ERROR' && err !== 0) { out.error = String(err); return out; }
@@ -252,12 +388,30 @@ function decodeEvents(reply) {
     for (let i = 0; i < evs.length; i++) {
         const e = evs[i];
         const body = e && isObj(e.maneuver) ? e.maneuver : e;
-        const m = decodeEvent(body);
-        if (!m) continue;
         const u = unionOf(body);
-        const uid = u && u.body ? Number(u.body.uid) : NaN;
-        out.events.push(m);
-        out.uids.push(isFinite(uid) ? uid : null);
+        const a = decodeGuidanceAlert(body, 'guidance_event_list');
+        if (a) {
+            out.alerts.push(a);
+            continue;
+        }
+        if (u && u.kind && !KNOWN_NON_ALERT_KINDS[u.kind]) {
+            const d = isObj(u.body) ? distOf(u.body) : { dist: null, unit: null, uk: false };
+            const mDist = d.dist ? metres(d) : null;
+            out.unknownEvents.push({
+                kind: u.kind,
+                uid: u.body && u.body.uid !== undefined ? u.body.uid : null,
+                metres: mDist,
+                shouldYield: mDist === null || mDist <= 800,
+                raw: body,
+            });
+            continue;
+        }
+        const m = decodeEvent(body);
+        if (m) {
+            const uid = u && u.body ? Number(u.body.uid) : NaN;
+            out.events.push(m);
+            out.uids.push(isFinite(uid) ? uid : null);
+        }
     }
     if (out.events.length >= 2 && out.events[0].passive && !out.events[1].passive) {
         const d1 = metres(out.events[1]);
@@ -377,7 +531,7 @@ function decodeDart(v) {
 }
 
 function parseHudStatusText(txt) {
-    const out = { miniMapScene: false, stockGuidanceScene: false, hudSlots: '' };
+    const out = { miniMapScene: false, stockGuidanceScene: false, slot321Active: false, slot321Content: '', hudSlots: '' };
     if (!txt || typeof txt !== 'string') return out;
     const lines = txt.split(/\r?\n/);
     const slots = [];
@@ -397,6 +551,8 @@ function parseHudStatusText(txt) {
             const mapSt = parseInt(em[2], 10);
             const shortContent = contentHex.replace(/^0+/, '') || '0';
             shortEnts.push(shortContent + '@m' + mapSt);
+            const isGuidanceId = contentId === 0x01000200 || contentId === 0x01000201 ||
+                contentId === 0x01000210 || contentId === 0x01000211;
             if (contentId === 0x01000200 || contentId === 0x01000201) {
                 out.stockGuidanceScene = true;
                 if (mapSt >= 1 && mapSt <= 3 && (slotSt === 1 || slotSt === 2)) {
@@ -404,6 +560,10 @@ function parseHudStatusText(txt) {
                 }
             } else if (contentId === 0x01000210 || contentId === 0x01000211) {
                 out.stockGuidanceScene = true;
+            }
+            if (slotHex === '0x321' && contentId !== 0 && !isGuidanceId && (mapSt === 1 || mapSt === 2)) {
+                out.slot321Active = true;
+                out.slot321Content = '0x' + shortContent;
             }
         }
         slots.push(slotHex + ' s' + slotSt + ':' + (shortEnts.join(',') || 'empty'));
@@ -432,18 +592,38 @@ function decodeRenderedContent(rawContent) {
     const ct = enumName(RENDERED_CONTENT_TYPES, rawCt) || (typeof rawCt === 'string' && rawCt ? rawCt : 'NONE');
     const isMapType = ct === 'HIGH_GUIDING' || ct === 'JUNCTION_VIEW' || ct === 'CITY_HIGHWAY_MAP' || ct === 'TUNNEL' ||
         (ct !== 'NONE' && (sceneId === 0x01000200 || sceneId === 0x01000201));
+    const isNotifyType = ct !== 'NONE' && !isMapType;
     const assoc = isObj(vc.associatedEvent) ? decodeEvent(vc.associatedEvent) : null;
-    return { contentType: ct, ramsesSceneId: sceneId, isMapType, assoc };
+    const assocAlert = isObj(vc.associatedEvent) ? decodeGuidanceAlert(vc.associatedEvent, 'rendered_notify') : null;
+    return {
+        contentType: ct,
+        ramsesSceneId: sceneId,
+        isMapType,
+        isNotifyType,
+        assoc,
+        assocAlert,
+        raw: isNotifyType ? vc : null,
+    };
 }
 
-function eventQuery() {
+const BASE_EVENT_TYPES = ['INCLUDE_ACTIVE_MANEUVERS', 'INCLUDE_ALONG_MAIN_ROAD', 'INCLUDE_DESTINATIONS', 'INCLUDE_PASSIVE_MANEUVER_JCT'];
+const ALERT_EVENT_TYPES = BASE_EVENT_TYPES.concat([
+    'INCLUDE_TRAFFIC_EVENTS',
+    'INCLUDE_SPEED_CAMERA',
+    'INCLUDE_DANGEROUS_CURVES',
+    'INCLUDE_SCHOOL_ZONES',
+    'INCLUDE_ALERTS',
+]);
+
+function eventQuery(includeAlerts) {
+    const useAlerts = includeAlerts !== false;
     return {
         viewConfigs: [{
             viewport: {
                 startPoint: { anchorPoint: { standardReferencePoint: 'CCP' }, offsets: [] },
-                maxElementCount: 10,
+                maxElementCount: useAlerts ? 16 : 10,
                 endPoints: [],
-                includedTypes: ['INCLUDE_ACTIVE_MANEUVERS', 'INCLUDE_ALONG_MAIN_ROAD', 'INCLUDE_DESTINATIONS', 'INCLUDE_PASSIVE_MANEUVER_JCT'],
+                includedTypes: useAlerts ? ALERT_EVENT_TYPES : BASE_EVENT_TYPES,
             },
             options: [],
             minimumUpdateIntervalMs: 1000,
@@ -480,9 +660,19 @@ class NavTracker {
         this.hudViewSeen = false;
         this.hudRenderedMiniMap = false;
         this.hudRenderedReason = '';
+        this.hudRenderedNotify = null;
+        this.navAlerts = [];
+        this.navAlertsAt = -Infinity;
+        this.unknownEvents = [];
+        this.unknownEventsAt = -Infinity;
+        this.trafficAlert = null;
+        this.trafficAlertAt = -Infinity;
+        this._alertsQuerySupported = true;
         this.rawNextIntersection = null;
         this.lastStatusPoll = 0;
         this.dcsmMiniMap = false;
+        this.slot321Active = false;
+        this.slot321Content = '';
         this.hudSlots = '';
         this.wocHudShowing = false;
         this.lastErr = null;
@@ -550,10 +740,19 @@ class NavTracker {
         this.lanesMiniMapSince = 0;
         this.hudRenderedMiniMap = false;
         this.hudRenderedReason = '';
+        this.navAlerts = [];
+        this.navAlertsAt = -Infinity;
+        this.unknownEvents = [];
+        this.unknownEventsAt = -Infinity;
+        this.trafficAlert = null;
+        this.trafficAlertAt = -Infinity;
         const vkeys = Object.keys(this.viewStates);
         for (let i = 0; i < vkeys.length; i++) {
-            this.viewStates[vkeys[i]] = { contentType: 'NONE', ramsesSceneId: 0, isMapType: false };
+            const curSt = this.viewStates[vkeys[i]];
+            if (curSt && curSt.isNotifyType) continue;
+            this.viewStates[vkeys[i]] = { contentType: 'NONE', ramsesSceneId: 0, isMapType: false, isNotifyType: false };
         }
+        this._recomputeRenderedHud();
         this.route.resetAt = nowMs;
     }
 
@@ -572,6 +771,7 @@ class NavTracker {
         let seenHud = false;
         let mapOn = false;
         let reason = '';
+        let notify = null;
         const tKeys = Object.keys(this.viewTargets);
         for (let i = 0; i < tKeys.length; i++) {
             if (this.viewTargets[tKeys[i]] === 'HUD') seenHud = true;
@@ -585,11 +785,21 @@ class NavTracker {
             if (st && st.isMapType) {
                 mapOn = true;
                 reason = 'bmw_' + String(st.contentType || 'minimap').toLowerCase();
+            } else if (st && st.isNotifyType) {
+                notify = {
+                    active: true,
+                    viewId: vid,
+                    contentType: st.contentType,
+                    ramsesSceneId: st.ramsesSceneId,
+                    alert: st.assocAlert || null,
+                    raw: st.raw || null,
+                };
             }
         }
         this.hudViewSeen = seenHud;
         this.hudRenderedMiniMap = mapOn;
         this.hudRenderedReason = reason;
+        this.hudRenderedNotify = notify;
     }
 
     feedRenderedConfig(viewId, reply) {
@@ -701,6 +911,17 @@ class NavTracker {
             const ni = decodeNextIntersection(v);
             this.nextInt = ni;
             this.nextIntAt = now;
+        } else if (name === 'currentTrafficSituation') {
+            const nMsg = isObj(v) && typeof v.numberOfTrafficMessages === 'number' ? v.numberOfTrafficMessages : 0;
+            const te = isObj(v) && isObj(v.trafficEvent) ? v.trafficEvent : null;
+            if (nMsg > 0 && te) {
+                const wrapped = te.trafficEvent ? te : { trafficEvent: te };
+                this.trafficAlert = decodeGuidanceAlert(wrapped, 'guidance_traffic');
+                this.trafficAlertAt = now;
+            } else {
+                this.trafficAlert = null;
+                this.trafficAlertAt = now;
+            }
         }
 
         if (this.routeSure()) this.route.sureSeen = true;
@@ -735,6 +956,10 @@ class NavTracker {
             this.turn = null;
             this.turnAt = now;
         }
+        this.navAlerts = r.alerts || [];
+        this.navAlertsAt = now;
+        this.unknownEvents = r.unknownEvents || [];
+        this.unknownEventsAt = now;
         return r;
     }
 
@@ -773,9 +998,13 @@ class NavTracker {
             const crTxt = fs.readFileSync(this.crStatusPath, 'utf8');
             const parsed = parseHudStatusText(crTxt);
             this.dcsmMiniMap = parsed.miniMapScene;
+            this.slot321Active = parsed.slot321Active;
+            this.slot321Content = parsed.slot321Content;
             this.hudSlots = parsed.hudSlots;
         } catch (e) {
             this.dcsmMiniMap = false;
+            this.slot321Active = false;
+            this.slot321Content = '';
             this.hudSlots = '';
         }
         try {
@@ -839,6 +1068,13 @@ class NavTracker {
             else if (noTurnFallback) summary += ' -> YIELD (bmw_nav_fallback)';
         }
 
+        const freshAlerts = (nowMonoMs !== undefined || this.navAlertsAt > 0) && (mNow - this.navAlertsAt <= STALE_MS)
+            ? this.navAlerts.slice() : [];
+        if (this.trafficAlert && mNow - this.trafficAlertAt <= 15000) {
+            freshAlerts.push(this.trafficAlert);
+        }
+        const freshUnknowns = (mNow - this.unknownEventsAt <= STALE_MS) ? this.unknownEvents.slice() : [];
+
         return {
             routeActive,
             guide,
@@ -850,6 +1086,11 @@ class NavTracker {
             miniMapReason,
             noTurnFallback,
             hudViewSeen: this.hudViewSeen,
+            renderedNotify: this.hudRenderedNotify,
+            navAlerts: freshAlerts,
+            unknownEvents: freshUnknowns,
+            slot321Active: this.slot321Active,
+            slot321Content: this.slot321Content,
             wocHudShowing: this.wocHudShowing,
             hudSlots: this.hudSlots,
             rawNextIntersection: this.rawNextIntersection,
@@ -865,7 +1106,7 @@ class NavTracker {
                 name: 'guidance',
                 iface: 'de.bmw.infotainment.navigation.guiding.Guidance',
                 inst: 'Main_Instance',
-                fields: ['guidanceState', 'guidingProvider', 'conclusiveDart', 'currentLaneGuiding', 'nextIntersection'],
+                fields: ['guidanceState', 'guidingProvider', 'conclusiveDart', 'currentLaneGuiding', 'nextIntersection', 'currentTrafficSituation'],
             },
             {
                 name: 'phone',
@@ -987,13 +1228,16 @@ class NavTracker {
         let asking = false;
         const want = typeof wantedFn === 'function' ? wantedFn : () => true;
 
+        let lastIdleRcPoll = 0;
         const ask = () => {
             const now = mono();
-            if (this._stopped || !this.routing() || !want()) return;
-            if (rcProxy && !rcPolling && ctx.signals.call) {
+            if (this._stopped || !want()) return;
+            const isRouting = this.routing();
+            if (rcProxy && !rcPolling && ctx.signals.call && (isRouting || now - lastIdleRcPoll >= 2000)) {
                 const vIds = Object.keys(knownViewIds);
                 const hudIds = vIds.filter((id) => !queriedConfigs[id] || this._isHudView(id, this.viewStates[id]));
                 if (hudIds.length) {
+                    lastIdleRcPoll = now;
                     rcPolling = true;
                     Promise.all(hudIds.map((id) => {
                         if (!queriedConfigs[id]) { inspectViewId(id); return Promise.resolve(); }
@@ -1001,22 +1245,36 @@ class NavTracker {
                     })).then(() => { rcPolling = false; }, () => { rcPolling = false; });
                 }
             }
+            if (!isRouting) return;
             if (asking) return;
             if (!ctx.signals.proxy || !ctx.signals.call) return;
             if (callFails >= 2 && now - callFailedAt < CALL_BACKOFF_MS) return;
             if (!elProxy && now - proxyFailedAt < PROXY_RETRY_MS) return;
             asking = true;
             const askedAt = now;
+            const usedAlerts = this._alertsQuerySupported;
             Promise.resolve().then(() => {
                 if (elProxy) return elProxy;
                 return ctx.signals.proxy('de.bmw.infotainment.navigation.guiding.GuidanceEventList', 'Main_Instance')
                     .then((px) => { elProxy = px; return px; }, (err) => { proxyFailedAt = mono(); throw err; });
-            }).then((px) => ctx.signals.call(px, 'queryContent', eventQuery(), QUERY_TIMEOUT_MS))
+            }).then((px) => ctx.signals.call(px, 'queryContent', eventQuery(usedAlerts), QUERY_TIMEOUT_MS))
                 .then((reply) => {
                     callFails = 0;
-                    this.feedEvents(reply, mono(), askedAt);
+                    const res = this.feedEvents(reply, mono(), askedAt);
+                    if (usedAlerts && res && !res.ok && res.error && res.error !== 'no reply' && res.error !== 'no view') {
+                        this._alertsQuerySupported = false;
+                        if (log && typeof log.info === 'function') {
+                            log.info('nav: GuidanceEventList alert filters rejected (' + res.error + '); falling back to base maneuvers');
+                        }
+                    }
                 }).catch((err) => {
                     this.lastErr = String((err && err.message) || err).slice(0, 160);
+                    if (usedAlerts) {
+                        this._alertsQuerySupported = false;
+                        if (log && typeof log.info === 'function') {
+                            log.info('nav: GuidanceEventList alert query failed (' + this.lastErr + '); falling back to base maneuvers');
+                        }
+                    }
                     if (elProxy) {
                         callFailedAt = mono();
                         callFails++;
@@ -1054,6 +1312,7 @@ module.exports = {
     NavTracker,
     decodeDescription,
     decodeEvent,
+    decodeGuidanceAlert,
     decodeEvents,
     decodeLanes,
     decodeDart,
@@ -1061,5 +1320,6 @@ module.exports = {
     decodeRenderedContent,
     parseHudStatusText,
     parseWazeHudShowing,
+    eventQuery,
     metres,
 };

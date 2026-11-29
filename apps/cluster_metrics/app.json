@@ -2,7 +2,7 @@
   "id": "cluster_metrics",
   "title": "Cluster+",
   "description": "Stock+ instrument cluster & HUD overlay for BMW iDrive 7: live efficiency & power, active gear, cabin & powertrain temps, HV battery %, hydraulic brake & charging bars, Media/Trip/TPMS/Charging widgets, and HUD navigation",
-  "version": "0.9.3",
+  "version": "0.9.4",
   "autostart": true,
   "license": "GPL-3.0-only",
   "vendor": "chyiz",
@@ -97,13 +97,14 @@
       "VehicleCondition": "s"
     },
     "de.bmw.infotainment.navigation.guiding.Guidance": {
-      "_optional": "read BMW navigation route state, turns, lanes & intersection state for HUD navigation",
+      "_optional": "read BMW navigation route state, turns, lanes, traffic & intersection state for HUD navigation",
       "_instances": "Main_Instance",
       "guidanceState": "rs",
       "guidingProvider": "rs",
       "conclusiveDart": "rs",
       "currentLaneGuiding": "rs",
-      "nextIntersection": "rs"
+      "nextIntersection": "rs",
+      "currentTrafficSituation": "rs"
     },
     "de.bmw.infotainment.navigation.guiding.GuidanceEventList": {
       "_optional": "read turn-by-turn maneuvers for HUD navigation re-rendering",
@@ -166,7 +167,8 @@
       "statusKombiSelection": "rs",
       "statusDisplayElectricalPowerDistribution": "rs",
       "statusShowTimeDate": "rs",
-      "timeDateUTC": "rs"
+      "timeDateUTC": "rs",
+      "statusActiveCCMessage": "rs"
     },
     "com.harman.infotainment.systeminfrastructure.autotime.autotime.AutoTime": {
       "_optional": "head-unit local clock and timezone offset for charging finish time",
@@ -225,6 +227,49 @@
       "GapVehicleDrivingAhead": "s",
       "DataFrontVehicle": "s",
       "DataFrontVehicleExtended": "s"
+    },
+    "de.bmw.dass.DisplayForesight": {
+      "_optional": "road hazard foresight events (bumps, crossings, stop/yield signs) and takeover requests",
+      "displayForesight": "s"
+    },
+    "de.bmw.infotainment.navigation.traffic2.TrafficInformation2": {
+      "_optional": "BMW traffic and road hazard warning pop-ups for HUD alerts and auto-yield",
+      "_instances": "Main_Instance",
+      "_broadcasts": [
+        "warningPopup"
+      ]
+    },
+    "de.bmw.infotainment.navigation.traffic.TrafficInformation": {
+      "_optional": "BMW legacy traffic warning pop-ups for HUD alerts and auto-yield",
+      "_instances": "Main_Instance",
+      "_broadcasts": [
+        "tiDisplayPopup"
+      ]
+    },
+    "de.bmw.infotainment.navigation.trafficits.ITSTraffic": {
+      "_optional": "ITS traffic pop-up notifications for HUD auto-yield",
+      "_instances": "Main_Instance",
+      "_broadcasts": [
+        "popupMessage"
+      ]
+    },
+    "de.bmw.infotainment.navigation.foresight.connected.ConnectedForesight": {
+      "_optional": "connected road condition hazard broadcasts for HUD auto-yield and logging",
+      "_broadcasts": [
+        "backendDataRoadCondition"
+      ]
+    },
+    "de.bmw.infotainment.displaydata.DisplayDataServer2": {
+      "_optional": "active collision and pedestrian warning status so the HUD yields immediately",
+      "functionalLibraryData": "rs"
+    },
+    "de.bmw.infotainment.displaydataserver.DisplayDataServer": {
+      "_optional": "legacy active collision warning status fallback so the HUD yields immediately",
+      "functionalLibraryData": "rs"
+    },
+    "de.bmw.infotainment.connectivity.telephony.ConnectivityAggregator": {
+      "_optional": "incoming call state so the HUD yields cleanly to BMW's call card",
+      "aggregatedCallState": "rs"
     },
     "com.harman.infotainment.systemfunctions.tasu.tasu.InternalTasu": {
       "_optional": "read-only UDS telemetry (HV battery kW/SoC, DME fuel rate, 12V battery, IAT)",
@@ -384,6 +429,7 @@
       "repoLink": false,
       "settings": [
         "hudNavMode",
+        "hudNavAlerts",
         "hudHeadway",
         "hudLine1",
         "hudLine2",
@@ -417,6 +463,11 @@
           "tworow",
           "DIAG_NAV",
           "HUD Navigation & Mini-Map Detector"
+        ],
+        [
+          "tworow",
+          "DIAG_HUD_ALERTS",
+          "HUD Road Alerts & Auto-Yield Log"
         ],
         [
           "tworow",
@@ -550,6 +601,26 @@
         [
           "yield_route",
           "Hide HUD metrics during entire active route"
+        ]
+      ]
+    },
+    {
+      "key": "hudNavAlerts",
+      "label": "HUD road & hazard alerts",
+      "type": "choice",
+      "default": "show_and_yield",
+      "options": [
+        [
+          "show_and_yield",
+          "Show road alerts & yield for BMW warnings"
+        ],
+        [
+          "yield_only",
+          "Yield HUD to BMW for all road alerts"
+        ],
+        [
+          "off",
+          "Off (collision warnings still yield)"
         ]
       ]
     },

@@ -2993,6 +2993,347 @@ function inBox(x, y, box) {
         fs.unlinkSync(tmpWaze);
     });
 
+    /* 28. HUD Road/Nav Alerts, Unseen Alert Auto-Yield, JSONL Logging & Dynamic HUD Contend */
+    await test('HUD road/nav alert recreation, unseen-alert auto-yield, JSONL logging, and dynamic HUD contend', async () => {
+        const {
+            HudAlertTracker,
+            decodeDisplayForesight,
+            decodeWbkWarning,
+            decodeTrafficPopupArgs,
+            decodeConnectedRoadCondition,
+        } = require(path.join(APP_DIR, 'hud_alert_tracker'));
+        const {
+            NavTracker,
+            decodeEvents,
+            decodeRenderedContent,
+            parseHudStatusText,
+        } = require(path.join(APP_DIR, 'nav_tracker'));
+        const {
+            NW: HUD_NAV_W, NH: HUD_NAV_H, ROAD_W: HUD_ROAD_W, ROAD_H: HUD_ROAD_H,
+            drawHudAlertCard, drawHudAlertBanner,
+        } = require(path.join(APP_DIR, 'hud_nav_renderer'));
+
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-hud-alerts-'));
+        const logPath = path.join(tmpDir, 'hud-alerts.jsonl');
+        const tracker = new HudAlertTracker({ alertLogPath: logPath, maxLogBytes: 4096 });
+        const unitsUs = unitsMod.US_PRESET;
+        const unitsMetric = unitsMod.METRIC_PRESET;
+        let tNow = 100000;
+
+        // 1. GuidanceEventList: maneuvers stay in events[], alerts decode cleanly into alerts[], unseen union kinds into unknownEvents[]
+        const elReply = {
+            GuidanceEventListError: 'NO_ERROR',
+            viewContent: [{
+                eventsInView: [
+                    {
+                        intersection: {
+                            uid: 10,
+                            formattedDistance: { distance: '0.4', unit: 'MILE_US' },
+                            description: { elements: [{ text: 'El Camino Real' }] },
+                            direction: 'RIGHT',
+                        },
+                    },
+                    {
+                        speedCamera: {
+                            uid: 21,
+                            formattedDistance: { distance: '200', unit: 'METER' },
+                            description: { elements: [] },
+                        },
+                    },
+                    {
+                        dangerousCurve: {
+                            uid: 22,
+                            formattedDistance: { distance: '350', unit: 'METER' },
+                            dangerousCurveDirection: 'LEFT',
+                        },
+                    },
+                    {
+                        schoolZone: {
+                            uid: 23,
+                            formattedDistance: { distance: '3000', unit: 'METER' }, // beyond 800m horizon
+                        },
+                    },
+                    {
+                        brandNewHazardType: {
+                            uid: 99,
+                            formattedDistance: { distance: '300', unit: 'METER' },
+                            severityCode: 7,
+                        },
+                    },
+                ],
+            }],
+        };
+        const decEl = decodeEvents(elReply);
+        assert.strictEqual(decEl.ok, true);
+        assert.strictEqual(decEl.events.length, 1, 'only turn maneuver should land in events[]');
+        assert.strictEqual(decEl.alerts.length, 3, 'known alert kinds should land in alerts[]');
+        assert.strictEqual(decEl.alerts[0].icon, 'camera');
+        assert.strictEqual(decEl.alerts[0].severity, 'red', 'speedCamera <= 250m should be red');
+        assert.strictEqual(decEl.alerts[1].icon, 'curve_left');
+        assert.strictEqual(decEl.alerts[1].title, 'SHARP LEFT');
+        assert.strictEqual(decEl.unknownEvents.length, 1, 'unrecognized union kind must be captured in unknownEvents[]');
+        assert.strictEqual(decEl.unknownEvents[0].kind, 'brandNewHazardType');
+        assert.strictEqual(decEl.unknownEvents[0].shouldYield, true);
+
+        // 2. NavTracker: GuidanceRenderedContent NOTIFY works even when routeActive === false, and 0x321 slot is parsed
+        const nt = new NavTracker({ crStatusPath: path.join(tmpDir, 'cr-status.txt') });
+        nt.feedRenderedConfig('hud_view', { targetUI: 'HUD' });
+        nt.feedRenderedContent('hud_view', {
+            ramsesSceneId: 0x01000210,
+            type: { contentType: 'NOTIFY' },
+        }, 1000);
+        fs.writeFileSync(path.join(tmpDir, 'cr-status.txt'),
+            'slot 0x321 status 2: 0x01000600 class 0 map 1\nslot 0x323 status 1: 0x01000400 class 0 map 0\n');
+        const ntSnap = nt.snapshot(tNow, 1000);
+        assert.strictEqual(ntSnap.routeActive, false);
+        assert(ntSnap.renderedNotify && ntSnap.renderedNotify.active, 'NOTIFY must surface even with no active route');
+        assert.strictEqual(ntSnap.slot321Active, true, 'active 0x321 pop-up must be detected');
+        assert.strictEqual(ntSnap.slot321Content, '0x1000600');
+
+        // 3. Tracker yields for 0x321 pop-up & NOTIFY and logs both to hud-alerts.jsonl
+        const s321 = tracker.snapshot(tNow, { mode: 'show_and_yield', units: unitsUs, hudNav: ntSnap });
+        assert.strictEqual(s321.yieldHud, true);
+        assert.strictEqual(s321.yieldReason, 'hud_popup_0x321');
+        assert(tracker.stats.unseenLogged >= 2, '0x321 + NOTIFY must both be logged as unseen');
+
+        // Clear 0x321 & NOTIFY -> holds for 1.5s grace period, then clears cleanly
+        fs.writeFileSync(path.join(tmpDir, 'cr-status.txt'),
+            'slot 0x321 status 1: 0x0 class 0 map 0\nslot 0x323 status 2: 0x01000400 class 0 map 1\n');
+        nt.feedRenderedContent('hud_view', { ramsesSceneId: 0, type: { contentType: 'NONE' } }, 2000);
+        tNow += 1000;
+        const ntClear = nt.snapshot(tNow, 2000);
+        assert.strictEqual(tracker.snapshot(tNow, { mode: 'show_and_yield', units: unitsUs, hudNav: ntClear }).yieldHud, true, '0x321 grace period should hold 1.5s after clear');
+        tNow += 1600;
+        assert.strictEqual(tracker.snapshot(tNow, { mode: 'show_and_yield', units: unitsUs, hudNav: ntClear }).yieldHud, false);
+
+        // 4. DisplayForesight: SPEED_BUMB recreated, routine speed-limit ignored, unknown enum yields + logs
+        assert.strictEqual(decodeDisplayForesight({ dispForesightEvent: 'GESCHWINDIGKEITSBEGRENZUNG', dispSpeedForesightDistance: 200 }).kind, 'routine');
+        tracker.feedDisplayForesight({ dispForesightEvent: 'SPEED_BUMB', dispSpeedForesightDistance: 180 }, tNow);
+        const sBump = tracker.snapshot(tNow, { mode: 'show_and_yield', units: unitsMetric, hudNav: ntClear });
+        assert.strictEqual(sBump.yieldHud, false);
+        assert(sBump.activeAlert && sBump.activeAlert.icon === 'bump' && sBump.activeAlert.title === 'SPEED BUMP');
+        assert.strictEqual(sBump.activeAlert.dist, '200');
+        assert.strictEqual(sBump.activeAlert.unit, 'm');
+
+        // In yield_only mode, even recreatable alerts yield to BMW
+        const sBumpYieldOnly = tracker.snapshot(tNow, { mode: 'yield_only', units: unitsMetric, hudNav: ntClear });
+        assert.strictEqual(sBumpYieldOnly.yieldHud, true);
+        assert.strictEqual(sBumpYieldOnly.yieldReason, 'yield_alert_bump');
+
+        // Unknown DisplayForesight enum yields + logs
+        tracker.feedDisplayForesight({ dispForesightEvent: 99, dispSpeedForesightDistance: 250 }, tNow + 100);
+        const sUnkFs = tracker.snapshot(tNow + 100, { mode: 'show_and_yield', units: unitsMetric, hudNav: ntClear });
+        assert.strictEqual(sUnkFs.yieldHud, true);
+        assert.strictEqual(sUnkFs.yieldReason, 'unseen_foresight_num_99');
+        tracker.feedDisplayForesight({ dispForesightEvent: 'KEINE_ANZEIGE', dispSpeedForesightDistance: 65535 }, tNow + 200);
+
+        // 5. TrafficInformation2.warningPopup with text -> recreated as HUD alert card; DETOUR -> yields
+        const decPopup = decodeTrafficPopupArgs([true, 'INFO', {
+            eventName: 'Uneven road surface',
+            eventTextCause: 'Rough pavement ahead',
+            distanceToEvent: 320,
+            eventDelay: 0,
+        }], 'traffic_popup2');
+        assert.strictEqual(decPopup.action, 'render');
+        assert.strictEqual(decPopup.alert.icon, 'bump');
+        tracker.feedTrafficPopup('traffic_popup2', [true, 'INFO', {
+            eventName: 'Uneven road surface',
+            eventTextCause: 'Rough pavement ahead',
+            distanceToEvent: 320,
+            eventDelay: 0,
+        }], tNow + 300);
+        const sTi = tracker.snapshot(tNow + 300, { mode: 'show_and_yield', units: unitsUs, hudNav: ntClear });
+        assert.strictEqual(sTi.yieldHud, false);
+        assert(sTi.activeAlert && sTi.activeAlert.title === 'Uneven road surface' && sTi.activeAlert.icon === 'bump');
+        assert.strictEqual(sTi.activeAlert.unit, 'mi', '320m (~1050ft) should format cleanly in miles for US units');
+        tracker.feedTrafficPopup('traffic_popup2', [false], tNow + 400);
+
+        // 6. ConnectedForesight.backendDataRoadCondition (unseen numeric code) -> yields + logs raw payload
+        assert.strictEqual(decodeConnectedRoadCondition([{ backendDataRoadConditionEventtype: 15, backendDataRoadConditionDistance: 1023 }]).active, false);
+        tracker.feedConnectedRoadCondition([{
+            backendDataRoadConditionEventtype: 4,
+            backendDataRoadConditionUnit: 1,
+            backendDataRoadConditionEventnr: 1,
+            backendDataRoadConditionOccurProbability: 85,
+            backendDataRoadConditionDistance: 240,
+            backendDataRoadConditionLength: 120,
+            backendDataRoadConditionIndividualProperty1: 2,
+        }], tNow + 500);
+        const sRc = tracker.snapshot(tNow + 500, { mode: 'show_and_yield', units: unitsUs, hudNav: ntClear });
+        assert.strictEqual(sRc.yieldHud, true);
+        assert.strictEqual(sRc.yieldReason, 'unseen_road_condition_4');
+        tracker.feedConnectedRoadCondition([{ backendDataRoadConditionEventtype: 0, backendDataRoadConditionDistance: 1023 }], tNow + 600);
+
+        // 7. DisplayDataServer2 WBK active collision warning -> ALWAYS yields (even when mode='off') + 1.5s hold-off
+        assert.strictEqual(decodeWbkWarning({ warnBrakeCoordinator: { wbkMode: 'PRE_WARNING', wbkSym: 'CAR' } }).active, true);
+        tracker.feedWbk({ warnBrakeCoordinator: { wbkMode: 'CRITICAL_WARNING', wbkSym: 'CAR' } }, tNow + 700);
+        const sWbkOff = tracker.snapshot(tNow + 700, { mode: 'off', units: unitsUs, hudNav: ntClear });
+        assert.strictEqual(sWbkOff.yieldHud, true, 'WBK collision warning MUST yield even when hudNavAlerts=off');
+        assert.strictEqual(sWbkOff.safetyYield, true);
+        tracker.feedWbk({ warnBrakeCoordinator: { wbkMode: 'NO_WARNING', wbkSym: 'NO_WARNING' } }, tNow + 800);
+        assert.strictEqual(tracker.snapshot(tNow + 1500, { mode: 'show_and_yield', units: unitsUs, hudNav: ntClear }).yieldHud, true, 'WBK must hold off 1.5s after clear');
+        assert.strictEqual(tracker.snapshot(tNow + 2500, { mode: 'show_and_yield', units: unitsUs, hudNav: ntClear }).yieldHud, false);
+
+        // 8. Incoming phone call -> yields + 2s grace; Check Control -> passive observe only (never hides HUD)
+        tracker.feedCallState({ aggregatedCallState: 'INCOMING' }, tNow + 2600);
+        assert.strictEqual(tracker.snapshot(tNow + 2600, { mode: 'show_and_yield', units: unitsUs, hudNav: ntClear }).yieldReason, 'incoming_call');
+        tracker.feedCallState({ aggregatedCallState: 'ACTIVE' }, tNow + 3000);
+        assert.strictEqual(tracker.snapshot(tNow + 4000, { mode: 'show_and_yield', units: unitsUs, hudNav: ntClear }).yieldHud, true, '2s grace after ring ends');
+        assert.strictEqual(tracker.snapshot(tNow + 5200, { mode: 'show_and_yield', units: unitsUs, hudNav: ntClear }).yieldHud, false);
+        tracker.feedCheckControl({ numberDisplayControlCheckControlMessage: 164, displayControlCheckControlMessage: 1 }, tNow + 5300);
+        assert.strictEqual(tracker.snapshot(tNow + 5300, { mode: 'show_and_yield', units: unitsUs, hudNav: ntClear }).yieldHud, false, 'persistent CC must not hide HUD');
+
+        // 9. Verify JSONL log file contents & structure
+        const logLines = fs.readFileSync(logPath, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+        assert(logLines.length >= 6, 'expected >= 6 structured JSONL entries, got ' + logLines.length);
+        const rcEntry = logLines.find((e) => e.source === 'connected_road_condition');
+        assert(rcEntry && rcEntry.unseen === true && rcEntry.raw && rcEntry.raw.backendDataRoadConditionEventtype === 4,
+            'unseen road condition raw payload must be preserved in hud-alerts.jsonl');
+        const wbkEntry = logLines.find((e) => e.source === 'wbk_safety');
+        assert(wbkEntry && wbkEntry.action === 'yield', 'WBK safety yield must be logged');
+
+        // 10. Vector alert card & banner rendering + OverlayRenderer dynamic HUD contend & layout routing
+        const cardCv = new Canvas(HUD_NAV_W, HUD_NAV_H);
+        drawHudAlertCard(cardCv, { icon: 'bump', title: 'SPEED BUMP', subtitle: 'Rough pavement', dist: '200', unit: 'm', severity: 'amber' });
+        let cardPx = 0;
+        for (let i = 3; i < cardCv.d.length; i += 4) if (cardCv.d[i] > 180) cardPx++;
+        assert(cardPx > 1200, 'drawHudAlertCard must paint visible vector icon, title and distance, got ' + cardPx);
+
+        const banCv = new Canvas(HUD_ROAD_W, HUD_ROAD_H);
+        drawHudAlertBanner(banCv, { icon: 'camera', title: 'SPEED CAMERA', subtitle: '', dist: '250', unit: 'm', severity: 'red' });
+        let banPx = 0;
+        for (let i = 3; i < banCv.d.length; i += 4) if (banCv.d[i] > 180) banPx++;
+        assert(banPx > 400, 'drawHudAlertBanner must paint visible icon, title and distance, got ' + banPx);
+
+        // OverlayRenderer: dynamic contend + alert card when cruising + alert banner when navigating + full hide on yield
+        const setCalls = [];
+        class FakeCR {
+            constructor() { this.ready = true; this.targets = 'panel hud'; this._n = 0; }
+            on() {}
+            connect() {}
+            image(opts) { const id = ++this._n; setCalls.push({ op: 'image', id, opts }); return id; }
+            set(ref, patch) { setCalls.push({ op: 'set', ref, patch }); }
+            pixels() {}
+            close() {}
+        }
+        const rHud = new OverlayRenderer({ allowPanel: true, ClusterRender: FakeCR });
+        rHud.connect();
+        const baseModel = {
+            units: unitsUs,
+            profile: { vehicleType: 'phev', engineOn: false, mode: 'ev_drive', isEv: true, isCold: false, coldCeilingRpm: null, alert: null },
+            efficiency: { evKmPerKwh: 5.5, fuelLPer100km: null, isDfco: false },
+            telemetry: {
+                speedKmh: 65, rpm: 0, hvKw: 10, soc: 70, soc12: 88, stage: 'D', program: 'D', gear: 4, frictionG: 0,
+                hudNav: { routeActive: false, guide: 'NONE', show: null, hasLanes: false, miniMapActive: false, wocHudShowing: false },
+                hudAlerts: {
+                    yieldHud: false, safetyYield: false, yieldReason: '',
+                    activeAlert: { icon: 'bump', title: 'UNEVEN ROAD', subtitle: '', dist: '500', unit: 'ft', severity: 'amber' },
+                },
+            },
+        };
+
+        // Cruising with road alert -> contend=false, alert card in hud_nav, hud_road hidden
+        rHud.render(baseModel, { enabled: true, hudNavMode: 'own_nav_minimap' }, 10000);
+        assert.strictEqual(rHud.lastSummary.hudContend, false, 'cruising HUD must use contend: false');
+        assert.strictEqual(rHud.layers.hud_main.contend, false);
+        assert.strictEqual(rHud.lastSummary.showHudAlertCard, true);
+        assert.strictEqual(rHud.lastSummary.showHudAlertBanner, false);
+        assert.strictEqual(rHud.layers.hud_nav.visible, true);
+
+        // Active CarPlay route + road alert:
+        //   Phase 1 (0..2.5s, turn > 100m): briefly flashes full alert card in hud_nav while keeping hud_road intact
+        baseModel.telemetry.hudNav = {
+            routeActive: true, guide: 'CAR_PLAY', hasLanes: false, miniMapActive: false, wocHudShowing: false,
+            show: { kind: 'turn', dir: 'RIGHT', dist: '0.3', unit: 'mi', road: 'Main St', shields: [], exitBadge: null },
+        };
+        rHud.render(baseModel, { enabled: true, hudNavMode: 'own_nav_minimap' }, 10200);
+        assert.strictEqual(rHud.lastSummary.hudContend, true, 'CarPlay own-nav HUD must switch to contend: true');
+        assert.strictEqual(rHud.layers.hud_main.contend, true);
+        assert(setCalls.some((c) => c.op === 'set' && c.patch && c.patch.contend === true), 'cr.set must propagate contend: true');
+        assert.strictEqual(rHud.lastSummary.hudAlertFlashing, true, 'Phase 1 (0..2.5s) must flash full alert card');
+        assert.strictEqual(rHud.lastSummary.showHudAlertCard, true);
+        assert.strictEqual(rHud.lastSummary.showHudRoad, true, 'road banner must stay visible during flash');
+        assert.strictEqual(rHud.layers.hud_road.visible, true);
+        assert.strictEqual(rHud.layers.hud_nav.visible, true);
+
+        //   Phase 2 (>= 2.5s): restores turn arrow in hud_nav WITH compact alert pill seated at top of hud_nav while hud_road stays 100% exclusive to road name!
+        const roadBufPhase1 = Buffer.from(rHud.layers.hud_road.cv.d);
+        rHud.render(baseModel, { enabled: true, hudNavMode: 'own_nav_minimap' }, 12600);
+        assert.strictEqual(rHud.lastSummary.hudAlertFlashing, false, 'Phase 2 (>= 2.5s) must finish flash');
+        assert.strictEqual(rHud.lastSummary.showOwnHudNav, true, 'Phase 2 must restore turn-by-turn nav');
+        assert.strictEqual(rHud.lastSummary.showHudAlertCoexist, true, 'Phase 2 must seat alert pill inside hud_nav');
+        assert.strictEqual(rHud.lastSummary.showHudAlertCard, false);
+        assert.strictEqual(rHud.layers.hud_road.visible, true);
+        assert.strictEqual(rHud.layers.hud_nav.visible, true);
+        assert.strictEqual(Buffer.compare(roadBufPhase1, Buffer.from(rHud.layers.hud_road.cv.d)), 0,
+            'hud_road Row 1 must stay 100% exclusive to road name/shields (unchanged during Phase 2)');
+        let pillTopPx = 0;
+        const navCv = rHud.layers.hud_nav.cv;
+        for (let y = 2; y < 34; y++) {
+            for (let x = 6; x < navCv.w - 6; x++) {
+                if (navCv.d[(y * navCv.w + x) * 4 + 3] > 180) pillTopPx++;
+            }
+        }
+        assert(pillTopPx > 1200, 'Phase 2 hud_nav must draw compact alert pill in top strip (y=2..34), got ' + pillTopPx);
+
+        //   Phase 2 stacked 2-level lanes + then maneuver + alert pill renders cleanly
+        baseModel.telemetry.hudNav.hasLanes = true;
+        baseModel.telemetry.hudNav.hasStackedLanes = true;
+        baseModel.telemetry.hudNav.show = {
+            kind: 'branch', dir: 'HIGHWAY_OUT_RIGHT', geom: 'EXIT_RIGHT_TAKE_RIGHT',
+            dist: '0.4', unit: 'mi', road: 'North / Wolfe Rd', exitBadge: '12B',
+            shields: [{ kind: 'interstate', num: '280' }],
+            then: { kind: 'turn', dir: 'LEFT', gap: 180 },
+            lanes: {
+                lanes: [
+                    { follow: 'STRAIGHT_ON', follows: ['STRAIGHT_ON'], others: [], hi: true, info: 'NONE' },
+                    { follow: 'SLIGHT_RIGHT', follows: ['SLIGHT_RIGHT'], others: [], hi: true, info: 'NONE' },
+                ],
+                rec: 1,
+                markers: ['SOLID', 'DASHED', 'SOLID'],
+                next: {
+                    lanes: [
+                        { follow: 'LEFT', follows: ['LEFT'], others: [], hi: true, info: 'NONE' },
+                        { follow: 'NONE', follows: [], others: ['STRAIGHT_ON'], hi: false, info: 'NONE' },
+                    ],
+                    rec: 0,
+                    markers: ['SOLID', 'DASHED', 'SOLID'],
+                },
+            },
+        };
+        rHud.render(baseModel, { enabled: true, hudNavMode: 'own_nav_minimap' }, 12800);
+        assert.strictEqual(rHud.lastSummary.showHudAlertCoexist, true);
+        let stackedBotPx = 0;
+        for (let y = navCv.h - 56; y < navCv.h; y++) {
+            for (let x = 0; x < navCv.w; x++) {
+                if (navCv.d[(y * navCv.w + x) * 4 + 3] > 160) stackedBotPx++;
+            }
+        }
+        assert(stackedBotPx > 400, 'stacked lanes must render cleanly below scaled arrow + alert pill');
+
+        //   Imminent-turn safety guard (<= 100 m): new alert must skip flash takeover and go straight to coexist!
+        baseModel.telemetry.hudNav.show = { kind: 'turn', dir: 'RIGHT', dist: '80', unit: 'm', road: 'Oak Ave', shields: [], exitBadge: null };
+        baseModel.telemetry.hudAlerts = {
+            yieldHud: false, safetyYield: false, yieldReason: '',
+            activeAlert: { id: 'new_cam', icon: 'camera', title: 'SPEED CAMERA', subtitle: '', dist: '250', unit: 'm', severity: 'red' },
+        };
+        rHud.render(baseModel, { enabled: true, hudNavMode: 'own_nav_minimap' }, 13000);
+        assert.strictEqual(rHud.lastSummary.hudAlertFlashing, false, 'must NEVER flash over an imminent <= 100m turn');
+        assert.strictEqual(rHud.lastSummary.showOwnHudNav, true, 'imminent turn arrow must stay visible');
+        assert.strictEqual(rHud.lastSummary.showHudAlertCoexist, true, 'imminent turn shows alert pill together with road banner');
+
+        // Active safety/unseen yield -> ALL HUD layers hide and contend drops back to false
+        baseModel.telemetry.hudAlerts = { yieldHud: true, safetyYield: true, yieldReason: 'safety_wbk', activeAlert: null };
+        rHud.render(baseModel, { enabled: true, hudNavMode: 'own_nav_minimap' }, 13400);
+        assert.strictEqual(rHud.lastSummary.hudYieldedToAlert, true);
+        assert.strictEqual(rHud.lastSummary.hudContend, false);
+        assert.strictEqual(rHud.layers.hud_main.visible, false);
+        assert.strictEqual(rHud.layers.hud_road.visible, false);
+        assert.strictEqual(rHud.layers.hud_nav.visible, false);
+
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {

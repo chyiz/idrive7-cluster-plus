@@ -323,6 +323,10 @@ const SHIELD_BLUE = [29, 78, 216, 255];
 const SHIELD_GREEN = [21, 128, 61, 255];
 const SHIELD_WHITE = [244, 247, 251, 255];
 const SHIELD_INK = [15, 23, 42, 255];
+const ALERT_AMBER = [255, 179, 71, 255];
+const ALERT_RED = [239, 68, 68, 255];
+const ALERT_BG = [14, 18, 26, 232];
+const ALERT_INK = [246, 249, 253, 255];
 
 function textOutline(cv, str, x, y, size, col, opts) {
     const r = size >= 26 ? 2 : 1;
@@ -557,7 +561,8 @@ function drawHudNav(cv, m, opts) {
     const th = m.then || null;
     const thGap = (th && isNum(th.gap)) ? gapText(th.gap, unit, m.uk) : '';
 
-    const hideRoad = Boolean(o.hideRoad);
+    const coAlert = o.alert || null;
+    const hideRoad = Boolean(o.hideRoad || coAlert);
     const badge = !hideRoad && m.exitBadge ? foldAscii(m.exitBadge) : '';
     const roadS = !hideRoad && m.road ? foldAscii(m.road) : '';
     const roadSingleSz = nL ? 22 : 24;
@@ -566,8 +571,13 @@ function drawHudNav(cv, m, opts) {
     const line1Avail = maxRoadW - (badge ? badgeW + 8 : 0);
     const singleFits = Boolean(roadS) && cv.textWidth(roadS, roadSingleSz, ROPTS) <= line1Avail;
     const roadLines = !roadS ? [] : (singleFits ? [roadS] : wrapAscii(cv, roadS, roadWrapSz, line1Avail, ROPTS, 2));
-    const hasInlineHeader = Boolean(badge || roadLines.length > 0);
-    if (hasInlineHeader) {
+    const hasInlineHeader = Boolean(coAlert || badge || roadLines.length > 0);
+    if (coAlert) {
+        const pillMaxW = cv.w - 12;
+        const pw = measureHudAlertPill(cv, coAlert, pillMaxW);
+        const px = Math.max(6, Math.round((cv.w - pw) / 2));
+        drawHudAlertPill(cv, coAlert, px, 2, { pulseDim: Boolean(o.pulseDim), maxW: pillMaxW });
+    } else if (hasInlineHeader) {
         if (roadLines.length <= 1) {
             const txt = roadLines[0] || '';
             const tw = txt ? cv.textWidth(txt, roadSingleSz, ROPTS) : 0;
@@ -590,36 +600,36 @@ function drawHudNav(cv, m, opts) {
             ? m.lanes.anim : null;
         const stackedLayout = Boolean(nextRow || anim);
 
-        const topLaneCy = 152;
-        const botLaneCy = stackedLayout ? (cv.h - 34) : (cv.h - 38);
+        const topLaneCy = coAlert ? 156 : 152;
+        const botLaneCy = stackedLayout ? (coAlert ? (cv.h - 32) : (cv.h - 34)) : (cv.h - 38);
         const animSingleBlend = (anim && !nextRow)
             ? (1 - Math.pow(1 - Math.max(0, Math.min(1, (anim.t - 0.15) / 0.85)), 3))
             : 0;
-        const heroTop = hasInlineHeader ? 48 : 6;
+        const heroTop = coAlert ? 40 : (hasInlineHeader ? 48 : 6);
         const stackedHeroBot = topLaneCy - 18;
         const singleHeroBot = (cv.h - 38) - 30;
         const heroBot = stackedLayout
             ? Math.round(stackedHeroBot + (singleHeroBot - stackedHeroBot) * animSingleBlend)
             : singleHeroBot;
-        const arrowCx = 62;
+        const arrowCx = coAlert ? 56 : 62;
         const arrowCy = Math.round((heroTop + heroBot) / 2);
-        const stackedScale = hasInlineHeader ? 1.06 : 1.22;
-        const singleScale = hasInlineHeader ? 1.28 : 1.48;
+        const stackedScale = coAlert ? 0.94 : (hasInlineHeader ? 1.06 : 1.22);
+        const singleScale = coAlert ? 1.16 : (hasInlineHeader ? 1.28 : 1.48);
         const arrowScale = stackedLayout
             ? (stackedScale + (singleScale - stackedScale) * animSingleBlend)
             : singleScale;
         drawArrow(cv, m, arrowCx, arrowCy, arrowScale, col, dim);
 
-        const rx = 126;
+        const rx = coAlert ? 114 : 126;
         const rMax = cv.w - rx - 6;
         if (rawDist) {
-            let dSz = stackedLayout ? 44 : 48;
-            let uSz = stackedLayout ? 22 : 24;
+            let dSz = stackedLayout ? (coAlert ? 40 : 44) : (coAlert ? 44 : 48);
+            let uSz = stackedLayout ? (coAlert ? 20 : 22) : (coAlert ? 22 : 24);
             let uW = unit ? cv.textWidth(unit, uSz, UOPTS) : 0;
             let dW = cv.textWidth(rawDist, dSz, DOPTS);
             if (dW + (uW ? 6 + uW : 0) > rMax) {
-                dSz = stackedLayout ? 38 : 42;
-                uSz = stackedLayout ? 20 : 22;
+                dSz = stackedLayout ? 36 : 40;
+                uSz = stackedLayout ? 19 : 21;
                 uW = unit ? cv.textWidth(unit, uSz, UOPTS) : 0;
                 dW = cv.textWidth(rawDist, dSz, DOPTS);
             }
@@ -629,21 +639,21 @@ function drawHudNav(cv, m, opts) {
                 const drawnW = textOutline(cv, rawDist, rx, dy, dSz, col, DOPTS);
                 if (unit) textOutline(cv, unit, rx + drawnW + 6, dy - 2, uSz, unitCol, UOPTS);
             } else {
-                const dFit = fitAscii(cv, rawDist, 40, rMax, DOPTS);
+                const dFit = fitAscii(cv, rawDist, 38, rMax, DOPTS);
                 const dyTop = th ? (arrowCy - 16) : (arrowCy - 2);
-                textOutline(cv, dFit, rx, dyTop, 40, col, DOPTS);
-                if (unit) textOutline(cv, unit, rx, dyTop + 24, 21, unitCol, UOPTS);
+                textOutline(cv, dFit, rx, dyTop, 38, col, DOPTS);
+                if (unit) textOutline(cv, unit, rx, dyTop + 24, 20, unitCol, UOPTS);
             }
         }
 
         if (th) {
-            const ty = arrowCy + (stackedLayout ? 34 : 40);
-            const thenW = textOutline(cv, 'then', rx, ty, stackedLayout ? 18 : 19, unitCol, ROPTS);
+            const ty = arrowCy + (stackedLayout ? 30 : 36);
+            const thenW = textOutline(cv, 'then', rx, ty, stackedLayout ? 17 : 18, unitCol, ROPTS);
             const ax = rx + thenW + 20;
-            drawArrow(cv, th, ax, ty - 7, 0.42, col, dim);
+            drawArrow(cv, th, ax, ty - 7, 0.40, col, dim);
             if (thGap) {
-                const gFit = fitAscii(cv, thGap, stackedLayout ? 18 : 19, Math.max(24, cv.w - (ax + 18) - 4), ROPTS);
-                if (gFit) textOutline(cv, gFit, ax + 18, ty, stackedLayout ? 18 : 19, col, ROPTS);
+                const gFit = fitAscii(cv, thGap, stackedLayout ? 17 : 18, Math.max(24, cv.w - (ax + 18) - 4), ROPTS);
+                if (gFit) textOutline(cv, gFit, ax + 18, ty, stackedLayout ? 17 : 18, col, ROPTS);
             }
         }
 
@@ -721,20 +731,20 @@ function drawHudNav(cv, m, opts) {
             drawLanes(cv, m.lanes, lx, botLaneCy, lw, col, dim, ACCENT_BLUE);
         }
     } else {
-        const heroTop = hasInlineHeader ? 50 : 8;
+        const heroTop = coAlert ? 42 : (hasInlineHeader ? 50 : 8);
         const heroBot = botY - 46;
         const heroCy = Math.round((heroTop + heroBot) / 2);
         if (th) {
-            drawArrow(cv, m, 82, heroCy, hasInlineHeader ? 1.38 : 1.56, col, dim);
+            drawArrow(cv, m, 82, heroCy, coAlert ? 1.24 : (hasInlineHeader ? 1.38 : 1.56), col, dim);
             const tCx = 198;
             textOutline(cv, 'then', tCx, heroCy - 34, 20, unitCol, COPTS);
-            drawArrow(cv, th, tCx, heroCy + 2, 0.66, col, dim);
+            drawArrow(cv, th, tCx, heroCy + 2, 0.62, col, dim);
             if (thGap) {
                 const gFit = fitAscii(cv, thGap, 20, 118, ROPTS);
                 if (gFit) textOutline(cv, gFit, tCx, heroCy + 46, 20, col, COPTS);
             }
         } else {
-            drawArrow(cv, m, midX, heroCy, hasInlineHeader ? 1.48 : 1.72, col, dim);
+            drawArrow(cv, m, midX, heroCy, coAlert ? 1.32 : (hasInlineHeader ? 1.48 : 1.72), col, dim);
         }
 
         if (rawDist) {
@@ -787,18 +797,411 @@ function hudNavKey(m) {
     return [m.kind, m.dir, m.geom, m.exit, m.exitAngle, m.side, m.flag, m.stop, m.dist, m.unit, m.exitBadge, shieldsKey(m), m.road, L, T].join('|');
 }
 
+function drawWarningTriangle(cv, cx, cy, halfW, halfH, borderCol, inverted) {
+    const pad = Math.max(3, Math.round(halfW * 0.14));
+    const outer = inverted
+        ? [[cx - halfW - 2, cy - halfH - 1], [cx + halfW + 2, cy - halfH - 1], [cx, cy + halfH + 3]]
+        : [[cx, cy - halfH - 3], [cx + halfW + 2, cy + halfH + 1], [cx - halfW - 2, cy + halfH + 1]];
+    const frame = inverted
+        ? [[cx - halfW, cy - halfH], [cx + halfW, cy - halfH], [cx, cy + halfH]]
+        : [[cx, cy - halfH], [cx + halfW, cy + halfH], [cx - halfW, cy + halfH]];
+    const iw = Math.max(4, halfW - pad * 1.55);
+    const ihTop = Math.max(4, halfH - pad * 1.6);
+    const ihBot = Math.max(4, halfH - pad * 0.95);
+    const inner = inverted
+        ? [[cx - iw, cy - ihBot], [cx + iw, cy - ihBot], [cx, cy + ihTop]]
+        : [[cx, cy - ihTop], [cx + iw, cy + ihBot], [cx - iw, cy + ihBot]];
+    cv.triangle(outer, OUTLINE);
+    cv.triangle(frame, borderCol);
+    cv.triangle(inner, ALERT_BG);
+}
+
+/**
+ * Vector road/navigation warning glyph for HUD alert cards & banners.
+ * Pure Canvas primitives with crisp dark outline halos for windshield contrast.
+ */
+function drawHudAlertIcon(cv, icon, cx, cy, r, severity) {
+    const accent = severity === 'red' ? ALERT_RED : ALERT_AMBER;
+    const s = r / 42;
+
+    if (icon === 'stop') {
+        const k = r * 0.42;
+        const pts = (rad) => [
+            [cx - rad * 0.42, cy - rad], [cx + rad * 0.42, cy - rad],
+            [cx + rad, cy - rad * 0.42], [cx + rad, cy + rad * 0.42],
+            [cx + rad * 0.42, cy + rad], [cx - rad * 0.42, cy + rad],
+            [cx - rad, cy + rad * 0.42], [cx - rad, cy - rad * 0.42],
+        ];
+        cv.convex(pts(r + 2), OUTLINE);
+        cv.convex(pts(r), ALERT_RED);
+        cv.convex(pts(Math.max(4, r - Math.max(2, 3.5 * s))), ALERT_INK);
+        cv.convex(pts(Math.max(3, r - Math.max(4, 6.5 * s))), ALERT_RED);
+        if (r >= 24) {
+            textOutline(cv, 'STOP', cx, Math.round(cy + 8 * s), Math.max(12, Math.round(22 * s)), ALERT_INK, COPTS);
+        } else {
+            cv.fillRect(Math.round(cx - k), Math.round(cy - 2), Math.round(k * 2), 4, ALERT_INK);
+        }
+        return;
+    }
+
+    if (icon === 'yield') {
+        drawWarningTriangle(cv, cx, cy, r * 1.05, r * 0.92, ALERT_RED, true);
+        return;
+    }
+
+    if (icon === 'camera') {
+        const bw = Math.round(r * 1.65);
+        const bh = Math.round(r * 1.15);
+        const bx = Math.round(cx - bw / 2);
+        const by = Math.round(cy - bh / 2 + 4 * s);
+        const topW = Math.round(bw * 0.44);
+        const topH = Math.max(4, Math.round(bh * 0.28));
+        cv.roundRect(Math.round(cx - topW / 2) - 1, by - topH - 1, topW + 2, topH + 3, 4, OUTLINE);
+        cv.roundRect(Math.round(cx - topW / 2), by - topH, topW, topH + 2, 3, accent);
+        cv.roundRect(bx - 2, by - 2, bw + 4, bh + 4, Math.max(4, Math.round(9 * s)), OUTLINE);
+        cv.roundRect(bx, by, bw, bh, Math.max(3, Math.round(7 * s)), ALERT_BG);
+        cv.strokeRoundRect(bx + 1, by + 1, bw - 2, bh - 2, Math.max(3, Math.round(6 * s)), Math.max(2, 3.4 * s), accent);
+        const lr = Math.max(4, Math.round(bh * 0.34));
+        const ly = Math.round(by + bh / 2);
+        cv.circle(cx, ly, lr + Math.max(1.5, 2.5 * s), ALERT_INK);
+        cv.circle(cx, ly, Math.max(2, lr - Math.max(1.5, 2.5 * s)), ALERT_BG);
+        cv.circle(cx, ly, Math.max(1.5, Math.round(lr * 0.42)), accent);
+        cv.circle(Math.round(bx + bw - 9 * s), Math.round(by + 9 * s), Math.max(1.5, 3 * s), ALERT_RED);
+        return;
+    }
+
+    // Standard triangular European/BMW road warning sign
+    const hw = r * 1.12;
+    const hh = r * 0.95;
+    drawWarningTriangle(cv, cx, cy, hw, hh, accent, false);
+    const iy = cy + hh * 0.14;
+
+    if (icon === 'bump') {
+        // Double road-hump silhouette (uneven road / speed bump)
+        const base = iy + 18 * s;
+        const pts = [];
+        for (let i = 0; i <= 16; i++) {
+            const u = i / 16;
+            const px = cx - 22 * s + u * 44 * s;
+            let h = 0;
+            if (u >= 0.08 && u <= 0.47) h = Math.sin(((u - 0.08) / 0.39) * Math.PI) * 13 * s;
+            else if (u >= 0.53 && u <= 0.92) h = Math.sin(((u - 0.53) / 0.39) * Math.PI) * 13 * s;
+            pts.push([px, base - h]);
+        }
+        cv.polyline(pts, Math.max(2, 4.2 * s), ALERT_INK);
+        cv.fillRect(Math.round(cx - 22 * s), Math.round(base), Math.round(44 * s), Math.max(2, Math.round(3.5 * s)), ALERT_INK);
+        return;
+    }
+
+    if (icon === 'curve_left' || icon === 'curve_right' || icon === 'curve_s') {
+        const mir = icon === 'curve_left' ? -1 : 1;
+        const p = icon === 'curve_s'
+            ? [
+                [cx - 7 * s, iy + 22 * s],
+                [cx - 7 * s, iy + 8 * s],
+                [cx + 6 * s, iy - 1 * s],
+                [cx + 6 * s, iy - 12 * s],
+            ]
+            : [
+                [cx - 6 * mir * s, iy + 22 * s],
+                [cx - 6 * mir * s, iy - 3 * s],
+                [cx + 10 * mir * s, iy - 12 * s],
+            ];
+        cv.polyline(p, Math.max(2, 5.0 * s), ALERT_INK);
+        const tip = p[p.length - 1];
+        const prev = p[p.length - 2];
+        const dx = tip[0] - prev[0];
+        const dy = tip[1] - prev[1];
+        const len = Math.sqrt(dx * dx + dy * dy) || 1;
+        const ux = dx / len, uy = dy / len;
+        const hl = 9.5 * s, hwA = 7.2 * s;
+        cv.triangle([
+            [tip[0] + ux * 3.5 * s, tip[1] + uy * 3.5 * s],
+            [tip[0] - ux * hl - uy * hwA, tip[1] - uy * hl + ux * hwA],
+            [tip[0] - ux * hl + uy * hwA, tip[1] - uy * hl - ux * hwA],
+        ], ALERT_INK);
+        return;
+    }
+
+    if (icon === 'rail') {
+        const k = 12 * s;
+        const sw = Math.max(2, 4.5 * s);
+        cv.line(cx - k, iy - k * 0.65 + 7 * s, cx + k, iy + k * 0.65 + 7 * s, sw, ALERT_INK);
+        cv.line(cx + k, iy - k * 0.65 + 7 * s, cx - k, iy + k * 0.65 + 7 * s, sw, ALERT_INK);
+        return;
+    }
+
+    if (icon === 'school' || icon === 'pedestrian') {
+        // Simplified crisp pedestrian / school-crossing figure
+        cv.circle(cx, iy - 11 * s, Math.max(2, 4.5 * s), ALERT_INK);
+        const sw = Math.max(1.8, 3.8 * s);
+        cv.line(cx, iy - 6 * s, cx, iy + 9 * s, sw, ALERT_INK);
+        cv.line(cx - 9 * s, iy + 1 * s, cx + 9 * s, iy - 1 * s, sw, ALERT_INK);
+        cv.line(cx, iy + 9 * s, cx - 8 * s, iy + 21 * s, sw, ALERT_INK);
+        cv.line(cx, iy + 9 * s, cx + 8 * s, iy + 21 * s, sw, ALERT_INK);
+        return;
+    }
+
+    if (icon === 'slippery') {
+        // Compact car top + twin wavy skid marks
+        cv.roundRect(Math.round(cx - 12 * s), Math.round(iy - 11 * s), Math.round(24 * s), Math.round(12 * s), Math.max(2, Math.round(3 * s)), ALERT_INK);
+        const sw = Math.max(1.6, 3.2 * s);
+        cv.polyline([[cx - 7 * s, iy + 4 * s], [cx - 11 * s, iy + 11 * s], [cx - 5 * s, iy + 17 * s], [cx - 9 * s, iy + 23 * s]], sw, ALERT_INK);
+        cv.polyline([[cx + 7 * s, iy + 4 * s], [cx + 3 * s, iy + 11 * s], [cx + 9 * s, iy + 17 * s], [cx + 5 * s, iy + 23 * s]], sw, ALERT_INK);
+        return;
+    }
+
+    if (icon === 'roadwork') {
+        // Roadwork cone silhouette
+        cv.triangle([[cx, iy - 14 * s], [cx + 12 * s, iy + 18 * s], [cx - 12 * s, iy + 18 * s]], ALERT_INK);
+        cv.fillRect(Math.round(cx - 16 * s), Math.round(iy + 17 * s), Math.round(32 * s), Math.max(2, Math.round(4 * s)), ALERT_INK);
+        cv.fillRect(Math.round(cx - 7 * s), Math.round(iy + 1 * s), Math.round(14 * s), Math.max(2, Math.round(4 * s)), ALERT_BG);
+        return;
+    }
+
+    if (icon === 'toll') {
+        // Toll barrier arm + post
+        const sw = Math.max(2, 4.5 * s);
+        cv.fillRect(Math.round(cx - 17 * s), Math.round(iy - 4 * s), Math.max(3, Math.round(7 * s)), Math.round(24 * s), ALERT_INK);
+        cv.line(cx - 12 * s, iy + 2 * s, cx + 18 * s, iy - 10 * s, sw, ALERT_INK);
+        return;
+    }
+
+    // Default ('traffic', 'accident', 'hazard'): bold exclamation mark
+    const barW = Math.max(2, Math.round(6.5 * s));
+    const barH = Math.max(7, Math.round(22 * s));
+    cv.roundRect(Math.round(cx - barW / 2), Math.round(iy - 14 * s), barW, barH, Math.max(1, Math.round(barW / 2)), ALERT_INK);
+    cv.circle(cx, iy + 16 * s, Math.max(1.8, 3.8 * s), ALERT_INK);
+}
+
+function shortAlertLabel(alert) {
+    const raw = foldAscii((alert && alert.title) || '').toUpperCase().trim();
+    const ic = (alert && alert.icon) || '';
+    if (/SPEED\s+CAMERA/.test(raw)) return 'CAMERA';
+    if (/AVG\s+SPEED/.test(raw)) return 'AVG SPD';
+    if (/UNEVEN/.test(raw)) return 'UNEVEN';
+    if (/SPEED\s+BUMP|BUMP/.test(raw)) return 'BUMP';
+    if (/SCHOOL/.test(raw)) return 'SCHOOL';
+    if (/RAIL/.test(raw)) return 'RAIL';
+    if (/CROSSWALK/.test(raw)) return 'CROSSWALK';
+    if (/SLIPPERY/.test(raw)) return 'SLIPPERY';
+    if (/ACCIDENT|CRASH/.test(raw)) return 'ACCIDENT';
+    if (/ROADWORK|CONSTRUCTION/.test(raw)) return 'WORK';
+    if (/SHARP\s+LEFT/.test(raw)) return 'LEFT';
+    if (/SHARP\s+RIGHT/.test(raw)) return 'RIGHT';
+    if (/WINDING|CURVE/.test(raw)) return 'CURVE';
+    if (/TRAFFIC/.test(raw)) return 'TRAFFIC';
+    if (/TOLL/.test(raw)) return 'TOLL';
+    if (/STOP/.test(raw)) return 'STOP';
+    if (/YIELD/.test(raw)) return 'YIELD';
+    if (raw) return raw.length > 9 ? raw.slice(0, 9).trim() : raw;
+    return ic ? ic.toUpperCase().slice(0, 8) : 'ALERT';
+}
+
+function measureHudAlertPill(cv, alert, maxW) {
+    if (!alert) return 0;
+    const lim = isNum(maxW) ? maxW : 248;
+    const label = shortAlertLabel(alert);
+    const distStr = foldAscii(alert.dist || '');
+    const unitStr = foldAscii(alert.unit || '');
+    const distFull = distStr ? (unitStr ? (distStr + ' ' + unitStr) : distStr) : (alert.inside ? 'NOW' : '');
+    const iconSlot = 32;
+    const szLbl = 17;
+    const szDist = 17;
+    const distW = distFull ? cv.textWidth(distFull, szDist, ROPTS) : 0;
+    const midGap = (label && distFull) ? 8 : 0;
+    const maxLblW = Math.max(36, lim - iconSlot - 14 - distW - midGap);
+    const lblFit = fitAscii(cv, label, szLbl, maxLblW, ROPTS);
+    const lblW = lblFit ? cv.textWidth(lblFit, szLbl, ROPTS) : 0;
+    return Math.min(lim, Math.round(iconSlot + lblW + midGap + distW + 14));
+}
+
+/**
+ * Compact pill-style HUD road alert badge (height 32px) seated cleanly at the top of hud_nav
+ * while keeping Row 1 (hud_road) 100% exclusive to the road name & highway shields.
+ */
+function drawHudAlertPill(cv, alert, x, y, opts) {
+    if (!alert) return 0;
+    const o = opts || {};
+    const pulseDim = Boolean(o.pulseDim);
+    const maxW = isNum(o.maxW) ? o.maxW : 248;
+    const isRed = alert.severity === 'red';
+    const baseAccent = isRed ? ALERT_RED : ALERT_AMBER;
+    const accent = pulseDim ? withAlpha(baseAccent, 0.62) : baseAccent;
+    const white = [244, 247, 252, 255];
+
+    const label = shortAlertLabel(alert);
+    const distStr = foldAscii(alert.dist || '');
+    const unitStr = foldAscii(alert.unit || '');
+    const distFull = distStr ? (unitStr ? (distStr + ' ' + unitStr) : distStr) : (alert.inside ? 'NOW' : '');
+
+    const h = 32;
+    const iconSlot = 32;
+    const szLbl = 17;
+    const szDist = 17;
+    const distW = distFull ? cv.textWidth(distFull, szDist, ROPTS) : 0;
+    const midGap = (label && distFull) ? 8 : 0;
+    const maxLblW = Math.max(36, maxW - iconSlot - 14 - distW - midGap);
+    const lblFit = fitAscii(cv, label, szLbl, maxLblW, ROPTS);
+    const lblW = lblFit ? cv.textWidth(lblFit, szLbl, ROPTS) : 0;
+    const pw = Math.min(maxW, Math.round(iconSlot + lblW + midGap + distW + 14));
+
+    const fillCol = isRed
+        ? [pulseDim ? 40 : 62, 14, 18, 224]
+        : [pulseDim ? 40 : 58, pulseDim ? 30 : 42, 12, 224];
+    cv.roundRect(x - 1, y - 1, pw + 2, h + 2, 9, OUTLINE);
+    cv.roundRect(x, y, pw, h, 8, fillCol);
+    cv.strokeRoundRect(x + 1, y + 1, pw - 2, h - 2, 7, 1.8, accent);
+
+    drawHudAlertIcon(cv, alert.icon || 'hazard', x + 17, y + Math.round(h / 2), 11, alert.severity);
+    let tx = x + iconSlot + 2;
+    if (lblFit) {
+        const wDrawn = textOutline(cv, lblFit, tx, y + 22, szLbl, accent, ROPTS);
+        tx += wDrawn + midGap;
+    }
+    if (distFull) {
+        textOutline(cv, distFull, Math.round(tx), y + 22, szDist, white, ROPTS);
+    }
+    return pw;
+}
+
+/**
+ * Borderless right-side HUD Navigation / Road Alert Card (264x232 at HUD_NAV_BASE).
+ * Used when cruising without an active turn or during the brief 2.5s initial attention flash.
+ */
+function drawHudAlertCard(cv, alert, opts) {
+    cv.clear([0, 0, 0, 0]);
+    if (!alert) return false;
+    const o = opts || {};
+    const pulseDim = Boolean(o.pulseDim);
+    const midX = Math.round(cv.w / 2);
+    const isRed = alert.severity === 'red';
+    const baseCol = isRed ? ALERT_RED : ALERT_AMBER;
+    const col = pulseDim ? withAlpha(baseCol, 0.50) : baseCol;
+    const white = pulseDim ? [190, 198, 210, 235] : [242, 245, 250, 255];
+
+    const title = foldAscii(alert.title || 'ROAD ALERT').toUpperCase();
+    const sub = foldAscii(alert.subtitle || '');
+    const distStr = foldAscii(alert.dist || '');
+    const unitStr = foldAscii(alert.unit || '');
+    const hasDist = Boolean(distStr);
+
+    // Borderless hero vector warning sign (pulses smoothly during initial flash, zero outer box)
+    drawHudAlertIcon(cv, alert.icon || 'hazard', midX, 62, pulseDim ? 38 : 42, alert.severity);
+
+    // Bold title line (auto-fit across up to 248px)
+    const maxW = cv.w - 20;
+    let tSz = 24;
+    if (cv.textWidth(title, 24, ROPTS) > maxW) tSz = 21;
+    if (cv.textWidth(title, tSz, ROPTS) > maxW) tSz = 18;
+    const tFit = fitAscii(cv, title, tSz, maxW, ROPTS);
+    textOutline(cv, tFit, midX, 144, tSz, col, COPTS);
+
+    // Optional detail / delay line
+    if (sub) {
+        let sSz = 17;
+        if (cv.textWidth(sub, 17, ROPTS) > maxW) sSz = 15;
+        const sFit = fitAscii(cv, sub, sSz, maxW, ROPTS);
+        textOutline(cv, sFit, midX, 170, sSz, white, COPTS);
+    }
+
+    // Large distance countdown (or IN ZONE / AHEAD)
+    const distY = sub ? 216 : 206;
+    if (hasDist) {
+        let dSz = 42, uSz = 22;
+        let uW = unitStr ? cv.textWidth(unitStr, uSz, UOPTS) : 0;
+        let dFit = fitAscii(cv, distStr, dSz, maxW - (uW ? 7 + uW : 0), DOPTS);
+        let dW = cv.textWidth(dFit, dSz, DOPTS);
+        if (dW + (uW ? 7 + uW : 0) > maxW) {
+            dSz = 34; uSz = 19;
+            uW = unitStr ? cv.textWidth(unitStr, uSz, UOPTS) : 0;
+            dFit = fitAscii(cv, distStr, dSz, maxW - (uW ? 6 + uW : 0), DOPTS);
+            dW = cv.textWidth(dFit, dSz, DOPTS);
+        }
+        const totalW = dW + (uW ? 7 + uW : 0);
+        const dx = Math.max(6, Math.round((cv.w - totalW) / 2));
+        const drawnW = textOutline(cv, dFit, dx, distY, dSz, white, DOPTS);
+        if (unitStr) textOutline(cv, unitStr, dx + drawnW + 7, distY - 2, uSz, SOFT_BLUE, UOPTS);
+    } else if (alert.inside) {
+        textOutline(cv, 'IN ZONE', midX, distY - 4, 24, col, COPTS);
+    } else {
+        textOutline(cv, 'AHEAD', midX, distY - 4, 24, SOFT_BLUE, COPTS);
+    }
+    return true;
+}
+
+/**
+ * Compact full-width top-row HUD Alert Banner (544x38 at HUD_ROAD_BASE).
+ * Used when an active turn-by-turn maneuver has no street/shield banner of its own.
+ */
+function drawHudAlertBanner(cv, alert, opts) {
+    cv.clear([0, 0, 0, 0]);
+    if (!alert) return false;
+    const o = opts || {};
+    const pulseDim = Boolean(o.pulseDim);
+    const isRed = alert.severity === 'red';
+    const baseCol = isRed ? ALERT_RED : ALERT_AMBER;
+    const col = pulseDim ? withAlpha(baseCol, 0.58) : baseCol;
+    const white = [242, 245, 250, 255];
+
+    const title = foldAscii(alert.title || 'ROAD ALERT').toUpperCase();
+    const sub = foldAscii(alert.subtitle || '');
+    const distStr = foldAscii(alert.dist || '');
+    const unitStr = foldAscii(alert.unit || '');
+    const distFull = distStr ? (unitStr ? (distStr + ' ' + unitStr) : distStr) : (alert.inside ? 'IN ZONE' : '');
+
+    // Compact warning icon on the left
+    const iconX = 24;
+    drawHudAlertIcon(cv, alert.icon || 'hazard', iconX, 19, 15, alert.severity);
+
+    // Keep alert title + distance grouped cleanly together on the top row (never floating above the turn distance)
+    const tx = 48;
+    const distGap = distFull ? 16 : 0;
+    const distW = distFull ? cv.textWidth(distFull, 23, ROPTS) : 0;
+    const availW = Math.max(80, cv.w - tx - 8 - distW - distGap);
+    const fullLine = sub ? (title + '  ' + sub) : title;
+    let sz = 23;
+    let txt = fullLine;
+    if (cv.textWidth(txt, 23, ROPTS) > availW) {
+        if (cv.textWidth(title, 22, ROPTS) <= availW) {
+            sz = 21;
+            txt = fitAscii(cv, fullLine, sz, availW, ROPTS);
+        } else {
+            sz = 20;
+            txt = fitAscii(cv, title, sz, availW, ROPTS);
+        }
+    }
+    const titleW = textOutline(cv, txt, tx, 28, sz, col, ROPTS);
+    if (distFull) {
+        textOutline(cv, distFull, Math.round(tx + titleW + distGap), 28, 23, white, ROPTS);
+    }
+    return true;
+}
+
+function hudAlertKey(alert) {
+    if (!alert) return '';
+    return [alert.icon || '', alert.title || '', alert.subtitle || '', alert.dist || '', alert.unit || '', alert.severity || '', alert.inside ? '1' : '0'].join('|');
+}
+
 module.exports = {
     NW,
     NH,
     ROAD_W,
     ROAD_H,
     drawHudRoadBanner,
+    drawHudAlertIcon,
+    drawHudAlertPill,
+    measureHudAlertPill,
+    drawHudAlertCard,
+    drawHudAlertBanner,
+    shortAlertLabel,
     drawExitBadge,
     drawRoadShield,
     measureRoadShield,
     drawHudNav,
     hudRoadKey,
     hudNavKey,
+    hudAlertKey,
     foldAscii,
     shapeOf,
     roundaboutGeom,

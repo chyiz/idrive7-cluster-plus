@@ -34,15 +34,20 @@ const {
 } = require('./units');
 const {
     NW: HUD_NAV_W, NH: HUD_NAV_H, ROAD_W: HUD_ROAD_W, ROAD_H: HUD_ROAD_H,
-    drawHudNav, drawHudRoadBanner, hudNavKey, hudRoadKey,
+    drawHudNav, drawHudRoadBanner, drawHudAlertCard, drawHudAlertBanner,
+    hudNavKey, hudRoadKey, hudAlertKey,
 } = require('./hud_nav_renderer');
 const { buildStockBackdrop } = require('./image_decode');
 const { COVER_SIDE, paginateTitle, resolveRightWidgetPage } = require('./media_tracker');
 const { computeIceBatteryCharge } = require('./signals');
+const { metres: navMetres } = require('./nav_tracker');
 
 const DEFAULT_CONF_DIR = '/var/opt/cluster-render';
 const DEFAULT_WAZE_STATUS = '/run/waze-on-cluster/status.json';
 const ICE_CHARGE_MAX_KW = 15.0;
+const HUD_ALERT_FLASH_MS = 2500;
+const HUD_ALERT_PULSE_MS = 400;
+const HUD_TURN_IMMINENT_M = 100;
 const BOLT_ROWS = [
     [4, 3], [3, 4], [3, 3], [2, 4], [1, 4],
     [0, 8], [0, 8],
@@ -531,6 +536,8 @@ class OverlayRenderer {
         this._activeAlertKey = '';
         this._alertBcBase = 0;
         this._alertDismissed = false;
+        this._hudNavAlertId = '';
+        this._hudNavAlertFirstMs = 0;
         this._iceChgState = {};
         this.lastSummary = {};
     }
@@ -566,13 +573,24 @@ class OverlayRenderer {
     }
 
     _ensureLayer(name, opts) {
+        const desiredContend = opts.contend !== undefined ? Boolean(opts.contend) : true;
         const existing = this.layers[name];
         if (existing) {
+            const patch = {};
+            let dirty = false;
             if (existing.rect.x !== opts.x || existing.rect.y !== opts.y) {
                 existing.rect.x = opts.x;
                 existing.rect.y = opts.y;
-                if (this.cr) this.cr.set(existing.ref, { x: opts.x, y: opts.y });
+                patch.x = opts.x;
+                patch.y = opts.y;
+                dirty = true;
             }
+            if (opts.contend !== undefined && existing.contend !== desiredContend) {
+                existing.contend = desiredContend;
+                patch.contend = desiredContend;
+                dirty = true;
+            }
+            if (dirty && this.cr) this.cr.set(existing.ref, patch);
             return existing;
         }
         if (!this.cr) return null;
@@ -587,7 +605,7 @@ class OverlayRenderer {
             iw: opts.w,
             ih: opts.h,
             visible: opts.visible !== false,
-            contend: opts.contend !== undefined ? opts.contend : true,
+            contend: desiredContend,
         });
         if (!ref) return null;
         const entry = {
@@ -597,6 +615,7 @@ class OverlayRenderer {
             cv: new Canvas(opts.w, opts.h),
             prevBuf: null,
             visible: opts.visible !== false,
+            contend: desiredContend,
         };
         this.layers[name] = entry;
         return entry;
@@ -698,18 +717,23 @@ class OverlayRenderer {
             }
         }
 
-        // HUD navigation re-rendering & intersection mini-map auto-yield:
+        // HUD navigation re-rendering, intersection mini-map auto-yield & road/safety alert auto-yield:
         const hudNavMode = s.hudNavMode || 'own_nav_minimap';
         const hn = t.hudNav || null;
+        const ha = t.hudAlerts || null;
         const wocHudOn = Boolean(hn && hn.wocHudShowing);
         const miniMapOn = Boolean(hn && hn.miniMapActive);
         const fallbackNavOn = Boolean(hn && hn.noTurnFallback);
         const routeOn = Boolean((hn && hn.routeActive) || t.navRouteActive);
         const lanesOn = Boolean((hn && hn.hasLanes) || t.navHasLanes);
+        const hudYieldedToAlert = Boolean(ha && ha.yieldHud);
 
         let hudYieldedToNav = false;
         let hudYieldReason = '';
-        if (hudNavMode === 'yield_route') {
+        if (hudYieldedToAlert) {
+            hudYieldedToNav = true;
+            hudYieldReason = ha.yieldReason || 'hud_alert';
+        } else if (hudNavMode === 'yield_route') {
             hudYieldedToNav = routeOn || wocHudOn;
             hudYieldReason = wocHudOn ? 'waze_hud' : (routeOn ? 'route' : '');
         } else if (!wocHudOn && hudNavMode === 'own_nav_minimap') {
@@ -720,15 +744,54 @@ class OverlayRenderer {
             hudYieldReason = miniMapOn ? (hn.miniMapReason || 'minimap') : (lanesOn ? 'lanes' : (fallbackNavOn ? 'bmw_nav_fallback' : ''));
         }
         const showHud = wantHud && !hudYieldedToNav;
-        const showOwnHudNav = showHud && !wocHudOn && hudNavMode !== 'yield_route' && hudNavMode !== 'keep' &&
+        const hasNavTurn = showHud && !wocHudOn && hudNavMode !== 'yield_route' && hudNavMode !== 'keep' &&
             Boolean(hn && hn.show);
-        // Full-width top-row street, highway shield & exit badge banner when active maneuver has any road/shield/exit
-        const showHudRoad = Boolean(showOwnHudNav && hn && hn.show && (
+        const hasRoadInfo = Boolean(hasNavTurn && hn && hn.show && (
             (hn.show.road && hn.show.road.length > 0) ||
             (hn.show.exitBadge && hn.show.exitBadge.length > 0) ||
             (Array.isArray(hn.show.shields) && hn.show.shields.length > 0)
         ));
+        const hudNavAlert = (showHud && !wocHudOn && ha && ha.activeAlert) ? ha.activeAlert : null;
+
+        // Track onset of each distinct HUD road/nav alert for the 2.5s initial attention flash
+        const alertIdentity = hudNavAlert
+            ? String(hudNavAlert.id || ((hudNavAlert.icon || '') + '|' + (hudNavAlert.title || '')))
+            : '';
+        if (!alertIdentity) {
+            this._hudNavAlertId = '';
+            this._hudNavAlertFirstMs = 0;
+        } else if (alertIdentity !== this._hudNavAlertId) {
+            this._hudNavAlertId = alertIdentity;
+            this._hudNavAlertFirstMs = now;
+        }
+        const alertAgeMs = alertIdentity ? Math.max(0, now - this._hudNavAlertFirstMs) : 0;
+        const alertInFlash = Boolean(hudNavAlert && alertAgeMs < HUD_ALERT_FLASH_MS);
+        const alertPulseDim = Boolean(alertInFlash && (Math.floor(alertAgeMs / HUD_ALERT_PULSE_MS) % 2 === 1));
+
+        // Never flash over an imminent non-straight turn (<= 100 m) right at the intersection
+        const nextTurnM = hasNavTurn ? navMetres(hn.show) : null;
+        const turnImminent = Boolean(
+            hasNavTurn && hn.show.dir !== 'STRAIGHT_ON' &&
+            typeof nextTurnM === 'number' && isFinite(nextTurnM) && nextTurnM <= HUD_TURN_IMMINENT_M
+        );
+        const hudAlertFlashing = Boolean(hudNavAlert && hasNavTurn && alertInFlash && !turnImminent);
+
+        // Two-phase HUD alert presentation during active navigation:
+        //   - Row 1 (hud_road) stays 100% exclusive to the road name, exit badge & highway shields.
+        //   - Phase 1 (0..2.5s, turn > 100m): briefly flash the borderless full alert card in hud_nav.
+        //   - Phase 2 (after 2.5s, or imminent <= 100m turn): restore turn+lanes in hud_nav with compact
+        //     alert pill seated at the top of hud_nav and scaled-down turn arrow below it.
+        const showOwnHudNav = Boolean(hasNavTurn && !hudAlertFlashing);
+        const showHudAlertCard = Boolean(hudNavAlert && (!hasNavTurn || hudAlertFlashing));
+        const showHudAlertCoexist = Boolean(hudNavAlert && showOwnHudNav);
+        const showHudAlertBanner = false;
+        const showHudRoad = Boolean(hasRoadInfo);
+        const showHudTopRow = Boolean(showHudRoad);
         const wocHudOverlay = Boolean(showHud && wocHudOn);
+        // Only contend on HUD slot 0x323 when intentionally overriding projected (CarPlay/Android Auto) turn cards;
+        // otherwise keep contend=false so cluster-render steps aside cleanly for any stock HMI card parked in 0x323.
+        const isProjectedRoute = Boolean(routeOn && hn && (hn.guide === 'CAR_PLAY' || hn.guide === 'ANDROID_AUTO'));
+        const hudContend = Boolean(showHud && !wocHudOn && isProjectedRoute && hudNavMode !== 'yield_route');
 
         const hx = clamp(Number(s.hudNudgeX) || 0, -40, 40);
         const hy = clamp(Number(s.hudNudgeY) || 0, -40, 40);
@@ -900,7 +963,8 @@ class OverlayRenderer {
             isParked, isCharging, showBrakeRail, brakeHold,
             belowSpeedLine1, belowSpeedLine2, showBelowSpeed,
             iceChargeActive, iceChargeKw, iceChargeLit,
-            panelAllowed, showHud, showOwnHudNav, showHudRoad, showHudHeadway, hudHeadwayMode,
+            panelAllowed, showHud, showOwnHudNav, showHudRoad, showHudTopRow, showHudHeadway, hudHeadwayMode,
+            showHudAlertCard, showHudAlertBanner, showHudAlertCoexist, hudAlertFlashing, hudNavAlert, hudContend, hudYieldedToAlert,
             showHvSocGauge, showCabinTemp,
             wocHudOverlay, hudYieldedToNav, hudYieldReason,
             showFallbackMap: showMapOverlay, showMapOverlay, clusterSlotMode,
@@ -1114,14 +1178,15 @@ class OverlayRenderer {
             PANEL_ALL_LAYERS.forEach((n) => this._setVisible(n, false));
         }
 
-        // 2a. HUD FULL-WIDTH TOP-ROW ROAD + HIGHWAY EXIT BADGE BANNER (544x38 at x=132..676, y=100..138)
+        // 2a. HUD FULL-WIDTH TOP-ROW ROAD BANNER (544x38 at x=132..676, y=100..138 — exclusively for road/shields/exit)
         const hudTopY = clamp(HUD_BASE.y + hy, 100, 102);
-        if (showHudRoad) {
+        if (showHudTopRow) {
             const roadX = clamp(HUD_ROAD_BASE.x + hx, 120, 680 - HUD_ROAD_W);
             const lHudRoad = this._ensureOrLocal('hud_road', {
-                target: 'hud', klass: 'overlay', x: roadX, y: hudTopY, w: HUD_ROAD_W, h: HUD_ROAD_H, visible: true, z: 14,
+                target: 'hud', klass: 'overlay', contend: hudContend,
+                x: roadX, y: hudTopY, w: HUD_ROAD_W, h: HUD_ROAD_H, visible: true, z: 14,
             });
-            const rk = hudRoadKey(hn.show);
+            const rk = 'R:' + hudRoadKey(hn.show);
             if (rk !== this.lastHudRoadKey || !lHudRoad.prevBuf) {
                 drawHudRoadBanner(lHudRoad.cv, hn.show);
                 this.lastHudRoadKey = rk;
@@ -1135,7 +1200,8 @@ class OverlayRenderer {
         // 2b. HUD TELEMETRY LAYER (268x100 at y=100..200 <= 202 ACC; uniform non-jumping layout below hud_road & strictly left of hud_headway)
         const hudX = clamp(HUD_BASE.x + hx, 120, 140);
         const lHud = this._ensureOrLocal('hud_main', {
-            target: 'hud', klass: 'overlay', x: hudX, y: hudTopY, w: HUD_BASE.w, h: HUD_BASE.h, visible: showHud, z: 12,
+            target: 'hud', klass: 'overlay', contend: hudContend,
+            x: hudX, y: hudTopY, w: HUD_BASE.w, h: HUD_BASE.h, visible: showHud, z: 12,
         });
         if (showHud) {
             this._paintHud(
@@ -1144,7 +1210,7 @@ class OverlayRenderer {
                 hero, heroCol, heroUnitCol, subText, subCol, subBolt,
                 gearDisplay !== 'off' ? dGearText : '',
                 t, profile, units, fg, brakeLit, brakeHold, activeAlert,
-                showHudRoad, showHudHeadway, iceChargeKw
+                showHudTopRow, showHudHeadway, iceChargeKw
             );
             this._setVisible('hud_main', true);
             this._upload('hud_main');
@@ -1158,7 +1224,8 @@ class OverlayRenderer {
             const hwMinY = hudTopY + HUD_ROAD_H + 1;
             const hwY = clamp(HUD_HEADWAY_BASE.y + hy, hwMinY, 201 - HUD_HEADWAY_BASE.h);
             const lHudHw = this._ensureOrLocal('hud_headway', {
-                target: 'hud', klass: 'overlay', x: hwX, y: hwY, w: HUD_HEADWAY_BASE.w, h: HUD_HEADWAY_BASE.h, visible: true, z: 13,
+                target: 'hud', klass: 'overlay', contend: hudContend,
+                x: hwX, y: hwY, w: HUD_HEADWAY_BASE.w, h: HUD_HEADWAY_BASE.h, visible: true, z: 13,
             });
             this._paintHudHeadway(lHudHw.cv, t.leadVehicle, units, hudHeadwayMode);
             this._setVisible('hud_headway', true);
@@ -1167,17 +1234,29 @@ class OverlayRenderer {
             this._setVisible('hud_headway', false);
         }
 
-        // 2c. HUD NAVIGATION LAYER (264x232 right-side slot x=412..676, y=140..372 below road banner; yields for mini-map)
-        if (showOwnHudNav) {
+        // 2c. HUD RIGHT-SIDE NAVIGATION OR ROAD-ALERT CARD (264x232 at x=412..676, y=140..372)
+        if (showOwnHudNav || showHudAlertCard) {
             const navX = clamp(HUD_NAV_BASE.x + hx, 406, 680 - HUD_NAV_W);
-            const baseNavY = showHudRoad ? HUD_NAV_BASE.y : 116;
-            const navY = clamp(baseNavY + hy, showHudRoad ? (hudTopY + HUD_ROAD_H + 1) : 100, 380 - HUD_NAV_H);
+            const baseNavY = showHudTopRow ? HUD_NAV_BASE.y : 116;
+            const navY = clamp(baseNavY + hy, showHudTopRow ? (hudTopY + HUD_ROAD_H + 1) : 100, 380 - HUD_NAV_H);
             const lHudNav = this._ensureOrLocal('hud_nav', {
-                target: 'hud', klass: 'overlay', x: navX, y: navY, w: HUD_NAV_W, h: HUD_NAV_H, visible: true, z: 13,
+                target: 'hud', klass: 'overlay', contend: hudContend,
+                x: navX, y: navY, w: HUD_NAV_W, h: HUD_NAV_H, visible: true, z: 13,
             });
-            const nk = hudNavKey(hn.show) + '|hr=' + (showHudRoad ? 1 : 0);
+            const nk = showHudAlertCard
+                ? ('A:' + hudAlertKey(hudNavAlert) + '|f=' + (alertInFlash ? 1 : 0) + '|p=' + (alertPulseDim ? 1 : 0))
+                : ('N:' + hudNavKey(hn.show) + '|hr=' + (showHudTopRow ? 1 : 0) +
+                    (showHudAlertCoexist ? ('|ca=' + hudAlertKey(hudNavAlert) + '|p=' + (alertPulseDim ? 1 : 0)) : ''));
             if (nk !== this.lastHudNavKey || !lHudNav.prevBuf) {
-                drawHudNav(lHudNav.cv, hn.show, { hideRoad: showHudRoad });
+                if (showHudAlertCard) {
+                    drawHudAlertCard(lHudNav.cv, hudNavAlert, { flashing: alertInFlash, pulseDim: alertPulseDim });
+                } else {
+                    drawHudNav(lHudNav.cv, hn.show, {
+                        hideRoad: showHudTopRow,
+                        alert: showHudAlertCoexist ? hudNavAlert : null,
+                        pulseDim: showHudAlertCoexist && alertPulseDim,
+                    });
+                }
                 this.lastHudNavKey = nk;
             }
             this._setVisible('hud_nav', true);
@@ -1258,6 +1337,7 @@ class OverlayRenderer {
 
     _ensureOrLocal(name, opts) {
         if (this.cr) return this._ensureLayer(name, opts);
+        const desiredContend = opts.contend !== undefined ? Boolean(opts.contend) : true;
         if (!this.layers[name]) {
             this.layers[name] = {
                 ref: Object.keys(this.layers).length + 1,
@@ -1266,10 +1346,12 @@ class OverlayRenderer {
                 cv: new Canvas(opts.w, opts.h),
                 prevBuf: null,
                 visible: opts.visible !== false,
+                contend: desiredContend,
             };
         } else {
             this.layers[name].rect.x = opts.x;
             this.layers[name].rect.y = opts.y;
+            if (opts.contend !== undefined) this.layers[name].contend = desiredContend;
         }
         return this.layers[name];
     }
@@ -2084,6 +2166,8 @@ class OverlayRenderer {
         this.lastHudNavKey = '';
         this.lastHudRoadKey = '';
         this.lastRightWidgetKey = '';
+        this._hudNavAlertId = '';
+        this._hudNavAlertFirstMs = 0;
         this._iceChgState = {};
         this.layers = {};
     }

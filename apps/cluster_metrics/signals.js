@@ -17,6 +17,7 @@ const { DidReader } = require('./kit/dids');
 const { decodeCarUnits, resolveUnits } = require('./units');
 const { NavTracker } = require('./nav_tracker');
 const { MediaTracker } = require('./media_tracker');
+const { HudAlertTracker } = require('./hud_alert_tracker');
 
 const IPC_STALE_MS = 3000;
 const IPC_DIR_DEFAULT = '/dev/shm/cluster-info';
@@ -1501,6 +1502,13 @@ class SignalHub {
         this.navTracker = new NavTracker(this.opts);
         this.mediaTracker = new MediaTracker();
         this.leadTracker = new LeadVehicleTracker();
+        this.hudAlertTracker = new HudAlertTracker({
+            log: this.log,
+            dataDir: this.opts.dataDir || (ctx && ctx.dataDir),
+            alertLogPath: this.opts.alertLogPath,
+            maxLogBytes: this.opts.maxAlertLogBytes,
+            disableFileLog: this.opts.disableFileLog,
+        });
         this.live = { tpms: {}, brakeRestVal: null, rawBraking: null };
         this.hvacState = createHvacState();
         this.chargingRaw = { _shorePowerSince: 0 };
@@ -1520,6 +1528,7 @@ class SignalHub {
         this._dynSubs = Object.create(null);
         this._mediaActive = false;
         this._navActive = false;
+        this._hudAlertsActive = false;
         this._demand = {
             gapAhead: true, climate: true, media: true, nav: true,
             brakeUds: true, hvUds: true, v12Uds: true, gbxUds: true, iatUds: true,
@@ -1925,6 +1934,9 @@ class SignalHub {
         });
 
         watch('de.bmw.infotainment.KombiIF', {
+            statusActiveCCMessage: (v) => {
+                if (this.hudAlertTracker) this.hudAlertTracker.feedCheckControl(v, Date.now());
+            },
             statusRangeTankStatus: (v) => {
                 if (v && typeof v.range === 'number' && v.range < 4095) this.live.frangeKm = v.range;
                 if (v && typeof v.mileageKilometre === 'number' && v.mileageKilometre < 16777215) {
@@ -2152,7 +2164,8 @@ class SignalHub {
         const wantGapAhead = (enabled && wantHud && ((s.hudHeadway || 'full') !== 'off' || anyHudHeadway)) || forceAll;
         const wantClimate = (enabled && wantPanel && s.cabinTempDisplay !== false) || forceAll;
         const wantMedia = (enabled && wantPanel && (s.widgetMedia !== false || s.widgetTrip !== false)) || forceAll;
-        const wantNav = (enabled && wantHud && (s.hudNavMode || 'own_nav_minimap') !== 'yield_route') || forceAll;
+        const wantNav = (enabled && wantHud) || forceAll;
+        const wantHudAlerts = (enabled && wantHud) || forceAll;
 
         const crMode = s.cornerRightDisplay || 'auto';
         const clMode = s.cornerLeftDisplay || 'oil_cool';
@@ -2166,6 +2179,7 @@ class SignalHub {
             climate: wantClimate,
             media: wantMedia,
             nav: wantNav,
+            hudAlerts: wantHudAlerts,
             effReason: wantIceReason,
             brakeUds: (enabled && ((wantCluster && (s.brakeIndicator || 'bar_num') !== 'off') || (wantHud && anyHudBrake))) || forceAll,
             hvUds: (enabled && veh !== 'ice') || forceAll,
@@ -2262,6 +2276,14 @@ class SignalHub {
             this.navTracker.stop();
         }
 
+        if (wantHudAlerts && !this._hudAlertsActive) {
+            this._hudAlertsActive = true;
+            this.hudAlertTracker.start(this.ctx, this.log);
+        } else if (!wantHudAlerts && this._hudAlertsActive) {
+            this._hudAlertsActive = false;
+            this.hudAlertTracker.stop();
+        }
+
         if (wantMedia && !this._mediaActive) {
             this._mediaActive = true;
             this.mediaTracker.start(this.ctx, this.log, { skipStalk: true });
@@ -2281,6 +2303,7 @@ class SignalHub {
             effReason: Boolean(this._dynSubs.effReason),
             media: this._mediaActive,
             nav: this._navActive,
+            hudAlerts: this._hudAlertsActive,
             brakeUds: Boolean(this._demand.brakeUds),
             hvUds: Boolean(this._demand.hvUds),
         };
@@ -3043,6 +3066,12 @@ class SignalHub {
         });
 
         const hudNav = this.navTracker.snapshot(now);
+        const hudAlertsMode = (this.ctx && this.ctx.settings && this.ctx.settings.values && this.ctx.settings.values.hudNavAlerts) || 'show_and_yield';
+        const hudAlerts = this.hudAlertTracker.snapshot(now, {
+            mode: hudAlertsMode,
+            units: this.resolvedUnits(),
+            hudNav,
+        });
         const navRouteActive = hudNav.routeActive;
         const navHasLanes = hudNav.hasLanes;
         const localClockOffsetMin = (typeof l.carClockOffsetMin === 'number' && isFinite(l.carClockOffsetMin))
@@ -3109,6 +3138,7 @@ class SignalHub {
             opModeHybrid: l.opModeHybrid !== undefined ? l.opModeHybrid : null,
             iceStartReason: l.iceStartReason || null,
             hudNav,
+            hudAlerts,
             navRouteActive,
             navHasLanes,
             media: this.mediaTracker.snapshot(now, false),
@@ -3148,8 +3178,10 @@ class SignalHub {
             this.probe.timer = null;
         }
         this.navTracker.stop();
+        this.hudAlertTracker.stop();
         this.mediaTracker.stop();
         this._navActive = false;
+        this._hudAlertsActive = false;
         this._mediaActive = false;
         const dynKeys = Object.keys(this._dynSubs);
         for (let i = 0; i < dynKeys.length; i++) {
