@@ -2761,7 +2761,8 @@ class SignalHub {
         const wantGapAhead = (enabled && wantHud && ((s.hudHeadway || 'full') !== 'off' || anyHudHeadway)) || forceAll;
         const wantClimate = (enabled && wantPanel && s.cabinTempDisplay !== false) || forceAll;
         const wantMedia = (enabled && wantPanel && (s.widgetMedia !== false || s.widgetTrip !== false)) || forceAll;
-        const wantConsumption = (enabled && wantPanel && (s.widgetConsumption !== false || s.widgetEfficiency !== false)) || forceAll;
+        const effEnabled = s.widgetEfficiency !== undefined ? (s.widgetEfficiency !== false) : (s.widgetConsumption !== false);
+        const wantConsumption = (enabled && wantPanel && effEnabled) || forceAll;
         const wantPerformance = (enabled && wantPanel && (s.widgetPerformance !== false || s.widgetThermals === true || s.widgetBrakes === true)) || forceAll;
         const wantNav = (enabled && wantHud) || forceAll;
         const wantHudAlerts = (enabled && wantHud) || forceAll;
@@ -2774,7 +2775,7 @@ class SignalHub {
         const wantElecAlerts = !legacyMute && s.alertElectrical !== false;
         const wantThermAlerts = !legacyMute && s.alertThermals !== false;
         const veh = s.vehicle || 'auto';
-        const wantIceReason = (enabled && veh !== 'ice' && ((s.widgetEfficiency === true && wantPanel) || (s.iceChargeBar !== false &&
+        const wantIceReason = (enabled && veh !== 'ice' && (wantConsumption || (s.iceChargeBar !== false &&
             ((wantCluster && (s.brakeIndicator || 'bar_num') !== 'off') || (wantHud && anyHudBrake))))) || forceAll;
         const wantSailing = (enabled && (wantConsumption || wantPerformance)) || forceAll;
 

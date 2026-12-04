@@ -2789,10 +2789,12 @@ function inBox(x, y, box) {
                 return Promise.resolve({ shutdown() { closed = true; }, get closed() { return closed; } });
             },
         };
-        hub.syncDemand({ enabled: true, vehicle: 'phev', iceChargeBar: true }, {});
+        hub.syncDemand({ enabled: true, vehicle: 'phev', iceChargeBar: true, widgetConsumption: false }, {});
         assert.strictEqual(hub.activeWatchers().effReason, true, 'effReason must watch when iceChargeBar is enabled on PHEV');
-        hub.syncDemand({ enabled: true, vehicle: 'phev', iceChargeBar: false }, {});
-        assert.strictEqual(hub.activeWatchers().effReason, false, 'effReason must tear down when iceChargeBar is disabled');
+        hub.syncDemand({ enabled: true, vehicle: 'phev', iceChargeBar: false, widgetConsumption: true }, {});
+        assert.strictEqual(hub.activeWatchers().effReason, true, 'effReason must stay active while Efficiency widget is enabled on PHEV');
+        hub.syncDemand({ enabled: true, vehicle: 'phev', iceChargeBar: false, widgetConsumption: false }, {});
+        assert.strictEqual(hub.activeWatchers().effReason, false, 'effReason must tear down when iceChargeBar and Efficiency widget are both disabled');
         hub.stop();
 
         // 4. OverlayRenderer Option D visual rendering, layout isolation & 0ms brake priority
@@ -3573,7 +3575,7 @@ function inBox(x, y, box) {
     /* 29. Per-Domain Right-Wing Alert Widgets, Force-Enable on Active Alert & Tier-1 Zero-Cost Alerts */
     await test('Per-domain alert widgets (Tires/Thermals/Electrical/Brakes), force-enable on alert & Tier-1 zero-cost alerts', () => {
         const { VehicleProfile, detectAnomalies, createAlertState } = require(path.join(APP_DIR, 'vehicle_profile'));
-        const { OverlayRenderer } = require(path.join(APP_DIR, 'overlay_renderer'));
+        const { OverlayRenderer, formatEfficiencyStatus } = require(path.join(APP_DIR, 'overlay_renderer'));
         const { resolveRightWidgetPage } = require(path.join(APP_DIR, 'media_tracker'));
         const unitsUs = unitsMod.US_PRESET;
 
@@ -3735,7 +3737,7 @@ function inBox(x, y, box) {
     /* 30. Powertrain-Aware Stock Consumption Gauge Widget & ResetLogic3 Car Status Range Selection */
     await test('Powertrain-aware consumption widget (ResetLogic3 Car Status ranges, EV/Fuel auto-switch & chevron gauge)', () => {
         const { decodeResetLogicData, bcEvToKmPerKwh, decodeResetOption } = require(path.join(APP_DIR, 'signals'));
-        const { OverlayRenderer } = require(path.join(APP_DIR, 'overlay_renderer'));
+        const { OverlayRenderer, formatEfficiencyStatus } = require(path.join(APP_DIR, 'overlay_renderer'));
         const { resolveRightWidgetPage } = require(path.join(APP_DIR, 'media_tracker'));
 
         // 1. app.json default & all 5 Car Status range options decode cleanly
@@ -3792,6 +3794,13 @@ function inBox(x, y, box) {
         const cSet = { enabled: true, widgetMedia: true, widgetConsumption: true, widgetTrip: true };
         assert.strictEqual(resolveRightWidgetPage(cSet, { active: true, bcStep: 1 }, false, 0, {}), 'consumption');
 
+        // Verify plain-English frameless hybrid/eco status line across Sailing, Regen %, ICE start reasons & DFCO
+        assert.strictEqual(formatEfficiencyStatus({ sailing: true }, {}, { vehicleType: 'phev', isEv: true }, unitsMod.US_PRESET).text, 'SAILING  -  COASTING FREE');
+        assert.strictEqual(formatEfficiencyStatus({ regenRecoveryPct: 74 }, {}, { vehicleType: 'phev', isEv: true }, unitsMod.US_PRESET).text, 'eDRIVE  -  74% REGEN RECOVERY');
+        assert.strictEqual(formatEfficiencyStatus({ iceStartReason: 'COLD_ENG' }, {}, { vehicleType: 'phev', isEv: false }, unitsMod.US_PRESET).text, 'ENGINE ON  -  WARM-UP');
+        assert.strictEqual(formatEfficiencyStatus({ iceStartReason: 'LOW_SOC' }, {}, { vehicleType: 'phev', isEv: false }, unitsMod.US_PRESET).text, 'ENGINE ON  -  LOW BATTERY');
+        assert.strictEqual(formatEfficiencyStatus({}, { isDfco: true }, { vehicleType: 'ice', isEv: false }, unitsMod.US_PRESET).text, 'COASTING  -  FUEL CUT');
+
         const r = new OverlayRenderer({ allowPanel: true });
         const evModel = {
             units: unitsMod.US_PRESET,
@@ -3799,7 +3808,8 @@ function inBox(x, y, box) {
             efficiency: { evKmPerKwh: 6.76, fuelLPer100km: null, isDfco: false }, // 4.2 mi/kWh
             telemetry: {
                 speedKmh: 72, rpm: 0, hvKw: 10.6, soc: 68, stage: 'D', program: 'D', gear: 5, driveMode: 'sport',
-                avgFuelL100: 8.25, avgEvKmPerKwh: 5.47, bcResetOption: 'charge', bcResetLabel: 'SINCE CHARGE', bcEdriveKm: 30.7,
+                avgFuelL100: 8.25, avgEvKmPerKwh: 5.47, bcResetOption: 'charge', bcResetLabel: 'SINCE CHARGE',
+                bcEdriveKm: 22.8, bcCoastingKm: 5.5, tripDistKm: 29.6, regenRecoveryPct: 74,
                 media: { active: true, title: 'Song', artist: 'Art', bcStep: 1 },
             },
         };
@@ -3812,22 +3822,22 @@ function inBox(x, y, box) {
                 const o = (y * cv.w + x) * 4;
                 if (cv.d[o + 3] > 0) {
                     if (y >= 428) evBelow++;
-                    if (y >= 152 && y <= 344 && cv.d[o + 2] > 210 && cv.d[o + 2] > cv.d[o] + 90) evCyan++;
+                    if (y >= 140 && y <= 294 && cv.d[o + 2] > 210 && cv.d[o + 2] > cv.d[o] + 90) evCyan++;
                 }
             }
         }
-        assert(evCyan > 800, 'EV mode (even in Sport driveMode!) must render cyan EV chevron fill, got ' + evCyan);
-        assert.strictEqual(evBelow, 0, 'consumption widget must keep ry >= 428 completely clear');
+        assert(evCyan > 600, 'EV mode (even in Sport driveMode!) must render cyan EV chevron fill, got ' + evCyan);
+        assert.strictEqual(evBelow, 0, 'efficiency widget must keep ry >= 428 completely clear');
 
-        // Switch active powertrain to Gas (profile.isEv=false) in Comfort driveMode -> switches to silver-white Gas chevron!
+        // Switch active powertrain to Gas (profile.isEv=false) with ICE warm-up reason -> silver-white Gas chevron + amber status dot!
         const gasModel = Object.assign({}, evModel, {
             profile: { vehicleType: 'phev', engineOn: true, mode: 'gas_warm', isEv: false, isCold: false, coldCeilingRpm: null, alert: null },
             efficiency: { evKmPerKwh: null, fuelLPer100km: 7.4, isDfco: false },
-            telemetry: Object.assign({}, evModel.telemetry, { rpm: 1950, hvKw: 0.5, driveMode: 'comfort' }),
+            telemetry: Object.assign({}, evModel.telemetry, { rpm: 1950, hvKw: 0.5, driveMode: 'comfort', iceStartReason: 'COLD_ENG' }),
         });
         r.render(gasModel, cSet, 1500);
         let gasCyanInBar = 0, gasSilverInBar = 0;
-        for (let y = 152; y <= 344; y++) {
+        for (let y = 140; y <= 294; y++) {
             for (let x = 190; x <= 268; x++) {
                 const o = (y * cv.w + x) * 4;
                 if (cv.d[o + 3] > 200) {
@@ -3836,10 +3846,10 @@ function inBox(x, y, box) {
                 }
             }
         }
-        assert(gasSilverInBar > 800, 'Gas mode must render brushed silver-white fuel chevron fill, got ' + gasSilverInBar);
+        assert(gasSilverInBar > 600, 'Gas mode must render brushed silver-white fuel chevron fill, got ' + gasSilverInBar);
         assert.strictEqual(gasCyanInBar, 0, 'Gas mode chevron bar must not use EV cyan fill');
 
-        // EV regen lights blue charge segment below 0 (y = 349..383)
+        // EV regen lights blue charge segment below 0 (y = 299..323)
         const regenModel = Object.assign({}, evModel, {
             profile: { vehicleType: 'phev', engineOn: false, mode: 'ev_regen', isEv: true, isCold: false, coldCeilingRpm: null, alert: null },
             efficiency: { evKmPerKwh: 19.0, fuelLPer100km: null, isDfco: false },
@@ -3847,18 +3857,18 @@ function inBox(x, y, box) {
         });
         r.render(regenModel, cSet, 2000);
         let regenBlue = 0;
-        for (let y = 349; y <= 383; y++) {
+        for (let y = 299; y <= 323; y++) {
             for (let x = 150; x <= 250; x++) {
                 const o = (y * cv.w + x) * 4;
                 if (cv.d[o + 3] > 200 && cv.d[o + 2] > 220 && cv.d[o + 2] > cv.d[o] + 100) regenBlue++;
             }
         }
-        assert(regenBlue > 200, 'EV regen must light blue charge pocket below 0, got ' + regenBlue);
+        assert(regenBlue > 150, 'EV regen must light blue charge pocket below 0, got ' + regenBlue);
     });
 
     /* 31. Auto-Fading iOS-Style Right-Wing Widget Page Indicator Dots on BC Switch */
     await test('Auto-fading iOS-style widget page indicator dots on BC switch (hold, smooth fade, off slot & hide)', () => {
-        const { OverlayRenderer } = require(path.join(APP_DIR, 'overlay_renderer'));
+        const { OverlayRenderer, formatEfficiencyStatus } = require(path.join(APP_DIR, 'overlay_renderer'));
         const r = new OverlayRenderer({ allowPanel: true });
         const pSet = { enabled: true, widgetMedia: true, widgetConsumption: true, widgetTrip: true, widgetTpms: true };
         const makeModel = (bcStep) => ({
