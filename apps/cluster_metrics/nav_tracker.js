@@ -269,7 +269,10 @@ function decodeGuidanceAlert(e, sourceOverride) {
     const b = u.body;
     const src = sourceOverride || 'guidance_event_list';
     const d = distOf(b);
-    const mDist = d.dist ? metres(d) : null;
+    const rawFmDist = b && isObj(b.formattedDistance) && typeof b.formattedDistance.rawDistance === 'number' &&
+        isFinite(b.formattedDistance.rawDistance) && b.formattedDistance.rawDistance >= 0 && b.formattedDistance.rawDistance < 1e7
+        ? b.formattedDistance.rawDistance : null;
+    const mDist = d.dist ? metres(d) : rawFmDist;
     const inside = b.isInsideEvent === true;
     const desc = decodeDescription(b, false);
     const uid = b.uid !== undefined && b.uid !== null ? String(b.uid) : '';

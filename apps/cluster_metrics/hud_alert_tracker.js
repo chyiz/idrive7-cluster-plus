@@ -102,6 +102,73 @@ function formatDistanceFromMetres(m, units) {
     return { dist: String(Math.round(km)), unit: 'km' };
 }
 
+const DIST_UNIT_NAMES = {
+    1: 'KM', 2: 'MILE_UK', 3: 'MILE_US', 4: 'METER', 5: 'YARD', 6: 'FEET',
+    KM: 'KM', MILE_UK: 'MILE_UK', MILE_US: 'MILE_US', METER: 'METER', YARD: 'YARD', FEET: 'FEET',
+};
+const DIST_UNIT_LABEL = {
+    KM: 'km', MILE_UK: 'mi', MILE_US: 'mi', METER: 'm', YARD: 'yd', FEET: 'ft',
+};
+const DIST_UNIT_METRES = {
+    KM: 1000, MILE_UK: 1609.344, MILE_US: 1609.344, METER: 1, YARD: 0.9144, FEET: 0.3048,
+};
+
+function decodeNaviDistance(raw) {
+    if (isNum(raw) && raw >= 0 && raw < 1e7) {
+        return { metres: raw, dist: null, unit: null };
+    }
+    if (!isObj(raw)) return { metres: null, dist: null, unit: null };
+    // NaviCommonTypes.Distance: { unit, displayLength, rawLengthMeter }
+    const rawM = isNum(raw.rawLengthMeter) && raw.rawLengthMeter >= 0 && raw.rawLengthMeter < 1e7
+        ? raw.rawLengthMeter
+        : (isNum(raw.rawDistance) && raw.rawDistance >= 0 && raw.rawDistance < 1e7 ? raw.rawDistance : null);
+    const uKey = raw.unit !== undefined && raw.unit !== null
+        ? DIST_UNIT_NAMES[typeof raw.unit === 'string' ? raw.unit.toUpperCase().trim() : raw.unit]
+        : null;
+    const uLbl = uKey ? DIST_UNIT_LABEL[uKey] : null;
+
+    let dispStr = null;
+    let dispNum = null;
+    if (isNum(raw.displayLength) && raw.displayLength >= 0 && raw.displayLength < 1e7) {
+        dispNum = raw.displayLength;
+        if (uLbl === 'km' || uLbl === 'mi') {
+            dispStr = dispNum < 10 ? dispNum.toFixed(1).replace(/\.0$/, '') : String(Math.round(dispNum));
+        } else {
+            dispStr = String(Math.round(dispNum));
+        }
+    } else if (typeof raw.distance === 'string' && /\d/.test(raw.distance)) {
+        dispStr = safeStr(raw.distance);
+        const parsed = parseFloat(dispStr.replace(',', '.'));
+        if (isFinite(parsed) && parsed >= 0) dispNum = parsed;
+    }
+
+    let m = (rawM !== null && rawM > 0) ? rawM : null;
+    if (m === null && dispNum !== null && dispNum > 0 && uKey && DIST_UNIT_METRES[uKey]) {
+        m = dispNum * DIST_UNIT_METRES[uKey];
+    } else if (m === null && rawM === 0 && (dispNum === null || dispNum === 0)) {
+        m = 0;
+    }
+    const useDisp = Boolean(dispStr && uLbl && (dispNum === null || dispNum > 0));
+    return {
+        metres: m,
+        dist: useDisp ? dispStr : null,
+        unit: useDisp ? uLbl : null,
+    };
+}
+
+function decodeNaviDelaySec(raw) {
+    if (isNum(raw) && raw > 0) return raw;
+    if (!isObj(raw)) return 0;
+    if (raw.valid === false) return 0;
+    const d = Number(raw.duration);
+    if (!isFinite(d) || d <= 0) return 0;
+    const tb = typeof raw.timebase === 'string' ? raw.timebase.toUpperCase().trim() : raw.timebase;
+    if (tb === 1 || tb === 'MILLISECONDS') return d / 1000;
+    if (tb === 3 || tb === 'MINUTES') return d * 60;
+    if (tb === 4 || tb === 'HOURS') return d * 3600;
+    return d;
+}
+
 function formatDelayMin(delaySec) {
     if (!isNum(delaySec) || delaySec < 60) return '';
     return '+' + Math.round(delaySec / 60) + ' min';
@@ -311,8 +378,9 @@ function decodeTrafficPopupArgs(args, sourceName) {
     const cause = msg ? safeStr(msg.eventTextCause) : '';
     const loc1 = msg ? safeStr(msg.primaryLocationName) : '';
     const loc2 = msg ? safeStr(msg.secondaryLocationName) : '';
-    const rawDist = msg && isNum(msg.distanceToEvent) && msg.distanceToEvent >= 0 ? msg.distanceToEvent : null;
-    const delaySec = msg && isNum(msg.eventDelay) && msg.eventDelay > 0 ? msg.eventDelay : 0;
+    const decDist = msg ? decodeNaviDistance(msg.distanceToEvent) : { metres: null, dist: null, unit: null };
+    const rawDist = decDist.metres;
+    const delaySec = msg ? decodeNaviDelaySec(msg.eventDelay) : 0;
 
     const title = eventName || cause;
     if (!title) {
@@ -342,8 +410,8 @@ function decodeTrafficPopupArgs(args, sourceName) {
             icon,
             title,
             subtitle,
-            dist: null,
-            unit: null,
+            dist: decDist.dist,
+            unit: decDist.unit,
             metres: rawDist,
             severity,
             inside: rawDist !== null && rawDist <= 30,
@@ -1061,6 +1129,8 @@ module.exports = {
     decodeWbkWarning,
     decodeCallState,
     decodeTrafficPopupArgs,
+    decodeNaviDistance,
+    decodeNaviDelaySec,
     decodeConnectedRoadCondition,
     decodeAdasHazard,
     decodeActiveCheckControl,
