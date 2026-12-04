@@ -13,7 +13,7 @@ const { foldAscii } = require('./hud_nav_renderer');
 const COVER_SIDE = 176;
 const META_KEYS = { 3: 'TITLE', 5: 'ARTIST', 7: 'ALBUM', 9: 'ALBUM_ARTIST', 17: 'COVER_FILE', 32: 'PERFORMER', 40: 'EPISODE', 47: 'SERIES' };
 const ITEM_TYPES = { 0: 'UNDEFINED', 1: 'ARTIST', 2: 'ALBUM', 3: 'TITLE', ARTIST: 'ARTIST', ALBUM: 'ALBUM', TITLE: 'TITLE', UNDEFINED: 'UNDEFINED' };
-const PAGES = ['media', 'trip', 'tpms', 'off'];
+const PAGES = ['media', 'trip', 'tpms', 'thermals', 'electrical', 'brakes', 'off'];
 const BOLD_OPTS = { font: 'bold' };
 
 function isObj(v) { return Boolean(v && typeof v === 'object' && !Array.isArray(v)); }
@@ -993,23 +993,40 @@ class MediaTracker {
     }
 }
 
-function resolveRightWidgetPage(settingsObj, media, isCharging, bcBase) {
+function buildRightWidgetCycle(settingsObj, isCharging, alertPages) {
     const s = settingsObj || {};
-    if (!isCharging && s.rightWidgetMode && s.widgetMedia === undefined && s.widgetTrip === undefined && s.widgetTpms === undefined) {
+    const ap = alertPages || {};
+    const allowMedia = s.widgetMedia !== false;
+    const allowTrip = s.widgetTrip !== false;
+    const allowTpms = Boolean(s.widgetTpms) || Boolean(ap.tpms);
+    const allowThermals = Boolean(s.widgetThermals) || Boolean(ap.thermals);
+    const allowElectrical = Boolean(s.widgetElectrical) || Boolean(ap.electrical);
+    const allowBrakes = Boolean(s.widgetBrakes) || Boolean(ap.brakes);
+    const enabled = [];
+    if (isCharging) enabled.push('charging');
+    if (allowMedia) enabled.push('media');
+    if (allowTrip) enabled.push('trip');
+    if (allowTpms) enabled.push('tpms');
+    if (allowThermals) enabled.push('thermals');
+    if (allowElectrical) enabled.push('electrical');
+    if (allowBrakes) enabled.push('brakes');
+    return enabled;
+}
+
+function resolveRightWidgetPage(settingsObj, media, isCharging, bcBase, alertPages) {
+    const s = settingsObj || {};
+    const ap = alertPages || {};
+    const hasAlertPage = Boolean(ap.tpms || ap.thermals || ap.electrical || ap.brakes);
+    if (!isCharging && !hasAlertPage && s.rightWidgetMode &&
+        s.widgetMedia === undefined && s.widgetTrip === undefined && s.widgetTpms === undefined &&
+        s.widgetThermals === undefined && s.widgetElectrical === undefined && s.widgetBrakes === undefined) {
         const legacyMode = s.rightWidgetMode;
         if (legacyMode === 'off') return 'off';
         if (legacyMode === 'media') return 'media';
         if (legacyMode === 'trip') return 'trip';
         if (legacyMode === 'tpms') return 'tpms';
     }
-    const allowMedia = s.widgetMedia !== false;
-    const allowTrip = s.widgetTrip !== false;
-    const allowTpms = Boolean(s.widgetTpms);
-    const enabled = [];
-    if (isCharging) enabled.push('charging');
-    if (allowMedia) enabled.push('media');
-    if (allowTrip) enabled.push('trip');
-    if (allowTpms) enabled.push('tpms');
+    const enabled = buildRightWidgetCycle(s, isCharging, ap);
     if (!enabled.length) return 'off';
 
     const cycle = enabled.concat(['off']);
@@ -1034,6 +1051,7 @@ module.exports = {
     parseMediaPlayerMetadata,
     parseTimeStruct,
     paginateTitle,
+    buildRightWidgetCycle,
     resolveRightWidgetPage,
     cleanMediaText,
     fnv1aHex,

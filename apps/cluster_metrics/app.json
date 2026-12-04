@@ -311,6 +311,11 @@
           "HUD"
         ],
         [
+          "tworow",
+          "TAB_ALERTS",
+          "Alerts"
+        ],
+        [
           "button",
           "BTN_DIAG",
           "Live Telemetry & Diagnostics"
@@ -325,12 +330,6 @@
       "settings": [
         "enabled",
         "displayTarget",
-        "smartAlerts",
-        [
-          "button",
-          "BTN_ALERTS_MENU",
-          "Preview smart alerts..."
-        ],
         "unitSystem",
         "tempUnit",
         "evEffUnit",
@@ -344,9 +343,14 @@
     {
       "name": "ALERTS",
       "kind": "menu",
-      "title": "Smart Alert Previews",
+      "title": "Alerts",
       "repoLink": false,
-      "items": [
+      "settings": [
+        "alertTires",
+        "alertThermals",
+        "alertElectrical",
+        "alertBrakes",
+        "alertColdRpm",
         [
           "tworow",
           "ALERT_PREVIEW_STATUS",
@@ -355,37 +359,52 @@
         [
           "button",
           "ALERT_TPMS_LOW",
-          "TPMS Low Pressure (Amber)"
+          "Preview: Tire Pressure Low (Amber)"
         ],
         [
           "button",
           "ALERT_TPMS_CRIT",
-          "TPMS Critical Flat (Red)"
+          "Preview: Tire Flat Critical (Red)"
         ],
         [
           "button",
           "ALERT_TPMS_HOT",
-          "TPMS Hot Tire (Amber)"
+          "Preview: Tire Temp High (Amber)"
         ],
         [
           "button",
           "ALERT_GBX_WARN",
-          "Gearbox Hot (Amber)"
+          "Preview: Gearbox Oil Hot (Amber)"
         ],
         [
           "button",
           "ALERT_GBX_CRIT",
-          "Gearbox Critical (Red)"
+          "Preview: Gearbox Temp Critical (Red)"
+        ],
+        [
+          "button",
+          "ALERT_OIL_HOT",
+          "Preview: Engine Oil Hot (Amber)"
+        ],
+        [
+          "button",
+          "ALERT_HV_HOT",
+          "Preview: HV Battery Hot (Amber)"
         ],
         [
           "button",
           "ALERT_12V_SOC",
-          "12V Battery Low % (Amber)"
+          "Preview: 12V Battery Low % (Amber)"
         ],
         [
           "button",
           "ALERT_12V_VOLT",
-          "12V Battery Critical V (Red)"
+          "Preview: 12V Voltage Critical (Red)"
+        ],
+        [
+          "button",
+          "ALERT_BRAKE_HOT",
+          "Preview: Downhill Brakes Hot (Red)"
         ],
         [
           "button",
@@ -404,6 +423,9 @@
         "widgetMedia",
         "widgetTrip",
         "widgetTpms",
+        "widgetThermals",
+        "widgetElectrical",
+        "widgetBrakes",
         [
           "checkbox",
           "WIDGET_CHARGING",
@@ -576,7 +598,25 @@
     },
     {
       "key": "widgetTpms",
-      "label": "Right widget: Tire pressure & alerts",
+      "label": "Right widget: Tire pressure",
+      "type": "bool",
+      "default": true
+    },
+    {
+      "key": "widgetThermals",
+      "label": "Right widget: Powertrain thermals",
+      "type": "bool",
+      "default": true
+    },
+    {
+      "key": "widgetElectrical",
+      "label": "Right widget: Electrical & 12V",
+      "type": "bool",
+      "default": true
+    },
+    {
+      "key": "widgetBrakes",
+      "label": "Right widget: Brake thermal load",
       "type": "bool",
       "default": true
     },
@@ -927,10 +967,34 @@
       "default": true
     },
     {
-      "key": "smartAlerts",
-      "label": "Smart anomaly alerts (TPMS / 12V / Gearbox)",
+      "key": "alertTires",
+      "label": "Tire pressure, temp & slow-leak alerts",
       "type": "bool",
       "default": true
+    },
+    {
+      "key": "alertThermals",
+      "label": "Powertrain thermal alerts (GBX/Oil/Cool/HV)",
+      "type": "bool",
+      "default": true
+    },
+    {
+      "key": "alertElectrical",
+      "label": "12V battery & charging fault alerts",
+      "type": "bool",
+      "default": true
+    },
+    {
+      "key": "alertBrakes",
+      "label": "Downhill brake heat alert",
+      "type": "bool",
+      "default": true
+    },
+    {
+      "key": "alertColdRpm",
+      "label": "Cold engine high-RPM warning",
+      "type": "bool",
+      "default": false
     },
     {
       "key": "unitSystem",

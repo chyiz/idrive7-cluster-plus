@@ -853,7 +853,8 @@ function inBox(x, y, box) {
             const appVer = JSON.parse(fs.readFileSync(path.join(ROOT, 'apps', 'cluster_metrics', 'app.json'), 'utf8')).version;
             assert(cellsUpdated.STATUS_SUMMARY.Text1stRow.indexOf('v' + appVer) >= 0,
                 'STATUS_SUMMARY must display running app version v' + appVer + ', got: ' + cellsUpdated.STATUS_SUMMARY.Text1stRow);
-            assert(cellsUpdated.TAB_GENERAL && cellsUpdated.TAB_CLUSTER && cellsUpdated.TAB_HUD, 'MAIN 3 setting category tabs must populate');
+            assert(cellsUpdated.TAB_GENERAL && cellsUpdated.TAB_CLUSTER && cellsUpdated.TAB_HUD && cellsUpdated.TAB_ALERTS,
+                'MAIN 4 setting category tabs (General/Cluster/HUD/Alerts) must populate');
 
             // Navigate across General, Cluster, and HUD screens and exercise switches/checkboxes/dropdowns
             hu.ui.comp('TAB_GENERAL').emit('action', {});
@@ -909,6 +910,18 @@ function inBox(x, y, box) {
             hu.ui.comp('SET_HUDLINE3').emit('action', { row: 1 }); // 'soc'
             await wait(15);
             assert.strictEqual(hu.settings.get('hudLine3'), 'soc');
+
+            hu.ui.comp('TAB_ALERTS').emit('action', {});
+            await wait(20);
+            assert(hu.stack.includes('ALERTS'), 'TAB_ALERTS must open ALERTS page');
+            assert.strictEqual(hu.settings.get('alertTires'), true);
+            assert.strictEqual(hu.settings.get('alertThermals'), true);
+            assert.strictEqual(hu.settings.get('alertElectrical'), true);
+            assert.strictEqual(hu.settings.get('alertBrakes'), true);
+            assert.strictEqual(hu.settings.get('alertColdRpm'), false);
+            assert.strictEqual(hu.settings.get('widgetThermals'), true);
+            assert.strictEqual(hu.settings.get('widgetElectrical'), true);
+            assert.strictEqual(hu.settings.get('widgetBrakes'), true);
 
             // Open native DIAG screen via BTN_DIAG and verify all diagnostic rows populate including DIAG_HEADWAY & DIAG_CHARGING
             hu.ui.comp('BTN_DIAG').emit('action', {});
@@ -3477,6 +3490,168 @@ function inBox(x, y, box) {
         assert.strictEqual(rHud.layers.hud_nav.visible, false);
 
         fs.rmSync(tmpDir, { recursive: true, force: true });
+    });
+
+    /* 29. Per-Domain Right-Wing Alert Widgets, Force-Enable on Active Alert & Tier-1 Zero-Cost Alerts */
+    await test('Per-domain alert widgets (Tires/Thermals/Electrical/Brakes), force-enable on alert & Tier-1 zero-cost alerts', () => {
+        const { VehicleProfile, detectAnomalies, createAlertState } = require(path.join(APP_DIR, 'vehicle_profile'));
+        const { OverlayRenderer } = require(path.join(APP_DIR, 'overlay_renderer'));
+        const { resolveRightWidgetPage } = require(path.join(APP_DIR, 'media_tracker'));
+        const unitsUs = unitsMod.US_PRESET;
+
+        // 1. All 4 alert pages are enabled by default in app.json, can be disabled, and are force-enabled when an alert is active
+        const appJson = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'app.json'), 'utf8'));
+        const defByKey = {};
+        appJson.settings.forEach((it) => { defByKey[it.key] = it.default; });
+        assert.strictEqual(defByKey.widgetTpms, true);
+        assert.strictEqual(defByKey.widgetThermals, true);
+        assert.strictEqual(defByKey.widgetElectrical, true);
+        assert.strictEqual(defByKey.widgetBrakes, true);
+        assert.strictEqual(defByKey.alertTires, true);
+        assert.strictEqual(defByKey.alertThermals, true);
+        assert.strictEqual(defByKey.alertElectrical, true);
+        assert.strictEqual(defByKey.alertBrakes, true);
+        assert.strictEqual(defByKey.alertColdRpm, false);
+
+        const defaultSet = { enabled: true, widgetMedia: true, widgetTrip: true, widgetTpms: true, widgetThermals: true, widgetElectrical: true, widgetBrakes: true };
+        const defaultPages = [0, 1, 2, 3, 4, 5, 6].map((st) => resolveRightWidgetPage(defaultSet, { active: true, bcStep: st }, false, 0, {}));
+        assert.deepStrictEqual(defaultPages, ['media', 'trip', 'tpms', 'thermals', 'electrical', 'brakes', 'off'],
+            'all 4 alert widget pages must be enabled by default in BC cycle');
+
+        // User disables Thermals, Electrical, Brakes -> normal BC cycle skips them
+        const userDisabled = { enabled: true, widgetMedia: true, widgetTrip: true, widgetTpms: true, widgetThermals: false, widgetElectrical: false, widgetBrakes: false };
+        const normalDisabledCycle = [0, 1, 2, 3].map((st) => resolveRightWidgetPage(userDisabled, { active: true, bcStep: st }, false, 0, {}));
+        assert.deepStrictEqual(normalDisabledCycle, ['media', 'trip', 'tpms', 'off']);
+
+        // When Thermals alert fires, 'thermals' is FORCE-ENABLED into the BC cycle even though widgetThermals=false!
+        const forcedCycle = [0, 1, 2, 3, 4].map((st) => resolveRightWidgetPage(userDisabled, { active: true, bcStep: st }, false, 0, { thermals: true }));
+        assert.deepStrictEqual(forcedCycle, ['media', 'trip', 'tpms', 'thermals', 'off'],
+            'disabled widgetThermals must be force-enabled into BC cycle while thermal alert is active');
+
+        // 2. Tier-1 Zero-Cost Alerts: Oil over-temp, Coolant high, HV temp, Slow leak, Axle imbalance, 12V charging drop, Charging fault, Downhill Brake heat, Cold RPM
+        const st0 = createAlertState();
+        const tBase = {
+            speedKmh: 80, rpm: 2100, stage: 'D', program: 'D', gear: 6,
+            oilTempC: 96, coolantTempC: 90, gearboxOilC: 82, battTempC: 26,
+            v12: 14.1, soc12: 88, hvVolts: 365, ambientC: 18, frictionG: 0, frictionKw: 0,
+            tpms: {
+                FL: { pressureBar: 2.41, targetBar: 2.41, tempC: 24 },
+                FR: { pressureBar: 2.41, targetBar: 2.41, tempC: 24 },
+                RL: { pressureBar: 2.62, targetBar: 2.62, tempC: 23 },
+                RR: { pressureBar: 2.62, targetBar: 2.62, tempC: 23 },
+            },
+        };
+        assert.strictEqual(detectAnomalies(tBase, {}, unitsUs, st0, 1000, { vehicleType: 'phev', mode: 'gas_warm', brakeHeatPct: 0 }).alerts.length, 0);
+
+        // 2a. Engine Oil Over-Temp + Axle Imbalance simultaneously -> multi-domain alertsByPage!
+        const tMulti = Object.assign({}, tBase, {
+            oilTempC: 128,
+            tpms: Object.assign({}, tBase.tpms, { FL: { pressureBar: 2.18, targetBar: 2.41, tempC: 24 }, FR: { pressureBar: 2.49, targetBar: 2.41, tempC: 24 } }),
+        });
+        const detMulti = detectAnomalies(tMulti, {}, unitsUs, createAlertState(), 2000, { vehicleType: 'phev', mode: 'gas_warm', brakeHeatPct: 0 });
+        assert.strictEqual(detMulti.alerts.length, 2, 'simultaneous tire + thermal alerts must both be retained');
+        assert.strictEqual(detMulti.alertsByPage.tpms.id, 'tpms_imbalance');
+        assert.strictEqual(detMulti.alertsByPage.thermals.id, 'oil_temp');
+
+        // 2b. Slow tire leak (>= 0.21 bar drop in < 5 min across 2 consecutive readings)
+        const stLeak = createAlertState();
+        const tLeak1 = Object.assign({}, tBase, { tpms: Object.assign({}, tBase.tpms, { RL: { pressureBar: 2.62, targetBar: 2.62, tempC: 23 } }) });
+        detectAnomalies(tLeak1, {}, unitsUs, stLeak, 10000, { vehicleType: 'phev' });
+        const tLeak2 = Object.assign({}, tBase, { tpms: Object.assign({}, tBase.tpms, { RL: { pressureBar: 2.38, targetBar: 2.62, tempC: 23 } }) });
+        assert.strictEqual(detectAnomalies(tLeak2, {}, unitsUs, stLeak, 30000, { vehicleType: 'phev' }).alertsByPage.tpms, undefined, '1-sample drop waits for confirmation');
+        const detLeak = detectAnomalies(tLeak2, {}, unitsUs, stLeak, 32000, { vehicleType: 'phev' });
+        assert(detLeak.alertsByPage.tpms && detLeak.alertsByPage.tpms.id === 'tpms_leak', '2nd consecutive >=0.21 bar drop must flag slow leak');
+
+        // 2c. Coolant high, HV battery hot/cold, 12V charging-system drop while driving, Plug-in charging fault
+        assert.strictEqual(detectAnomalies(Object.assign({}, tBase, { coolantTempC: 110 }), {}, unitsUs, createAlertState(), 1000, { vehicleType: 'phev' }).alertsByPage.thermals.id, 'coolant_temp');
+        assert.strictEqual(detectAnomalies(Object.assign({}, tBase, { battTempC: 44 }), {}, unitsUs, createAlertState(), 1000, { vehicleType: 'phev' }).alertsByPage.thermals.id, 'hv_temp');
+        assert.strictEqual(detectAnomalies(Object.assign({}, tBase, { battTempC: -3 }), {}, unitsUs, createAlertState(), 1000, { vehicleType: 'phev' }).alertsByPage.thermals.id, 'hv_temp');
+        assert.strictEqual(detectAnomalies(Object.assign({}, tBase, { charging: { plugConnected: true, lscStatus: 'error' } }), {}, unitsUs, createAlertState(), 1000, { vehicleType: 'phev' }).alertsByPage.electrical.id, 'chg_fault');
+
+        const stChgDrop = createAlertState();
+        const tV12Drop = Object.assign({}, tBase, { v12: 12.3, stage: 'D', speedKmh: 50 });
+        assert.strictEqual(detectAnomalies(tV12Drop, {}, unitsUs, stChgDrop, 1000, { vehicleType: 'phev' }).alertsByPage.electrical, undefined);
+        assert.strictEqual(detectAnomalies(tV12Drop, {}, unitsUs, stChgDrop, 12000, { vehicleType: 'phev' }).alertsByPage.electrical.id, 'v12_chg');
+
+        // 2d. Cold-oil high-RPM guard: OFF by default, triggers only when alertColdRpm=true for >= 2s
+        const stCold = createAlertState();
+        const tColdRpm = Object.assign({}, tBase, { oilTempC: 30, rpm: 3800 });
+        assert.strictEqual(detectAnomalies(tColdRpm, { alertColdRpm: false }, unitsUs, stCold, 1000, { vehicleType: 'phev', mode: 'gas_cold', coldCeilingRpm: 3200 }).alertsByPage.thermals, undefined);
+        detectAnomalies(tColdRpm, { alertColdRpm: true }, unitsUs, stCold, 1000, { vehicleType: 'phev', mode: 'gas_cold', coldCeilingRpm: 3200 });
+        assert.strictEqual(detectAnomalies(tColdRpm, { alertColdRpm: true }, unitsUs, stCold, 3500, { vehicleType: 'phev', mode: 'gas_cold', coldCeilingRpm: 3200 }).alertsByPage.thermals.id, 'cold_rpm');
+
+        // 2e. Downhill Brake Thermal Load via VehicleProfile (sustained 95 kW hydraulic braking heats up -> triggers brake_heat!)
+        const vp = new VehicleProfile();
+        let lastProf = null;
+        for (let ms = 1000; ms <= 60000; ms += 1000) {
+            lastProf = vp.evaluate(Object.assign({}, tBase, { frictionKw: 95, frictionG: 0.25, speedKmh: 65 }), {}, unitsUs, ms);
+        }
+        assert(lastProf.brakeHeatPct >= 65, 'sustained downhill braking must raise brakeHeatPct >= 65, got ' + lastProf.brakeHeatPct);
+        assert(lastProf.alertsByPage.brakes && lastProf.alertsByPage.brakes.id === 'brake_heat', 'must trigger brake_heat alert on brakes domain');
+
+        // Per-category muting (alertBrakes=false silences brakes while keeping other categories active)
+        const mutedProf = vp.evaluate(Object.assign({}, tBase, { frictionKw: 95, oilTempC: 128 }), { alertBrakes: false, alertThermals: true }, unitsUs, 61000);
+        assert.strictEqual(mutedProf.alertsByPage.brakes, undefined, 'alertBrakes=false must mute brake_heat');
+        assert(mutedProf.alertsByPage.thermals && mutedProf.alertsByPage.thermals.id === 'oil_temp', 'other categories stay active');
+
+        // 3. OverlayRenderer: Engine Oil alert opens 'thermals' (even when widgetThermals=false), BC dismiss leaves Tires UNHIJACKED!
+        const r = new OverlayRenderer({ allowPanel: true });
+        const model = {
+            units: unitsUs,
+            profile: {
+                vehicleType: 'phev', engineOn: true, mode: 'gas_warm', isEv: false, isCold: false, coldCeilingRpm: null,
+                brakeHeatPct: 24,
+                alert: detMulti.alertsByPage.thermals,
+                alerts: [detMulti.alertsByPage.thermals],
+                alertsByPage: { thermals: detMulti.alertsByPage.thermals },
+            },
+            efficiency: { evKmPerKwh: null, fuelLPer100km: 9.2, isDfco: false },
+            telemetry: Object.assign({}, tBase, { oilTempC: 128, media: { active: true, title: 'Track', artist: 'Artist', bcStep: 0 } }),
+        };
+        r.render(model, userDisabled, 10000);
+        assert.strictEqual(r.lastSummary.rightWidgetPage, 'thermals', 'Oil over-temp must auto-switch to thermals page (force-enabled)');
+        assert.strictEqual(r.lastSummary.activeAlert.id, 'oil_temp');
+
+        // Press BC -> dismisses HUD alert, switches to 'media', and cycling to 'tpms' shows clean 4-wheel tires (no thermal hijack)!
+        model.telemetry.media.bcStep = 1;
+        r.render(model, userDisabled, 10500);
+        assert.strictEqual(r.lastSummary.alertDismissed, true);
+        assert.strictEqual(r.lastSummary.rightWidgetPage, 'media');
+        model.telemetry.media.bcStep = 3; // media(1) -> trip(2) -> tpms(3)
+        r.render(model, userDisabled, 11000);
+        assert.strictEqual(r.lastSummary.rightWidgetPage, 'tpms', 'Tires page stays accessible');
+        model.telemetry.media.bcStep = 4; // tpms(3) -> thermals(4) (force-enabled!)
+        r.render(model, userDisabled, 11500);
+        assert.strictEqual(r.lastSummary.rightWidgetPage, 'thermals', 'disabled thermals stays force-pinned in BC cycle while alert is active');
+
+        // 4. Pixel safety check on all 4 pages (normal + alert): ry >= 428 MUST stay 100% clear!
+        const checkSafeBottom = (label) => {
+            const cv = r.layers.right_widget.cv;
+            let below = 0, lit = 0;
+            for (let y = 0; y < cv.h; y++) {
+                for (let x = 0; x < cv.w; x++) {
+                    if (cv.d[(y * cv.w + x) * 4 + 3] > 0) {
+                        lit++;
+                        if (y >= 428) below++;
+                    }
+                }
+            }
+            assert(lit > 2000, label + ' must render visible content, got ' + lit);
+            assert.strictEqual(below, 0, label + ' must keep ry >= 428 completely clear, got ' + below);
+        };
+        checkSafeBottom('thermals alert');
+        model.profile.alert = null;
+        model.profile.alerts = [];
+        model.profile.alertsByPage = {};
+        model.telemetry.media.bcStep = 4; r.render(model, defaultSet, 12000); assert.strictEqual(r.lastSummary.rightWidgetPage, 'thermals'); checkSafeBottom('thermals normal');
+        model.telemetry.media.bcStep = 5; r.render(model, defaultSet, 12200); assert.strictEqual(r.lastSummary.rightWidgetPage, 'electrical'); checkSafeBottom('electrical normal');
+        model.telemetry.media.bcStep = 6; r.render(model, defaultSet, 12400); assert.strictEqual(r.lastSummary.rightWidgetPage, 'brakes'); checkSafeBottom('brakes normal');
+        model.profile.alerts = [{ id: 'v12', page: 'electrical', severity: 'red', title: '12V VOLTAGE CRITICAL', heroVal: '11.5 V', detail: '12V Aux Voltage < 11.7 V', advice: 'Check charging system' }];
+        model.profile.alertsByPage = { electrical: model.profile.alerts[0] };
+        r.render(model, defaultSet, 12600); assert.strictEqual(r.lastSummary.rightWidgetPage, 'electrical'); checkSafeBottom('electrical alert');
+        model.profile.alerts = [{ id: 'brake_heat', page: 'brakes', severity: 'red', title: 'BRAKES HOT', heroVal: 'HIGH HEAT', detail: 'Sustained downhill hydraulic braking', advice: 'Use lower gear / coast to cool' }];
+        model.profile.alertsByPage = { brakes: model.profile.alerts[0] };
+        r.render(model, defaultSet, 12800); assert.strictEqual(r.lastSummary.rightWidgetPage, 'brakes'); checkSafeBottom('brakes alert');
     });
 
     console.log('\nAll ' + passed + ' tests passed.');

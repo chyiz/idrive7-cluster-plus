@@ -89,7 +89,7 @@ function buildPreviewAlertByKey(key, units, seq, liveTpms) {
     }
     if (key === 'gbx_warn') {
         return {
-            id: 'gbox', severity: 'amber', seq,
+            id: 'gbox', page: 'thermals', severity: 'amber', seq,
             label: isF ? 'GBX 226\u00B0F' : 'GBX 108\u00B0C',
             hudText: 'Gearbox Hot',
             title: 'GEARBOX OIL HOT',
@@ -101,7 +101,7 @@ function buildPreviewAlertByKey(key, units, seq, liveTpms) {
     }
     if (key === 'gbx_crit') {
         return {
-            id: 'gbox', severity: 'red', seq,
+            id: 'gbox', page: 'thermals', severity: 'red', seq,
             label: isF ? 'GBX 244\u00B0F' : 'GBX 118\u00B0C',
             hudText: 'Gearbox Critical',
             title: 'GEARBOX TEMP CRITICAL',
@@ -111,9 +111,33 @@ function buildPreviewAlertByKey(key, units, seq, liveTpms) {
             desc: 'Gearbox Critical (Red)',
         };
     }
+    if (key === 'oil_hot') {
+        return {
+            id: 'oil_temp', page: 'thermals', severity: 'amber', seq,
+            label: isF ? 'OIL 262\u00B0F' : 'OIL 128\u00B0C',
+            hudText: 'Engine Oil Hot',
+            title: 'ENGINE OIL HOT',
+            heroVal: isF ? '262\u00B0F' : '128\u00B0C',
+            detail: isF ? 'Engine oil temperature > 257\u00B0F' : 'Engine oil temperature > 125\u00B0C',
+            advice: 'Reduce engine load to cool oil',
+            desc: 'Engine Oil Hot (Amber)',
+        };
+    }
+    if (key === 'hv_hot') {
+        return {
+            id: 'hv_temp', page: 'thermals', severity: 'amber', seq,
+            label: isF ? 'HV 113\u00B0F' : 'HV 45\u00B0C',
+            hudText: 'HV Battery Hot',
+            title: 'HV BATTERY HOT',
+            heroVal: isF ? '113\u00B0F' : '45\u00B0C',
+            detail: isF ? 'HV pack temperature > 108\u00B0F' : 'HV pack temperature > 42\u00B0C',
+            advice: 'EV power & regen may be reduced',
+            desc: 'HV Battery Hot (Amber)',
+        };
+    }
     if (key === 'soc12') {
         return {
-            id: 'soc12', severity: 'amber', seq,
+            id: 'soc12', page: 'electrical', severity: 'amber', seq,
             label: '12V 52%',
             hudText: '12V Battery Low',
             title: '12V BATTERY LOW',
@@ -125,7 +149,7 @@ function buildPreviewAlertByKey(key, units, seq, liveTpms) {
     }
     if (key === 'v12') {
         return {
-            id: 'v12', severity: 'red', seq,
+            id: 'v12', page: 'electrical', severity: 'red', seq,
             label: '12V 11.5V',
             hudText: '12V Battery Critical',
             title: '12V VOLTAGE CRITICAL',
@@ -133,6 +157,18 @@ function buildPreviewAlertByKey(key, units, seq, liveTpms) {
             detail: '12V Aux Voltage < 11.7 V',
             advice: 'Check charging system / battery',
             desc: '12V Battery Critical V (Red)',
+        };
+    }
+    if (key === 'brake_hot') {
+        return {
+            id: 'brake_heat', page: 'brakes', severity: 'red', seq,
+            label: 'BRK 90%',
+            hudText: 'Brakes Hot - Downshift',
+            title: 'BRAKES HOT',
+            heroVal: 'HIGH HEAT',
+            detail: 'Sustained downhill hydraulic braking',
+            advice: 'Use lower gear / coast to cool',
+            desc: 'Downhill Brakes Hot (Red)',
         };
     }
     return null;
@@ -158,6 +194,19 @@ function createBackgroundRuntime(bg) {
         } else {
             settings.set('widgetMedia', true);
             settings.set('widgetTrip', true);
+        }
+    }
+
+    // Migrate legacy single smartAlerts=false toggle into per-category alert checkboxes once
+    if (settings.values && settings.values.smartAlerts !== undefined) {
+        const legAlerts = settings.values.smartAlerts;
+        delete settings.values.smartAlerts;
+        if (legAlerts === false) {
+            settings.set('alertTires', false);
+            settings.set('alertThermals', false);
+            settings.set('alertElectrical', false);
+            settings.set('alertBrakes', false);
+            settings.set('alertColdRpm', false);
         }
     }
 
@@ -310,6 +359,9 @@ mgu.run({
                 'SET_WIDGETMEDIA',
                 'SET_WIDGETTRIP',
                 'SET_WIDGETTPMS',
+                'SET_WIDGETTHERMALS',
+                'SET_WIDGETELECTRICAL',
+                'SET_WIDGETBRAKES',
                 'WIDGET_CHARGING',
                 'SET_CABINTEMPDISPLAY',
                 'SET_HVSOCGAUGE',
@@ -395,14 +447,16 @@ mgu.run({
             if (settings.get('widgetMedia') !== false) rwParts.push('Media');
             if (settings.get('widgetTrip') !== false) rwParts.push('Trip');
             if (settings.get('widgetTpms') !== false) rwParts.push('Tires');
-            if (sum.isCharging) rwParts.push('Charging');
+            if (settings.get('widgetThermals') !== false) rwParts.push('Therm');
+            if (settings.get('widgetElectrical') !== false) rwParts.push('12V');
+            if (settings.get('widgetBrakes') !== false) rwParts.push('Brk');
+            if (sum.isCharging) rwParts.push('Chg');
             const clusExtras = [];
             if (settings.get('cabinTempDisplay') !== false) clusExtras.push('Cabin');
             if (settings.get('hvSocGauge') !== false && model.profile.vehicleType === 'phev') clusExtras.push('HV%');
             const clusLine = (settings.get('clusterSlotMode') === 'map_only' ? 'Map 0x100' : 'Full Panel') +
                 '  |  Widgets: ' + (rwParts.length ? rwParts.join('+') : 'Off') +
-                (clusExtras.length ? ('  |  +' + clusExtras.join('/')) : '') +
-                '  |  Gear: ' + (settings.get('gearDisplay') || 'next_to_d');
+                (clusExtras.length ? ('  |  +' + clusExtras.join('/')) : '');
             setTwoRow('TAB_CLUSTER', 'Cluster', clusLine);
 
             const hwMode = settings.get('hudHeadway') || 'full';
@@ -412,6 +466,17 @@ mgu.run({
                 '/' + (settings.get('hudLine2') || 'power') +
                 '/' + (settings.get('hudLine3') || 'brake');
             setTwoRow('TAB_HUD', 'HUD', hudLine);
+
+            const alParts = [];
+            if (settings.get('alertTires') !== false) alParts.push('Tires');
+            if (settings.get('alertThermals') !== false) alParts.push('Thermals');
+            if (settings.get('alertElectrical') !== false) alParts.push('12V');
+            if (settings.get('alertBrakes') !== false) alParts.push('Brakes');
+            if (settings.get('alertColdRpm') === true) alParts.push('Cold RPM');
+            const alLine = (alParts.length ? alParts.join(' + ') : 'All Off') +
+                (model.profile && model.profile.alerts && model.profile.alerts.length
+                    ? ('  |  Active: ' + model.profile.alerts.length) : '');
+            setTwoRow('TAB_ALERTS', 'Alerts', alLine);
         }
 
         function updateDiagRows(model) {
@@ -661,7 +726,7 @@ mgu.run({
             ui.open('GENERAL');
         });
 
-        ui.onClick('BTN_ALERTS_MENU', () => {
+        ui.onClick('TAB_ALERTS', () => {
             alertsVisible = true;
             syncAlertPreviewStatus(computeModel(Date.now()));
             ui.open('ALERTS');
@@ -673,8 +738,11 @@ mgu.run({
             ['ALERT_TPMS_HOT', 'tpms_hot'],
             ['ALERT_GBX_WARN', 'gbx_warn'],
             ['ALERT_GBX_CRIT', 'gbx_crit'],
+            ['ALERT_OIL_HOT', 'oil_hot'],
+            ['ALERT_HV_HOT', 'hv_hot'],
             ['ALERT_12V_SOC', 'soc12'],
             ['ALERT_12V_VOLT', 'v12'],
+            ['ALERT_BRAKE_HOT', 'brake_hot'],
             ['ALERT_CLEAR', null],
         ];
         alertButtons.forEach((pair) => {
