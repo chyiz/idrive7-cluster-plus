@@ -3856,6 +3856,75 @@ function inBox(x, y, box) {
         assert(regenBlue > 200, 'EV regen must light blue charge pocket below 0, got ' + regenBlue);
     });
 
+    /* 31. Auto-Fading iOS-Style Right-Wing Widget Page Indicator Dots on BC Switch */
+    await test('Auto-fading iOS-style widget page indicator dots on BC switch (hold, smooth fade, off slot & hide)', () => {
+        const { OverlayRenderer } = require(path.join(APP_DIR, 'overlay_renderer'));
+        const r = new OverlayRenderer({ allowPanel: true });
+        const pSet = { enabled: true, widgetMedia: true, widgetConsumption: true, widgetTrip: true, widgetTpms: true };
+        const makeModel = (bcStep) => ({
+            units: unitsMod.US_PRESET,
+            profile: { vehicleType: 'phev', engineOn: false, mode: 'ev_drive', isEv: true, isCold: false, coldCeilingRpm: null, alert: null },
+            efficiency: { evKmPerKwh: 6.0, fuelLPer100km: null, isDfco: false },
+            telemetry: {
+                speedKmh: 70, rpm: 0, hvKw: 11.5, soc: 72, stage: 'D', program: 'D', gear: 5,
+                avgFuelL100: 7.8, avgEvKmPerKwh: 5.5, bcResetLabel: 'SINCE START',
+                media: { active: true, playing: true, title: 'Midnight City', artist: 'M83', bcStep },
+            },
+        });
+
+        // 1. Initial render (no BC press yet): dots stay hidden
+        r.render(makeModel(0), pSet, 10000);
+        assert.strictEqual(r.lastSummary.rightWidgetPage, 'media');
+        assert.strictEqual(r.lastSummary.pageDotsAlpha, 0, 'dots must not flash on initial startup before BC press');
+        assert(!r.layers.right_dots || r.layers.right_dots.visible === false);
+
+        // 2. Press BC (0 -> 1 = consumption): dots appear at full opacity on index 1 of 5 (media/consumption/trip/tpms/off)
+        r.render(makeModel(1), pSet, 11000);
+        assert.strictEqual(r.lastSummary.rightWidgetPage, 'consumption');
+        assert.strictEqual(r.lastSummary.pageDotsCount, 5);
+        assert.strictEqual(r.lastSummary.pageDotsIdx, 1);
+        assert.strictEqual(r.lastSummary.pageDotsAlpha, 1);
+        assert.strictEqual(r.layers.right_dots.visible, true);
+        const nonMediaY = r.layers.right_dots.rect.y;
+        const maxAlpha = (cv) => {
+            let m = 0;
+            for (let i = 3; i < cv.d.length; i += 4) if (cv.d[i] > m) m = cv.d[i];
+            return m;
+        };
+        assert(maxAlpha(r.layers.right_dots.cv) >= 245, 'full-opacity active dot must render bright white');
+
+        // 3. Mid-fade (+2600ms -> 50% fade): alpha smoothly drops and isPageDotsFading() returns true
+        r.render(makeModel(1), pSet, 13600);
+        assert.strictEqual(r.isPageDotsFading(13600), true);
+        assert(r.lastSummary.pageDotsAlpha > 0.45 && r.lastSummary.pageDotsAlpha < 0.55);
+        const midA = maxAlpha(r.layers.right_dots.cv);
+        assert(midA >= 130 && midA <= 185, 'fading dot alpha (dot over pill) must smoothly drop at 50% fade, got ' + midA);
+        r.render(makeModel(1), pSet, 13880); // 85% through fade
+        const lateA = maxAlpha(r.layers.right_dots.cv);
+        assert(lateA > 10 && lateA < 90, 'late-fade alpha must drop smoothly below 90, got ' + lateA);
+
+        // 4. After 3.0s (+3100ms): completely faded out and layer hidden
+        r.render(makeModel(1), pSet, 14100);
+        assert.strictEqual(r.lastSummary.pageDotsAlpha, 0);
+        assert.strictEqual(r.layers.right_dots.visible, false);
+        assert.strictEqual(r.isPageDotsFading(14100), false);
+
+        // 5. Cycle to 'off' (bcStep = 4): right_widget hides immediately while right_dots briefly shows final 'off' dot, then hides
+        r.render(makeModel(4), pSet, 15000);
+        assert.strictEqual(r.lastSummary.rightWidgetPage, 'off');
+        assert.strictEqual(r.layers.right_widget.visible, false, 'right_widget must hide on off page');
+        assert.strictEqual(r.layers.right_dots.visible, true, 'page indicator must briefly show landing on off dot');
+        assert.strictEqual(r.lastSummary.pageDotsIdx, 4);
+        r.render(makeModel(4), pSet, 18200);
+        assert.strictEqual(r.layers.right_dots.visible, false, 'page indicator must hide after fading on off page');
+
+        // 6. Cycle back to 'media' (bcStep = 5): dots shift down below Media progress bar (strictly > nonMediaY)
+        r.render(makeModel(5), pSet, 19000);
+        assert.strictEqual(r.lastSummary.rightWidgetPage, 'media');
+        assert.strictEqual(r.layers.right_dots.visible, true);
+        assert(r.layers.right_dots.rect.y > nonMediaY + 35, 'media page dots must sit cleanly below progress bar');
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {

@@ -55,6 +55,11 @@ const ICE_CHARGE_MAX_KW = 15.0;
 const HUD_ALERT_FLASH_MS = 2500;
 const HUD_ALERT_PULSE_MS = 400;
 const HUD_TURN_IMMINENT_M = 100;
+const PAGE_DOTS_HOLD_MS = 2200;
+const PAGE_DOTS_FADE_MS = 800;
+const PAGE_DOTS_TOTAL_MS = PAGE_DOTS_HOLD_MS + PAGE_DOTS_FADE_MS;
+const RIGHT_DOTS_W = 200;
+const RIGHT_DOTS_H = 20;
 const BOLT_ROWS = [
     [4, 3], [3, 4], [3, 3], [2, 4], [1, 4],
     [0, 8], [0, 8],
@@ -139,7 +144,7 @@ const MAP_LEFT_RECT = { x: 186, y: 380, w: 182, h: 68 };
 const MAP_RIGHT_RECT = { x: 680, y: 374, w: 228, h: 74 };
 
 const CLUSTER_LAYER_NAMES = ['below_speed', 'gear_d', 'brake_rail', 'corner_left', 'corner_right'];
-const PANEL_ALL_LAYERS = ['below_speed', 'gear_d', 'cabin_temp', 'brake_rail', 'corner_left', 'corner_right', 'hv_soc_gauge', 'right_widget'];
+const PANEL_ALL_LAYERS = ['below_speed', 'gear_d', 'cabin_temp', 'brake_rail', 'corner_left', 'corner_right', 'hv_soc_gauge', 'right_widget', 'right_dots'];
 const MAP_LAYER_NAMES = ['map_speed', 'map_left', 'map_right'];
 
 const COL = {
@@ -539,8 +544,11 @@ class OverlayRenderer {
         this.lastHudNavKey = '';
         this.lastHudRoadKey = '';
         this.lastRightWidgetKey = '';
+        this.lastRightDotsKey = '';
         this._wasCharging = false;
         this._bcBase = 0;
+        this._lastBcStepSeen = null;
+        this._pageDotsStartMs = -Infinity;
         this._activeAlertKey = '';
         this._alertBcBase = 0;
         this._alertDismissed = false;
@@ -552,6 +560,13 @@ class OverlayRenderer {
 
     canUsePanel() {
         return this.isBench || this.slotStatus.safe;
+    }
+
+    isPageDotsFading(nowMs) {
+        if (!(this._pageDotsStartMs > 0)) return false;
+        const now = typeof nowMs === 'number' && isFinite(nowMs) ? nowMs : Date.now();
+        const age = now - this._pageDotsStartMs;
+        return age >= PAGE_DOTS_HOLD_MS && age < PAGE_DOTS_TOTAL_MS;
     }
 
     pixelBytesTotal() {
@@ -899,6 +914,34 @@ class OverlayRenderer {
             : (gaugeCalGrid ? 'cal_grid'
                 : (activeAlertPage || resolveRightWidgetPage(s, media, isCharging, this._bcBase, alertPages)));
 
+        // Auto-fading iOS-style widget page indicator dots triggered on BC switch
+        const enabledWidgetPages = buildRightWidgetCycle(s, isCharging, alertPages);
+        const dotCycle = enabledWidgetPages.length ? enabledWidgetPages.concat(['off']) : [];
+        if (this._lastBcStepSeen === null) {
+            this._lastBcStepSeen = curBcStep;
+        } else if (curBcStep !== this._lastBcStepSeen) {
+            this._lastBcStepSeen = curBcStep;
+            if (panelAllowed && !gaugeCalGrid && dotCycle.length > 1) {
+                this._pageDotsStartMs = now;
+            }
+        }
+        let pageDotsAlpha = 0;
+        let pageDotsIdx = -1;
+        if (panelAllowed && !gaugeCalGrid && dotCycle.length > 1 && this._pageDotsStartMs > 0) {
+            const dotAge = now - this._pageDotsStartMs;
+            if (dotAge >= 0 && dotAge < PAGE_DOTS_HOLD_MS) {
+                pageDotsAlpha = 1;
+            } else if (dotAge >= PAGE_DOTS_HOLD_MS && dotAge < PAGE_DOTS_TOTAL_MS) {
+                pageDotsAlpha = clamp(1 - (dotAge - PAGE_DOTS_HOLD_MS) / PAGE_DOTS_FADE_MS, 0, 1);
+            }
+            if (pageDotsAlpha > 0.02) {
+                pageDotsIdx = dotCycle.indexOf(rightWidgetPage);
+                if (pageDotsIdx < 0) pageDotsIdx = 0;
+            } else {
+                pageDotsAlpha = 0;
+            }
+        }
+
         let hero;
         let heroCol;
         let heroUnitCol = COL.softBlue;
@@ -1018,6 +1061,7 @@ class OverlayRenderer {
             wocHudOverlay, hudYieldedToNav, hudYieldReason,
             showFallbackMap: showMapOverlay, showMapOverlay, clusterSlotMode,
             rightWidgetMode, rightWidgetPage,
+            pageDotsAlpha, pageDotsIdx, pageDotsCount: dotCycle.length,
             activeAlert, activeAlertPage, alertPages, alertsByPage, totalAlertCount: alertList.length,
             alertDismissed: this._alertDismissed, fontSource: getFontSource(),
             brakeMode, brakeLit, frictionG: fg, brakeBar: t.brakeBar,
@@ -1296,6 +1340,30 @@ class OverlayRenderer {
                 this._upload('right_widget');
             } else {
                 this._setVisible('right_widget', false);
+            }
+
+            // 1f2. Auto-fading iOS-style widget page indicator dots (200x20, z: 16; shown briefly on BC switch)
+            if (pageDotsAlpha > 0 && dotCycle.length > 1) {
+                const isMediaDots = rightWidgetPage === 'media';
+                const rwBaseX = clamp(RIGHT_WIDGET_BASE.x + cx, 1232, 1256);
+                const rwBaseY = clamp(RIGHT_WIDGET_BASE.y + cy, 86, 96);
+                const dotsRect = {
+                    x: rwBaseX + (isMediaDots ? 220 : 198) - Math.round(RIGHT_DOTS_W / 2),
+                    y: rwBaseY + (isMediaDots ? 468 : 419) - Math.round(RIGHT_DOTS_H / 2),
+                    w: RIGHT_DOTS_W,
+                    h: RIGHT_DOTS_H,
+                };
+                const lDots = this._ensureOrLocal('right_dots', Object.assign({ target: 'panel', visible: true, z: 16 }, dotsRect));
+                const alphaBucket = Math.round(pageDotsAlpha * 255);
+                const dotsKey = dotCycle.length + ':' + pageDotsIdx + ':' + (dotCycle[dotCycle.length - 1] === 'off' ? 1 : 0) + ':' + alphaBucket;
+                if (dotsKey !== this.lastRightDotsKey || !lDots.prevBuf) {
+                    this._paintRightPageDots(lDots.cv, dotCycle, pageDotsIdx, pageDotsAlpha);
+                    this.lastRightDotsKey = dotsKey;
+                }
+                this._setVisible('right_dots', true);
+                this._upload('right_dots');
+            } else {
+                this._setVisible('right_dots', false);
             }
         } else {
             PANEL_ALL_LAYERS.forEach((n) => this._setVisible(n, false));
@@ -2042,10 +2110,51 @@ class OverlayRenderer {
             const txt = edDist + '  eDRIVE';
             const tw = cv.textWidth(txt, 19, { font: 'bold' });
             const bx = Math.round(midX - (tw + 14) / 2);
-            drawLightningBolt(cv, bx, 394, COL.cyan, 15);
-            drawTextOutline(cv, txt, bx + 14, 410, 19, COL.cyan, { font: 'bold', align: 'left' });
+            drawLightningBolt(cv, bx, 389, COL.cyan, 14);
+            drawTextOutline(cv, txt, bx + 14, 404, 18, COL.cyan, { font: 'bold', align: 'left' });
         } else if (avgNum === null) {
-            drawTextOutline(cv, 'Syncing Car Status average...', midX, 408, 15, COL.tagGray, { font: 'label', align: 'center' });
+            drawTextOutline(cv, 'Syncing Car Status average...', midX, 404, 15, COL.tagGray, { font: 'label', align: 'center' });
+        }
+    }
+
+    /**
+     * Auto-fading iOS-style Right-Wing Widget Page Indicator Dots (200x20):
+     *   - Centered translucent dark pill housing one small dot per page in the active BC cycle.
+     *   - Active widget = bright solid white dot; inactive = subtle translucent dot;
+     *     trailing 'off' slot = hollow ring so drivers can see when they reach blank/off.
+     */
+    _paintRightPageDots(cv, cycle, activeIdx, alpha) {
+        cv.clear(COL.clear);
+        const n = Array.isArray(cycle) ? cycle.length : 0;
+        const a = clamp(typeof alpha === 'number' && isFinite(alpha) ? alpha : 0, 0, 1);
+        if (n <= 1 || a <= 0.02) return;
+
+        const step = n > 8 ? 12 : 14;
+        const dotsSpan = (n - 1) * step;
+        const pillW = Math.min(cv.w - 4, dotsSpan + 24);
+        const pillH = 16;
+        const pillX = Math.round((cv.w - pillW) / 2);
+        const pillY = Math.round((cv.h - pillH) / 2);
+        const cy = Math.round(cv.h / 2);
+        const startX = Math.round(cv.w / 2 - dotsSpan / 2);
+
+        cv.roundRect(pillX, pillY, pillW, pillH, 8, [10, 18, 30, Math.round(160 * a)]);
+        cv.strokeRoundRect(pillX, pillY, pillW, pillH, 8, 1, [145, 180, 215, Math.round(70 * a)]);
+
+        for (let i = 0; i < n; i++) {
+            const dx = startX + i * step;
+            const isAct = i === activeIdx;
+            const isOff = cycle[i] === 'off';
+            if (isOff) {
+                const col = isAct
+                    ? [245, 250, 255, Math.round(250 * a)]
+                    : [165, 188, 214, Math.round(125 * a)];
+                cv.arc(dx, cy, isAct ? 2.1 : 1.7, isAct ? 3.5 : 2.8, 0, 360, col);
+            } else if (isAct) {
+                cv.circle(dx, cy, 3.6, [248, 252, 255, Math.round(255 * a)]);
+            } else {
+                cv.circle(dx, cy, 2.5, [165, 188, 214, Math.round(120 * a)]);
+            }
         }
     }
 
