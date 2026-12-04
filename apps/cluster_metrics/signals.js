@@ -941,6 +941,7 @@ function computeChargingState(raw, ctx, nowMs) {
         preconActive: Boolean(r.preconActive),
         addedKwh,
         source,
+        lscStatus: lsc,
         chargeKw,
         maxAmps: (typeof r.maxAmps === 'number' && isFinite(r.maxAmps) && r.maxAmps > 0 && r.maxAmps <= 80) ? Math.round(r.maxAmps) : null,
         targetSoc,
@@ -2169,7 +2170,11 @@ class SignalHub {
 
         const crMode = s.cornerRightDisplay || 'auto';
         const clMode = s.cornerLeftDisplay || 'oil_cool';
-        const smartAlerts = s.smartAlerts !== false;
+        const legacyMute = s.smartAlerts === false &&
+            s.alertTires !== true && s.alertThermals !== true &&
+            s.alertElectrical !== true && s.alertBrakes !== true && s.alertColdRpm !== true;
+        const wantElecAlerts = !legacyMute && s.alertElectrical !== false;
+        const wantThermAlerts = !legacyMute && s.alertThermals !== false;
         const veh = s.vehicle || 'auto';
         const wantIceReason = (enabled && veh !== 'ice' && s.iceChargeBar !== false &&
             ((wantCluster && (s.brakeIndicator || 'bar_num') !== 'off') || (wantHud && anyHudBrake))) || forceAll;
@@ -2183,9 +2188,9 @@ class SignalHub {
             effReason: wantIceReason,
             brakeUds: (enabled && ((wantCluster && (s.brakeIndicator || 'bar_num') !== 'off') || (wantHud && anyHudBrake))) || forceAll,
             hvUds: (enabled && veh !== 'ice') || forceAll,
-            v12Uds: (enabled && (smartAlerts || (wantPanel && s.widgetTrip !== false) || (wantCluster && (crMode === 'auto' || crMode === 'v12')))) || forceAll,
-            gbxUds: (enabled && (smartAlerts || (wantPanel && s.widgetTrip !== false) || (wantCluster && (clMode === 'oil_gbx' || crMode === 'gbx')))) || forceAll,
-            iatUds: (enabled && ((wantPanel && s.widgetTrip !== false && veh !== 'phev') || (wantCluster && (crMode === 'iat' || crMode === 'auto')))) || forceAll,
+            v12Uds: (enabled && (wantElecAlerts || (wantPanel && (s.widgetTrip !== false || s.widgetElectrical === true)) || (wantCluster && (crMode === 'auto' || crMode === 'v12')))) || forceAll,
+            gbxUds: (enabled && (wantThermAlerts || (wantPanel && (s.widgetTrip !== false || s.widgetThermals === true)) || (wantCluster && (clMode === 'oil_gbx' || crMode === 'gbx')))) || forceAll,
+            iatUds: (enabled && ((wantPanel && (s.widgetTrip !== false || s.widgetThermals === true) && veh !== 'phev') || (wantCluster && (crMode === 'iat' || crMode === 'auto')))) || forceAll,
         };
 
         if (!this._started || this.stopped) return this._demand;
