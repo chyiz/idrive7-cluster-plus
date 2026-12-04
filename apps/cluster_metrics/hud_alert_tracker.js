@@ -81,7 +81,7 @@ function sanitizeRaw(val, depth) {
 }
 
 function formatDistanceFromMetres(m, units) {
-    if (!isNum(m) || m < 0) return { dist: null, unit: null };
+    if (!isNum(m) || m <= 0) return { dist: null, unit: null };
     const isMi = Boolean(units && units.distUnit === 'mi');
     if (isMi) {
         const ft = m * 3.28084;
@@ -522,6 +522,7 @@ class HudAlertTracker {
         this._lastCcSig = '';
         this._lastNotifySig = '';
         this._lastUnknownNavSig = '';
+        this._lastIgnoredTrafficSig = '';
 
         // Counters & summary for Diagnostics UI
         this.stats = {
@@ -878,6 +879,25 @@ class HudAlertTracker {
             }
         } else {
             this._lastUnknownNavSig = '';
+        }
+
+        // 4. Passive observation of filtered stub trafficEvent payloads (e.g. CarPlay Google Maps zero-struct)
+        const ign = hudNav.ignoredTrafficEvent;
+        if (ign && ign.raw) {
+            const igSig = String(ign.source || '') + '|' + String(ign.guide || '');
+            if (igSig !== this._lastIgnoredTrafficSig) {
+                this._lastIgnoredTrafficSig = igSig;
+                this._recordFileLog({
+                    action: 'observe',
+                    source: ign.source || 'guidance_traffic',
+                    reason: 'ignored_stub_traffic_event_' + String(ign.guide || 'none').toLowerCase(),
+                    unseen: false,
+                    sig: igSig,
+                    raw: ign.raw,
+                }, now);
+            }
+        } else {
+            this._lastIgnoredTrafficSig = '';
         }
     }
 
