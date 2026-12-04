@@ -4028,6 +4028,108 @@ function inBox(x, y, box) {
         }
     });
 
+    /* 33. Passive ZF 8HP Gearbox, E-Motor Shaft, Sailing, BasicDataSet & Regen Recovery Telemetry */
+    await test('Passive ZF 8HP gearbox engagement, shift timing, EV/ICE shaft RPM, sailing, ResetLogic3 extras & regen recovery %', () => {
+        const {
+            GearboxTracker, RegenTracker,
+            decodePositiveEngagement, decodeSailingState, decodeSportPowertrain, decodeBasicDataSetExtras, decodeResetLogicData,
+        } = require(path.join(APP_DIR, 'signals'));
+
+        // 1. Powertrain.WheelMomentDrive4 engagement & rear-axle RPM
+        assert.strictEqual(decodePositiveEngagement({ statusPositiveEngagementPowerTrain: 4 }).state, 'locked');
+        assert.strictEqual(decodePositiveEngagement({ statusPositiveEngagementPowerTrain: 'VOLLER_KRAFTSCHLUSS_ANTRIEB_RAD' }).state, 'locked');
+        assert.strictEqual(decodePositiveEngagement({ statusPositiveEngagementPowerTrain: 8 }).state, 'shifting');
+        assert.strictEqual(decodePositiveEngagement({ statusPositiveEngagementPowerTrain: 'TEILWEISER_KRAFTSCHLUSS_ANTRIEB_RAD__MANUELLER_SCHALTVORGANG_AKTIV' }).state, 'shifting');
+        assert.strictEqual(decodePositiveEngagement({ statusPositiveEngagementPowerTrain: 12 }).state, 'open');
+        assert.strictEqual(decodePositiveEngagement({ statusPositiveEngagementPowerTrain: 14 }).state, 'parked');
+        assert.strictEqual(decodePositiveEngagement({ statusPositiveEngagementPowerTrain: 15 }).state, null);
+        assert.strictEqual(decodePositiveEngagement({ statusPositiveEngagementPowerTrain: 4, actualValueRPMBackAxleRedundant: 720, qualifierActualValueRPMBackAxleRedundant: 1 }).rearAxleRpm, 720);
+        assert.strictEqual(decodePositiveEngagement({ actualValueRPMBackAxleRedundant: 65535, qualifierActualValueRPMBackAxleRedundant: 15 }).rearAxleRpm, null);
+
+        // 2. Efficiencytainment.statusPowerTrainSailing
+        assert.strictEqual(decodeSailingState({ statusSailingDrive: 'SEGELN_AKTIV' }), true);
+        assert.strictEqual(decodeSailingState({ statusSailingDrive: 5 }), true);
+        assert.strictEqual(decodeSailingState({ statusSailingDrive: 0 }), false);
+        assert.strictEqual(decodeSailingState({ statusSailingDrive: 15 }), null);
+
+        // 3. FES.displaySportPowertrain & BasicDataSet extras (sentinel-safe)
+        const sp = decodeSportPowertrain({ displaySportRpmEmachine: 1920, displaySportTorquePowertrain: 245, displaySportPowerPowertrain: 92 });
+        assert.strictEqual(sp.emotorRpm, 1920);
+        assert.strictEqual(sp.torqueNm, 245);
+        assert.strictEqual(sp.powerKw, 92);
+        assert.strictEqual(decodeSportPowertrain({ displaySportRpmEmachine: 65535, displaySportTorquePowertrain: 4095, displaySportPowerPowertrain: 4095 }), null);
+
+        const bds = decodeBasicDataSetExtras({
+            qualifierRpmEmETractSys1ActualValue: 1,
+            rpmEmETractSys1ActualValue: 32768 + 1850,
+            torquerpmEmETractSys1ActualValue: 2547, // 2547*0.5 - 1023.5 = 250 Nm
+            mueEstimatedTyresStreet: 92,
+            statusVoltageIntelligentBoardnetSensor: 142,
+            qualifierValueDistributionLongitudinalTorqueRearAxisFrontAxis: 1,
+            valueDistributionLongitudinalTorqueRearAxisFrontAxis: 30,
+        });
+        assert.strictEqual(bds.emotorRpm, 1850);
+        assert.strictEqual(bds.emotorTorqueNm, 250);
+        assert.strictEqual(bds.roadGripMu, 0.92);
+        assert(Math.abs(bds.ibsV12 - 14.2) < 0.01);
+        assert.strictEqual(bds.xdriveFrontPct, 30);
+
+        // 4. Extended ResetLogic3 BCData3 fields (coasting, tripDist, avgSpeed, tripMinutes)
+        const rl = decodeResetLogicData({
+            activeResetLogic: 3,
+            bcUnits: { tachoDigital: 'MILES', averageConsumptionElectric: 3 },
+            bcData3: [{
+                resetOption: 3,
+                consumptionElectricAverageDigit: 36,
+                counterDistance: 184,         // 18.4 mi
+                counterDistanceEDrive: 142,   // 14.2 mi
+                counterDistanceCoasting: 34,  // 3.4 mi
+                speedAverage: 410,            // 41.0 mph
+                dateTimeTrip: { hour: 1, minute: 12 },
+            }],
+        }, unitsMod.US_PRESET);
+        assert(Math.abs(rl.tripDistKm / 1.609344 - 18.4) < 0.05);
+        assert(Math.abs(rl.edriveDistKm / 1.609344 - 14.2) < 0.05);
+        assert(Math.abs(rl.coastingDistKm / 1.609344 - 3.4) < 0.05);
+        assert(Math.abs(rl.avgSpeedKmh / 1.609344 - 41.0) < 0.1);
+        assert.strictEqual(rl.tripMinutes, 72);
+
+        // 5. GearboxTracker: EV bellhousing RPM, hardware shift timing, torque & peak G
+        const gt = new GearboxTracker();
+        // Steady locked EV cruise in 6th gear (1.000:1) at 80 km/h with e-motor at 1835 rpm
+        const s1 = gt.update({ gear: 6, stage: 'D', speedKmh: 80, iceRpm: 0, emotorRpm: 1835, hvKw: 22, engagement: 'locked', gLat: 0.45, gLong: -0.20 }, 1000);
+        assert.strictEqual(s1.clutchState, 'locked');
+        assert.strictEqual(s1.shaftSource, 'emotor');
+        assert.strictEqual(s1.shaftRpm, 1835);
+        assert.strictEqual(s1.ratioText, '1.00:1');
+        assert(s1.inputTorqueNm > 80 && s1.inputTorqueNm < 130, 'EV physics torque fallback expected ~103 Nm, got ' + s1.inputTorqueNm);
+        assert(s1.peakG >= 0.49, 'peakG should capture hypot(0.45, -0.20)');
+
+        // Downshift 6 -> 4 via hardware engagement shifting -> locked over 165ms
+        gt.update({ gear: 6, stage: 'D', speedKmh: 80, iceRpm: 3100, torqueNm: 385, engagement: 'shifting' }, 2000);
+        gt.update({ gear: 4, stage: 'D', speedKmh: 80, iceRpm: 3250, torqueNm: 385, engagement: 'shifting' }, 2080);
+        const s2 = gt.update({ gear: 4, stage: 'D', speedKmh: 80, iceRpm: 3060, torqueNm: 385, engagement: 'locked' }, 2165);
+        assert(s2.lastShift && s2.lastShift.from === 6 && s2.lastShift.to === 4, 'must record 6->4 shift');
+        assert.strictEqual(s2.lastShift.durationMs, 165, 'must time hardware shift precisely (165ms)');
+        assert.strictEqual(s2.ratioText, '1.67:1');
+        assert.strictEqual(s2.inputTorqueNm, 385);
+
+        // Sailing overrides to 'sailing'
+        const s3 = gt.update({ gear: 7, stage: 'D', speedKmh: 90, iceRpm: 0, sailing: true, engagement: 'open' }, 3000);
+        assert.strictEqual(s3.clutchState, 'sailing');
+
+        // Slip detection (+220 rpm above locked shaft speed)
+        const s4 = gt.update({ gear: 4, stage: 'D', speedKmh: 80, iceRpm: 3320, engagement: 'locked' }, 4000);
+        assert.strictEqual(s4.clutchState, 'slip', 'expected slip when measured shaft exceeds locked RPM by >120');
+
+        // 6. RegenTracker: integrates EV regen vs hydraulic friction braking
+        const rt = new RegenTracker();
+        assert.strictEqual(rt.update(-20, 0, 50, 'D', 1000), null, 'first tick establishes baseline');
+        rt.update(-30, 0, 45, 'D', 2000); // +30 kJ regen
+        const pct = rt.update(0, 10, 40, 'D', 3000); // +10 kJ friction -> 30/(30+10) = 75%
+        assert.strictEqual(pct, 75, 'regen recovery % must equal 75%');
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {

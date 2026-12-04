@@ -1112,13 +1112,35 @@ function decodeResetLogicData(v, fallbackUnits) {
         const avgFuelL100 = fuelValid ? bcToL100(rawFuel * 0.1, fuelUnit) : null;
         const avgEvKmPerKwh = bcEvToKmPerKwh(rawEv, evUnitRaw, null, true, fbEvKind);
 
+        const isMiles = unitsObj.tachoDigital === 2 || unitsObj.tachoDigital === 'MILES';
+        const distScale = isMiles ? (0.1 * 1.609344) : 0.1;
         let edriveDistKm = null;
         if (typeof picked.counterDistanceEDrive === 'number' && isFinite(picked.counterDistanceEDrive) &&
             picked.counterDistanceEDrive >= 0 && picked.counterDistanceEDrive < 0xFFFFFFF0) {
-            const isMiles = unitsObj.tachoDigital === 2 || unitsObj.tachoDigital === 'MILES';
-            // BMW BCData3 counterDistanceEDrive is in tenths of km/mi (e.g. 191 -> 19.1 km)
-            const rawD = picked.counterDistanceEDrive * 0.1;
-            edriveDistKm = isMiles ? rawD * 1.609344 : rawD;
+            edriveDistKm = picked.counterDistanceEDrive * distScale;
+        }
+        let tripDistKm = null;
+        if (typeof picked.counterDistance === 'number' && isFinite(picked.counterDistance) &&
+            picked.counterDistance >= 0 && picked.counterDistance < 0xFFFFFFF0) {
+            tripDistKm = picked.counterDistance * distScale;
+        }
+        let coastingDistKm = null;
+        if (typeof picked.counterDistanceCoasting === 'number' && isFinite(picked.counterDistanceCoasting) &&
+            picked.counterDistanceCoasting >= 0 && picked.counterDistanceCoasting < 0xFFFFFFF0) {
+            coastingDistKm = picked.counterDistanceCoasting * distScale;
+        }
+        let avgSpeedKmh = null;
+        if (typeof picked.speedAverage === 'number' && isFinite(picked.speedAverage) &&
+            picked.speedAverage > 0 && picked.speedAverage < 65530) {
+            avgSpeedKmh = picked.speedAverage * distScale;
+        }
+        let tripMinutes = null;
+        if (picked.dateTimeTrip && typeof picked.dateTimeTrip === 'object') {
+            const dh = picked.dateTimeTrip.hour !== undefined ? picked.dateTimeTrip.hour : picked.dateTimeTrip.hours;
+            const dm = picked.dateTimeTrip.minute !== undefined ? picked.dateTimeTrip.minute : picked.dateTimeTrip.minutes;
+            if (typeof dh === 'number' && typeof dm === 'number' && isFinite(dh) && isFinite(dm) && dh < 250 && dm < 60) {
+                tripMinutes = dh * 60 + dm;
+            }
         }
         return {
             resetOption: pickedMeta.id,
@@ -1126,6 +1148,10 @@ function decodeResetLogicData(v, fallbackUnits) {
             avgFuelL100,
             avgEvKmPerKwh,
             edriveDistKm,
+            tripDistKm,
+            coastingDistKm,
+            avgSpeedKmh,
+            tripMinutes,
             rawDiag: 'opt=' + String(v.activeResetLogic !== undefined ? v.activeResetLogic : pickedMeta.code) +
                 ' f=' + String(rawFuel !== undefined ? rawFuel : '-') + '(' + String(fuelUnitRaw !== undefined ? fuelUnitRaw : '-') + ')' +
                 ' e=' + String(rawEv !== undefined ? rawEv : '-') + '(' + String(evUnitRaw !== undefined ? evUnitRaw : '-') + ')',
@@ -1145,6 +1171,10 @@ function decodeResetLogicData(v, fallbackUnits) {
             avgFuelL100: fuelOk ? bcToL100(rawF * 0.1, fUnit) : null,
             avgEvKmPerKwh: bcEvToKmPerKwh(rawE, v.electricUnit, null, true, fbEvKind),
             edriveDistKm: null,
+            tripDistKm: null,
+            coastingDistKm: null,
+            avgSpeedKmh: null,
+            tripMinutes: null,
             rawDiag: 'avg f=' + String(rawF !== undefined ? rawF : '-') + ' e=' + String(rawE !== undefined ? rawE : '-'),
         };
     }
@@ -1182,6 +1212,360 @@ class GearGuess {
 }
 
 const ZF8_RATIOS = [4.714, 3.143, 2.106, 1.667, 1.285, 1.000, 0.839, 0.667];
+
+function isQualifierInvalid(q) {
+    if (q === undefined || q === null) return false;
+    if (typeof q === 'number') return q === 15 || q === 14 || q === 255;
+    if (typeof q === 'string') return /UNGUELTIG|INVALID|NICHT_VERFUEGBAR|UNBEFUELLT|FEHLER/i.test(q);
+    return false;
+}
+
+/**
+ * Decode BMW Powertrain.WheelMomentDrive4 positive engagement (lockup/shift/decoupled)
+ * and redundant rear-axle shaft RPM.
+ */
+function decodePositiveEngagement(v) {
+    const raw = (v && typeof v === 'object') ? v.statusPositiveEngagementPowerTrain : v;
+    let state = null;
+    if (typeof raw === 'number') {
+        if (raw === 4) state = 'locked';
+        else if (raw === 8 || raw === 9 || raw === 13) state = 'shifting';
+        else if (raw === 12) state = 'open';
+        else if (raw === 14) state = 'parked';
+    } else if (typeof raw === 'string') {
+        const u = raw.trim().toUpperCase();
+        if (u.indexOf('VOLLER_KRAFTSCHLUSS') >= 0) state = 'locked';
+        else if (u.indexOf('SCHALTVORGANG') >= 0) state = 'shifting';
+        else if (u.indexOf('AUSGEKUPPELT') >= 0) state = 'open';
+        else if (u.indexOf('KAROSSERIE') >= 0) state = 'parked';
+    }
+    let rearAxleRpm = null;
+    if (v && typeof v === 'object' && !isQualifierInvalid(v.qualifierActualValueRPMBackAxleRedundant)) {
+        const rr = v.actualValueRPMBackAxleRedundant;
+        if (typeof rr === 'number' && isFinite(rr) && rr >= 0 && rr < 65530) {
+            rearAxleRpm = rr >= 32768 ? Math.abs(rr - 32768) : rr;
+        }
+    }
+    return { state, rearAxleRpm };
+}
+
+/**
+ * Decode BMW Efficiencytainment.statusPowerTrainSailing (decoupled coasting / sailing state).
+ */
+function decodeSailingState(v) {
+    const raw = (v && typeof v === 'object') ? v.statusSailingDrive : v;
+    if (typeof raw === 'number') {
+        if (raw === 2 || raw === 3 || raw === 5) return true;
+        if (raw === 0 || raw === 1 || raw === 4) return false;
+        return null;
+    }
+    if (typeof raw === 'string') {
+        const u = raw.trim().toUpperCase();
+        if (u === 'SEGELN_AKTIV' || u === 'GEBREMSTES_SEGELN' || u === 'UEBERGANG_IN_SEGELN') return true;
+        if (u === 'SEGELN_NICHT_MOEGLICH' || u === 'SEGELN_MOEGLICH_PASSIV' || u === 'UEBERGANG_AUS_SEGELN') return false;
+    }
+    return null;
+}
+
+/**
+ * Decode BMW FES.displaySportPowertrain (combined EV/ICE torque, power, and e-machine RPM).
+ */
+function decodeSportPowertrain(v) {
+    if (!v || typeof v !== 'object') return null;
+    let emotorRpm = null;
+    const rawRpm = v.displaySportRpmEmachine;
+    if (typeof rawRpm === 'number' && isFinite(rawRpm) && rawRpm >= 0 && rawRpm < 65530) {
+        const val = rawRpm >= 32768 ? Math.abs(rawRpm - 32768) : rawRpm;
+        if (val <= 18000) emotorRpm = val;
+    }
+    let torqueNm = null;
+    const rawTq = v.displaySportTorquePowertrain;
+    if (typeof rawTq === 'number' && isFinite(rawTq) && rawTq >= 0 && rawTq < 4090) {
+        // BMW BN2020 12-bit Sport torque uses either signed 0.5 Nm/bit offset -1023.5 or direct 0..1000 Nm
+        const decoded = rawTq >= 1400 ? (rawTq * 0.5 - 1023.5) : rawTq;
+        if (decoded >= -400 && decoded <= 1200) torqueNm = decoded;
+    }
+    let powerKw = null;
+    const rawPw = v.displaySportPowerPowertrain;
+    if (typeof rawPw === 'number' && isFinite(rawPw) && rawPw >= 0 && rawPw < 4090) {
+        if (rawPw <= 900) powerKw = rawPw;
+    }
+    if (emotorRpm === null && torqueNm === null && powerKw === null) return null;
+    return { emotorRpm, torqueNm, powerKw };
+}
+
+/**
+ * Decode extra passive fields from BasicDataSetWrapper (e-motor shaft RPM/torque,
+ * road friction mu, IBS 12V voltage, xDrive split) with strict sentinel/qualifier guards.
+ */
+function decodeBasicDataSetExtras(v) {
+    if (!v || typeof v !== 'object') return {};
+    const out = {};
+    if (!isQualifierInvalid(v.qualifierRpmEmETractSys1ActualValue)) {
+        const r = v.rpmEmETractSys1ActualValue;
+        if (typeof r === 'number' && isFinite(r) && r >= 0 && r < 65530) {
+            const rpmVal = r >= 20000 ? Math.abs(r - 32768) : r;
+            if (rpmVal <= 18000) out.emotorRpm = rpmVal;
+        }
+        const tq = v.torquerpmEmETractSys1ActualValue;
+        if (typeof tq === 'number' && isFinite(tq) && tq >= 0 && tq < 4090) {
+            const tqVal = tq * 0.5 - 1023.5;
+            if (tqVal >= -400 && tqVal <= 600) out.emotorTorqueNm = tqVal;
+        }
+    }
+    if (typeof v.mueEstimatedTyresStreet === 'number' && isFinite(v.mueEstimatedTyresStreet) &&
+        v.mueEstimatedTyresStreet > 0 && v.mueEstimatedTyresStreet <= 200) {
+        out.roadGripMu = Math.round(v.mueEstimatedTyresStreet) / 100;
+    }
+    if (typeof v.statusVoltageIntelligentBoardnetSensor === 'number' &&
+        isFinite(v.statusVoltageIntelligentBoardnetSensor) &&
+        v.statusVoltageIntelligentBoardnetSensor < 65530) {
+        const rv = v.statusVoltageIntelligentBoardnetSensor;
+        if (rv >= 90 && rv <= 170) out.ibsV12 = rv * 0.1;
+        else if (rv >= 9000 && rv <= 17000) out.ibsV12 = rv * 0.001;
+        else if (rv >= 9 && rv <= 17) out.ibsV12 = rv;
+    }
+    if (!isQualifierInvalid(v.qualifierValueDistributionLongitudinalTorqueRearAxisFrontAxis) &&
+        typeof v.valueDistributionLongitudinalTorqueRearAxisFrontAxis === 'number' &&
+        isFinite(v.valueDistributionLongitudinalTorqueRearAxisFrontAxis) &&
+        v.valueDistributionLongitudinalTorqueRearAxisFrontAxis <= 100) {
+        out.xdriveFrontPct = v.valueDistributionLongitudinalTorqueRearAxisFrontAxis;
+    }
+    return out;
+}
+
+/**
+ * Real-time ZF 8HP / 8P75PH transmission dynamics tracker (works identically in EV and ICE):
+ *   - Self-calibrates shaft RPM per km/h*ratio when locked so slip RPM & EV bellhousing RPM stay accurate.
+ *   - Tracks hardware clutch engagement (LOCKED / SHIFTING / SLIP / SAILING / OPEN / PARKED).
+ *   - Measures shift transition speed (ms) from engagement/gear edges without fabricating timings.
+ *   - Tracks rolling 60-second Peak G-force for the Performance reticle.
+ */
+class GearboxTracker {
+    constructor() {
+        this.reset();
+    }
+
+    reset() {
+        this.rpmPerKmhRatio = 22.93; // G30 ZF 8HP default (2.93 final drive * 7.825 wheel rpm/kmh)
+        this._calCount = 0;
+        this._prevGear = null;
+        this._prevEng = null;
+        this._shiftActive = false;
+        this._shiftFrom = null;
+        this._shiftTo = null;
+        this._shiftStartMs = 0;
+        this._shiftHasHwStart = false;
+        this.lastShift = null; // { from, to, durationMs, atMs }
+        this._peakG = 0;
+        this._peakGAt = 0;
+    }
+
+    update(inp, nowMs) {
+        const d = inp || {};
+        const now = typeof nowMs === 'number' && isFinite(nowMs) ? nowMs : Date.now();
+        const gear = (typeof d.gear === 'number' && d.gear >= 1 && d.gear <= 8) ? d.gear : null;
+        const stage = d.stage || null;
+        const speedKmh = (typeof d.speedKmh === 'number' && isFinite(d.speedKmh) && d.speedKmh >= 0) ? d.speedKmh : 0;
+        const iceRpm = (typeof d.iceRpm === 'number' && isFinite(d.iceRpm) && d.iceRpm >= 0) ? d.iceRpm : 0;
+        const emRpm = (typeof d.emotorRpm === 'number' && isFinite(d.emotorRpm) && d.emotorRpm >= 0) ? d.emotorRpm : null;
+        const engagement = d.engagement || null;
+        const sailing = d.sailing === true;
+        const ratio = gear ? ZF8_RATIOS[gear - 1] : null;
+        const isEvDrive = iceRpm < 350;
+
+        // 1. Measured vs physics-derived input shaft RPM
+        let measuredRpm = null;
+        let shaftSource = 'none';
+        if (!isEvDrive) {
+            measuredRpm = iceRpm;
+            shaftSource = 'ice';
+        } else if (emRpm !== null) {
+            measuredRpm = emRpm;
+            shaftSource = 'emotor';
+        }
+
+        // Self-calibrate final drive constant during locked cruise
+        if (gear && ratio && speedKmh >= 20 && measuredRpm !== null && measuredRpm >= 600 &&
+            !sailing && (engagement === 'locked' || engagement === null)) {
+            const obsK = measuredRpm / (speedKmh * ratio);
+            if (obsK >= 16 && obsK <= 34) {
+                if (this._calCount === 0) {
+                    this.rpmPerKmhRatio = obsK;
+                } else {
+                    const alpha = this._calCount < 20 ? 0.15 : 0.03;
+                    this.rpmPerKmhRatio = this.rpmPerKmhRatio * (1 - alpha) + obsK * alpha;
+                }
+                this._calCount++;
+            }
+        }
+
+        const expectedLockedRpm = (gear && ratio && speedKmh >= 2)
+            ? Math.round(speedKmh * this.rpmPerKmhRatio * ratio) : null;
+        const shaftRpm = measuredRpm !== null
+            ? Math.round(measuredRpm)
+            : ((expectedLockedRpm !== null && !sailing && stage !== 'N' && stage !== 'P') ? expectedLockedRpm : 0);
+        if (measuredRpm === null && shaftRpm > 0) shaftSource = 'calc';
+
+        let slipRpm = null;
+        if (measuredRpm !== null && expectedLockedRpm !== null && speedKmh >= 10 && !sailing && engagement !== 'open') {
+            slipRpm = Math.round(measuredRpm - expectedLockedRpm);
+        }
+
+        // 2. Shift detection & timing
+        if (engagement === 'shifting' && this._prevEng !== 'shifting') {
+            this._shiftActive = true;
+            this._shiftFrom = this._prevGear || gear;
+            this._shiftTo = null;
+            this._shiftStartMs = now;
+            this._shiftHasHwStart = true;
+        }
+        if (gear && this._prevGear && gear !== this._prevGear) {
+            if (!this._shiftActive) {
+                this._shiftActive = true;
+                this._shiftFrom = this._prevGear;
+                this._shiftStartMs = now;
+                this._shiftHasHwStart = false;
+            }
+            this._shiftTo = gear;
+            // If no hardware engagement stream is present, immediately record the gear transition
+            if (!this._shiftHasHwStart && engagement === null) {
+                this.lastShift = { from: this._shiftFrom, to: gear, durationMs: null, atMs: now };
+            }
+        }
+        if (this._shiftActive) {
+            const elapsed = now - this._shiftStartMs;
+            const lockedAgain = engagement === 'locked' && this._prevEng === 'shifting';
+            const rpmSettled = !this._shiftHasHwStart && this._shiftTo && slipRpm !== null &&
+                Math.abs(slipRpm) <= 85 && elapsed >= 90;
+            if ((lockedAgain || rpmSettled) && this._shiftFrom && (this._shiftTo || gear) &&
+                this._shiftFrom !== (this._shiftTo || gear)) {
+                const dur = (elapsed >= 80 && elapsed <= 950) ? Math.round(elapsed) : null;
+                this.lastShift = {
+                    from: this._shiftFrom,
+                    to: this._shiftTo || gear,
+                    durationMs: dur,
+                    atMs: now,
+                };
+                this._shiftActive = false;
+            } else if (elapsed > 1400) {
+                if (this._shiftFrom && this._shiftTo && this._shiftFrom !== this._shiftTo) {
+                    this.lastShift = { from: this._shiftFrom, to: this._shiftTo, durationMs: null, atMs: now };
+                }
+                this._shiftActive = false;
+            }
+        }
+        if (gear) this._prevGear = gear;
+        if (engagement !== null) this._prevEng = engagement;
+
+        // 3. Clutch engagement semantic state
+        let clutchState = 'idle';
+        if (stage === 'P' || engagement === 'parked') {
+            clutchState = 'parked';
+        } else if (sailing) {
+            clutchState = 'sailing';
+        } else if (engagement === 'shifting') {
+            clutchState = 'shifting';
+        } else if (engagement === 'open' || stage === 'N') {
+            clutchState = 'open';
+        } else if (slipRpm !== null && Math.abs(slipRpm) >= 120 && speedKmh >= 12) {
+            clutchState = 'slip';
+        } else if (engagement === 'locked' || (gear && speedKmh >= 10 && stage === 'D')) {
+            clutchState = 'locked';
+        }
+
+        // 4. Combined transmission input torque (Nm) across EV & ICE
+        let inputTorqueNm = null;
+        if (typeof d.sportTorqueNm === 'number' && isFinite(d.sportTorqueNm)) {
+            inputTorqueNm = Math.round(d.sportTorqueNm);
+        } else if (!isEvDrive && typeof d.torqueNm === 'number' && isFinite(d.torqueNm)) {
+            const extraEm = (typeof d.emotorTorqueNm === 'number' && isFinite(d.emotorTorqueNm)) ? d.emotorTorqueNm : 0;
+            inputTorqueNm = Math.round(d.torqueNm + extraEm);
+        } else if (isEvDrive && typeof d.emotorTorqueNm === 'number' && isFinite(d.emotorTorqueNm)) {
+            inputTorqueNm = Math.round(d.emotorTorqueNm);
+        } else if (isEvDrive && typeof d.hvKw === 'number' && isFinite(d.hvKw) && shaftRpm >= 250) {
+            // Physics fallback inside ZF 8P75PH bellhousing: T = P * 9549 * eta / rpm
+            const est = (d.hvKw * 8600) / shaftRpm;
+            if (isFinite(est)) inputTorqueNm = Math.round(Math.max(-300, Math.min(450, est)));
+        }
+
+        // 5. Rolling 60-second Peak G-force
+        const gLat = (typeof d.gLat === 'number' && isFinite(d.gLat)) ? d.gLat : 0;
+        const gLong = (typeof d.gLong === 'number' && isFinite(d.gLong)) ? d.gLong : 0;
+        const gMag = Math.sqrt(gLat * gLat + gLong * gLong);
+        if (stage === 'P') {
+            this._peakG = 0;
+            this._peakGAt = now;
+        } else if (gMag >= this._peakG || (now - this._peakGAt) > 60000) {
+            this._peakG = gMag;
+            this._peakGAt = now;
+        }
+
+        return {
+            gear,
+            ratio,
+            ratioText: ratio ? (ratio.toFixed(2) + ':1') : '',
+            shaftRpm,
+            shaftSource,
+            expectedLockedRpm,
+            slipRpm,
+            clutchState,
+            engagement,
+            sailing,
+            inputTorqueNm,
+            lastShift: this.lastShift,
+            peakG: Math.round(this._peakG * 100) / 100,
+        };
+    }
+}
+
+/**
+ * Local session integrator computing Regen Recovery % = EV Regen / (EV Regen + Hydraulic Friction)
+ * with zero extra bus traffic.
+ */
+class RegenTracker {
+    constructor() {
+        this.reset();
+    }
+
+    reset() {
+        this.regenKj = 0;
+        this.frictionKj = 0;
+        this._lastMs = 0;
+        this._parkedSince = 0;
+    }
+
+    update(hvKw, frictionKw, speedKmh, stage, nowMs) {
+        const now = typeof nowMs === 'number' && isFinite(nowMs) ? nowMs : Date.now();
+        if (stage === 'P') {
+            if (!this._parkedSince) this._parkedSince = now;
+            else if (now - this._parkedSince > 600000) this.reset();
+            this._lastMs = now;
+            return this.pct();
+        }
+        this._parkedSince = 0;
+        if (this._lastMs > 0 && now > this._lastMs) {
+            const dt = Math.min(3, (now - this._lastMs) / 1000);
+            const moving = typeof speedKmh === 'number' && isFinite(speedKmh) && speedKmh > 3;
+            if (moving && dt > 0) {
+                if (typeof hvKw === 'number' && isFinite(hvKw) && hvKw < -0.5) {
+                    this.regenKj += Math.abs(hvKw) * dt;
+                }
+                if (typeof frictionKw === 'number' && isFinite(frictionKw) && frictionKw > 0.2) {
+                    this.frictionKj += frictionKw * dt;
+                }
+            }
+        }
+        this._lastMs = now;
+        return this.pct();
+    }
+
+    pct() {
+        const tot = this.regenKj + this.frictionKj;
+        if (tot < 15) return null;
+        return Math.max(0, Math.min(100, Math.round((this.regenKj / tot) * 100)));
+    }
+}
 
 function flagActive(v, restVal) {
     if (v === undefined || v === null) return null;
@@ -1689,6 +2073,8 @@ class SignalHub {
         this.navTracker = new NavTracker(this.opts);
         this.mediaTracker = new MediaTracker();
         this.leadTracker = new LeadVehicleTracker();
+        this.gearboxTracker = new GearboxTracker();
+        this.regenTracker = new RegenTracker();
         this.hudAlertTracker = new HudAlertTracker({
             log: this.log,
             dataDir: this.opts.dataDir || (ctx && ctx.dataDir),
@@ -1992,10 +2378,13 @@ class SignalHub {
                     v.valueTemperatureTransmissionOil > -40 && v.valueTemperatureTransmissionOil < 180) {
                     this.live.gearboxOilC = v.valueTemperatureTransmissionOil;
                 }
-                if (typeof v.valueDistributionLongitudinalTorqueRearAxisFrontAxis === 'number' &&
-                    isFinite(v.valueDistributionLongitudinalTorqueRearAxisFrontAxis)) {
-                    this.live.xdriveFrontPct = v.valueDistributionLongitudinalTorqueRearAxisFrontAxis;
-                }
+                const ex = decodeBasicDataSetExtras(v);
+                if (ex.xdriveFrontPct !== undefined) this.live.xdriveFrontPct = ex.xdriveFrontPct;
+                if (ex.emotorRpm !== undefined) { this.live.bdsEmotorRpm = ex.emotorRpm; this.live.bdsEmotorT = Date.now(); }
+                if (ex.emotorTorqueNm !== undefined) { this.live.bdsEmotorTorqueNm = ex.emotorTorqueNm; this.live.bdsEmotorT = Date.now(); }
+                if (ex.roadGripMu !== undefined) this.live.roadGripMu = ex.roadGripMu;
+                if (ex.ibsV12 !== undefined && this.live.v12 === undefined) this.live.ibsV12 = ex.ibsV12;
+                markReal();
             },
         });
 
@@ -2372,7 +2761,8 @@ class SignalHub {
         const wantGapAhead = (enabled && wantHud && ((s.hudHeadway || 'full') !== 'off' || anyHudHeadway)) || forceAll;
         const wantClimate = (enabled && wantPanel && s.cabinTempDisplay !== false) || forceAll;
         const wantMedia = (enabled && wantPanel && (s.widgetMedia !== false || s.widgetTrip !== false)) || forceAll;
-        const wantConsumption = (enabled && wantPanel && s.widgetConsumption !== false) || forceAll;
+        const wantConsumption = (enabled && wantPanel && (s.widgetConsumption !== false || s.widgetEfficiency !== false)) || forceAll;
+        const wantPerformance = (enabled && wantPanel && (s.widgetPerformance !== false || s.widgetThermals === true || s.widgetBrakes === true)) || forceAll;
         const wantNav = (enabled && wantHud) || forceAll;
         const wantHudAlerts = (enabled && wantHud) || forceAll;
 
@@ -2384,22 +2774,25 @@ class SignalHub {
         const wantElecAlerts = !legacyMute && s.alertElectrical !== false;
         const wantThermAlerts = !legacyMute && s.alertThermals !== false;
         const veh = s.vehicle || 'auto';
-        const wantIceReason = (enabled && veh !== 'ice' && s.iceChargeBar !== false &&
-            ((wantCluster && (s.brakeIndicator || 'bar_num') !== 'off') || (wantHud && anyHudBrake))) || forceAll;
+        const wantIceReason = (enabled && veh !== 'ice' && ((s.widgetEfficiency === true && wantPanel) || (s.iceChargeBar !== false &&
+            ((wantCluster && (s.brakeIndicator || 'bar_num') !== 'off') || (wantHud && anyHudBrake))))) || forceAll;
+        const wantSailing = (enabled && (wantConsumption || wantPerformance)) || forceAll;
 
         this._demand = {
             gapAhead: wantGapAhead,
             climate: wantClimate,
             media: wantMedia,
             consumption: wantConsumption,
+            performance: wantPerformance,
             nav: wantNav,
             hudAlerts: wantHudAlerts,
             effReason: wantIceReason,
-            brakeUds: (enabled && ((wantCluster && (s.brakeIndicator || 'bar_num') !== 'off') || (wantHud && anyHudBrake))) || forceAll,
+            effSailing: wantSailing,
+            brakeUds: (enabled && (wantPerformance || (wantCluster && (s.brakeIndicator || 'bar_num') !== 'off') || (wantHud && anyHudBrake))) || forceAll,
             hvUds: (enabled && veh !== 'ice') || forceAll,
-            v12Uds: (enabled && (wantElecAlerts || (wantPanel && (s.widgetTrip !== false || s.widgetElectrical === true)) || (wantCluster && (crMode === 'auto' || crMode === 'v12')))) || forceAll,
-            gbxUds: (enabled && (wantThermAlerts || (wantPanel && (s.widgetTrip !== false || s.widgetThermals === true)) || (wantCluster && (clMode === 'oil_gbx' || crMode === 'gbx')))) || forceAll,
-            iatUds: (enabled && ((wantPanel && (s.widgetTrip !== false || s.widgetThermals === true) && veh !== 'phev') || (wantCluster && (crMode === 'iat' || crMode === 'auto')))) || forceAll,
+            v12Uds: (enabled && (wantElecAlerts || (wantPanel && (s.widgetHealth !== false || s.widgetTrip !== false || s.widgetElectrical === true)) || (wantCluster && (crMode === 'auto' || crMode === 'v12')))) || forceAll,
+            gbxUds: (enabled && (wantThermAlerts || wantPerformance || (wantPanel && (s.widgetHealth !== false || s.widgetTrip !== false || s.widgetThermals === true)) || (wantCluster && (clMode === 'oil_gbx' || crMode === 'gbx')))) || forceAll,
+            iatUds: (enabled && ((wantPerformance && veh !== 'phev') || (wantPanel && (s.widgetTrip !== false || s.widgetThermals === true) && veh !== 'phev') || (wantCluster && (crMode === 'iat' || crMode === 'auto')))) || forceAll,
         };
 
         if (!this._started || this.stopped) return this._demand;
@@ -2416,6 +2809,10 @@ class SignalHub {
             if (dec.avgFuelL100 !== null) this.live.rlAvgFuelL100 = dec.avgFuelL100;
             if (dec.avgEvKmPerKwh !== null) this.live.rlAvgEvKmPerKwh = dec.avgEvKmPerKwh;
             if (dec.edriveDistKm !== null) this.live.bcEdriveKm = dec.edriveDistKm;
+            if (dec.tripDistKm !== null) this.live.bcTripDistKm = dec.tripDistKm;
+            if (dec.coastingDistKm !== null) this.live.bcCoastingKm = dec.coastingDistKm;
+            if (dec.avgSpeedKmh !== null) this.live.rlAvgSpeedKmh = dec.avgSpeedKmh;
+            if (dec.tripMinutes !== null) this.live.rlTripMinutes = dec.tripMinutes;
             this.live.bcRawDiag = srcTag.toUpperCase() + ' ' + dec.rawDiag;
             markReal();
         };
@@ -2428,6 +2825,29 @@ class SignalHub {
             averageConsumption: (v) => applyResetLogic('rl1', v),
         });
 
+        this._setDynSub('powertrainEng', wantPerformance, 'de.bmw.powertrain.Powertrain', '1', {
+            WheelMomentDrive4: (v) => {
+                const dec = decodePositiveEngagement(v);
+                if (dec.state !== null) {
+                    this.live.gbxEngagement = dec.state;
+                    this.live.gbxEngT = Date.now();
+                    markReal();
+                }
+                if (dec.rearAxleRpm !== null) this.live.rearAxleRpm = dec.rearAxleRpm;
+            },
+        }, () => { this.live.gbxEngagement = undefined; this.live.rearAxleRpm = undefined; });
+
+        this._setDynSub('sportPt', wantPerformance, 'de.bmw.infotainment.drivingexcitement.FES', '1', {
+            displaySportPowertrain: (v) => {
+                const dec = decodeSportPowertrain(v);
+                if (!dec) return;
+                if (dec.emotorRpm !== null) { this.live.sportEmotorRpm = dec.emotorRpm; this.live.sportPtT = Date.now(); }
+                if (dec.torqueNm !== null) { this.live.sportTorqueNm = dec.torqueNm; this.live.sportPtT = Date.now(); }
+                if (dec.powerKw !== null) { this.live.sportPowerKw = dec.powerKw; this.live.sportPtT = Date.now(); }
+                markReal();
+            },
+        }, () => { this.live.sportEmotorRpm = undefined; this.live.sportTorqueNm = undefined; this.live.sportPowerKw = undefined; });
+
         this._setDynSub('effReason', wantIceReason, 'de.bmw.infotainment.drivingexcitement.Efficiencytainment', '1', {
             statusReasonPowerUpCombustionEngine: (v) => {
                 const r = decodeIceStartReason(v);
@@ -2437,6 +2857,16 @@ class SignalHub {
                 }
             },
         }, () => { this.live.iceStartReason = undefined; });
+
+        this._setDynSub('effSailing', wantSailing, 'de.bmw.infotainment.drivingexcitement.Efficiencytainment', '1', {
+            statusPowerTrainSailing: (v) => {
+                const sail = decodeSailingState(v);
+                if (sail !== null) {
+                    this.live.sailing = sail;
+                    markReal();
+                }
+            },
+        }, () => { this.live.sailing = undefined; });
 
         this._setDynSub('gapAhead', wantGapAhead, 'de.bmw.dass.GapVehicleAhead', '1', {
             GapVehicleDrivingAhead: (v) => {
@@ -3267,6 +3697,22 @@ class SignalHub {
             d.bcResetOption = 'trip';
             d.bcResetLabel = 'SINCE START';
             d.bcEdriveKm = simKind === 'ice' ? null : 19.1;
+            d.bcTripDistKm = 42.6;
+            d.bcCoastingKm = 5.4;
+            d.bcAvgSpeedKmh = 64;
+            d.regenRecoveryPct = simKind === 'ice' ? null : 74;
+            d.sailing = false;
+            d.roadGripMu = 0.94;
+            const demoEmRpm = (d.rpm < 350 && d.gear >= 1 && d.gear <= 8)
+                ? Math.round((d.speedKmh || 0) * 22.93 * ZF8_RATIOS[d.gear - 1]) : null;
+            d.gearbox = this.gearboxTracker.update({
+                gear: d.gear, stage: d.stage, speedKmh: d.speedKmh,
+                iceRpm: d.rpm, emotorRpm: demoEmRpm,
+                torqueNm: d.torqueNm, hvKw: d.hvKw,
+                engagement: d.stage === 'P' ? 'parked' : 'locked',
+                sailing: false, gLat: d.gLat, gLong: d.gLong,
+            }, now);
+            d.peakG = d.gearbox.peakG;
             d.bcRawDiag = 'DEMO';
             return d;
         }
@@ -3332,6 +3778,29 @@ class SignalHub {
             ? l.udsHvV
             : ((typeof l.lscVolts === 'number' && now - (l.lscVoltsT || 0) < 120000) ? l.lscVolts : null);
 
+        const sportFresh = l.sportPtT && (now - l.sportPtT < 3500);
+        const bdsEmFresh = l.bdsEmotorT && (now - l.bdsEmotorT < 4000);
+        const engFresh = l.gbxEngT && (now - l.gbxEngT < 4000);
+        const liveEmotorRpm = (sportFresh && typeof l.sportEmotorRpm === 'number')
+            ? l.sportEmotorRpm
+            : ((bdsEmFresh && typeof l.bdsEmotorRpm === 'number') ? l.bdsEmotorRpm : null);
+        const gearbox = this.gearboxTracker.update({
+            gear: gear !== undefined ? gear : null,
+            stage: l.stage || null,
+            speedKmh,
+            iceRpm: l.rpm !== undefined ? l.rpm : 0,
+            emotorRpm: liveEmotorRpm,
+            torqueNm: l.torqueNm !== undefined ? l.torqueNm : null,
+            emotorTorqueNm: (bdsEmFresh && typeof l.bdsEmotorTorqueNm === 'number') ? l.bdsEmotorTorqueNm : null,
+            sportTorqueNm: (sportFresh && typeof l.sportTorqueNm === 'number') ? l.sportTorqueNm : null,
+            hvKw,
+            engagement: engFresh ? l.gbxEngagement : null,
+            sailing: l.sailing === true,
+            gLat: l.gLat !== undefined ? l.gLat : null,
+            gLong,
+        }, now);
+        const regenRecoveryPct = this.regenTracker.update(hvKw, fb.frictionKw, speedKmh, l.stage || null, now);
+
         return {
             speedKmh: l.speedKmh !== undefined ? l.speedKmh : null,
             rpm: l.rpm !== undefined ? l.rpm : 0,
@@ -3353,6 +3822,13 @@ class SignalHub {
             bcResetOption: l.bcResetOption || null,
             bcResetLabel: l.bcResetLabel || '',
             bcEdriveKm: l.bcEdriveKm !== undefined ? l.bcEdriveKm : null,
+            bcTripDistKm: l.bcTripDistKm !== undefined ? l.bcTripDistKm : null,
+            bcCoastingKm: l.bcCoastingKm !== undefined ? l.bcCoastingKm : null,
+            regenRecoveryPct,
+            sailing: l.sailing === true,
+            gearbox,
+            peakG: gearbox.peakG,
+            roadGripMu: l.roadGripMu !== undefined ? l.roadGripMu : null,
             bcRawDiag: l.bcRawDiag || '',
             erangeKm: (ipcFresh && typeof this.ipc.erange === 'number') ? this.ipc.erange : (l.erangeKm !== undefined ? l.erangeKm : null),
             frangeKm: (ipcFresh && typeof this.ipc.frange === 'number') ? this.ipc.frange : (l.frangeKm !== undefined ? l.frangeKm : null),
@@ -3394,11 +3870,11 @@ class SignalHub {
             charging,
             localClockOffsetMin,
             carClockSource: l.carClockSource || null,
-            tripDistKm: l.tripDistKm !== undefined ? l.tripDistKm : null,
+            tripDistKm: l.bcTripDistKm !== undefined ? l.bcTripDistKm : (l.tripDistKm !== undefined ? l.tripDistKm : null),
             rawWayPassed: l.rawWayPassed !== undefined ? l.rawWayPassed : null,
             odoKm: l.odoKm !== undefined ? l.odoKm : null,
-            tripMinutes: l.tripMinutes !== undefined ? l.tripMinutes : null,
-            bcAvgSpeedKmh: l.bcAvgSpeedKmh !== undefined ? l.bcAvgSpeedKmh : null,
+            tripMinutes: l.rlTripMinutes !== undefined ? l.rlTripMinutes : (l.tripMinutes !== undefined ? l.tripMinutes : null),
+            bcAvgSpeedKmh: l.rlAvgSpeedKmh !== undefined ? l.rlAvgSpeedKmh : (l.bcAvgSpeedKmh !== undefined ? l.bcAvgSpeedKmh : null),
             probeRemainingSec,
             probeSavedPath: this.probe.savedPath,
             driveMode: l.driveMode || 'comfort',
@@ -3407,7 +3883,7 @@ class SignalHub {
             cabinHvacMode: resolveHvacMode(this.hvacState, l.cabinTempC),
             rawCabinTemp: l.rawCabinTemp !== undefined ? l.rawCabinTemp : null,
             gearboxOilC: l.gearboxOilC !== undefined ? l.gearboxOilC : null,
-            v12: l.v12 !== undefined ? l.v12 : null,
+            v12: l.v12 !== undefined ? l.v12 : (l.ibsV12 !== undefined ? l.ibsV12 : null),
             soc12: l.soc12 !== undefined ? l.soc12 : null,
             rawSoc12: l.rawSoc12 !== undefined ? l.rawSoc12 : null,
             leadVehicle: this.leadTracker.snapshot(speedKmh, now),
@@ -3452,11 +3928,12 @@ class SignalHub {
 }
 
 module.exports = {
-    SignalHub, GearGuess, FastKw, DemoGenerator, LeadVehicleTracker,
+    SignalHub, GearGuess, FastKw, DemoGenerator, LeadVehicleTracker, GearboxTracker, RegenTracker, ZF8_RATIOS,
     decodeStatusBattery2, decodeCabinTemp,
     createHvacState, feedHvacClimate2, feedHvacClimateMaster, resolveHvacMode,
     calcCarClockOffsetMin, calcFullLocalDateOffsetMin, calcAutoTimeOffsetMin, calcKombiShowTimeOffsetMin, parseHmiTimeZoneOffsetMin,
     computeFrictionBrake, computeChargingState, computeIceBatteryCharge, decodeIceStartReason,
+    decodePositiveEngagement, decodeSailingState, decodeSportPowertrain, decodeBasicDataSetExtras,
     decodeDscPressure, decodeDscPedal, decodeDscRegen, bcToL100, bcEvToKmPerKwh, decodeResetOption, decodeResetLogicData,
     flagActive, gearOf, stageOf, selectionOf, programOf, driveModeOf,
 };
