@@ -3015,7 +3015,7 @@ function inBox(x, y, box) {
         } = require(path.join(APP_DIR, 'nav_tracker'));
         const {
             NW: HUD_NAV_W, NH: HUD_NAV_H, ROAD_W: HUD_ROAD_W, ROAD_H: HUD_ROAD_H,
-            drawHudAlertCard, drawHudAlertBanner,
+            drawHudAlertCard, drawHudAlertBanner, shortAlertLabel,
         } = require(path.join(APP_DIR, 'hud_nav_renderer'));
 
         const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-hud-alerts-'));
@@ -3131,6 +3131,32 @@ function inBox(x, y, box) {
         assert.strictEqual(sUnkFs.yieldHud, true);
         assert.strictEqual(sUnkFs.yieldReason, 'unseen_foresight_num_99');
         tracker.feedDisplayForesight({ dispForesightEvent: 'KEINE_ANZEIGE', dispSpeedForesightDistance: 65535 }, tNow + 200);
+
+        // 5b. BMW NaviCommonTypes.Distance struct & DelayTime struct on "Object detected" popup -> preserves distance & clean "OBJECT" pill label
+        const decObjPopup = decodeTrafficPopupArgs([true, 'CID_RECO_POPUP_WITH_SPEECH', {
+            eventName: 'Object detected',
+            eventTextCause: '',
+            distanceToEvent: { unit: 'FEET', displayLength: 500, rawLengthMeter: 152.4 },
+            eventDelay: { valid: true, timebase: 'MINUTES', duration: 4 },
+        }], 'traffic_popup2');
+        assert.strictEqual(decObjPopup.action, 'render');
+        assert.strictEqual(decObjPopup.alert.icon, 'hazard');
+        assert.strictEqual(decObjPopup.alert.dist, '500', 'NaviCommonTypes.Distance displayLength must populate dist');
+        assert.strictEqual(decObjPopup.alert.unit, 'ft', 'NaviCommonTypes.Distance unit FEET must map to ft');
+        assert(Math.abs(decObjPopup.alert.metres - 152.4) < 0.1, 'NaviCommonTypes.Distance rawLengthMeter must populate metres');
+        assert.strictEqual(decObjPopup.alert.subtitle, '+4 min', 'DelayTime struct (MINUTES=4) must decode to +4 min');
+        assert.strictEqual(shortAlertLabel(decObjPopup.alert), 'OBJECT', 'Object detected must shorten cleanly to OBJECT (never Object d)');
+        assert.strictEqual(shortAlertLabel({ title: 'Pothole ahead' }), 'POTHOLE', 'unmapped multi-word alert must prefer first whole word');
+
+        // Fallback when rawLengthMeter is 0 but displayLength + unit are valid
+        const decObjNoRawM = decodeTrafficPopupArgs([true, 'INFO', {
+            eventName: 'Object detected',
+            distanceToEvent: { unit: 'MILE_US', displayLength: 0.4, rawLengthMeter: 0 },
+        }], 'traffic_popup2');
+        assert.strictEqual(decObjNoRawM.alert.dist, '0.4');
+        assert.strictEqual(decObjNoRawM.alert.unit, 'mi');
+        assert.strictEqual(decObjNoRawM.alert.inside, false, '0.4 mi with rawLengthMeter=0 must not be treated as inside');
+        assert(decObjNoRawM.alert.metres > 600 && decObjNoRawM.alert.metres < 660);
 
         // 5. TrafficInformation2.warningPopup with text -> recreated as HUD alert card; DETOUR -> yields
         const decPopup = decodeTrafficPopupArgs([true, 'INFO', {

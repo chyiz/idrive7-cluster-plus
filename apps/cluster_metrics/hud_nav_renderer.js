@@ -981,20 +981,37 @@ function shortAlertLabel(alert) {
     if (/AVG\s+SPEED/.test(raw)) return 'AVG SPD';
     if (/UNEVEN/.test(raw)) return 'UNEVEN';
     if (/SPEED\s+BUMP|BUMP/.test(raw)) return 'BUMP';
+    if (/OBJECT|DEBRIS|OBSTACLE/.test(raw)) return 'OBJECT';
+    if (/BROKEN.?DOWN|STALLED|STOPPED\s+VEH/.test(raw)) return 'VEHICLE';
+    if (/WRONG.?WAY|GHOST/.test(raw)) return 'WRONG WAY';
+    if (/ANIMAL|WILDLIFE|DEER/.test(raw)) return 'ANIMAL';
     if (/SCHOOL/.test(raw)) return 'SCHOOL';
     if (/RAIL/.test(raw)) return 'RAIL';
     if (/CROSSWALK/.test(raw)) return 'CROSSWALK';
+    if (/BLACK\s+ICE|\bICE\b|ICY|FROST/.test(raw)) return 'ICE';
+    if (/SNOW|SLUSH/.test(raw)) return 'SNOW';
     if (/SLIPPERY/.test(raw)) return 'SLIPPERY';
-    if (/ACCIDENT|CRASH/.test(raw)) return 'ACCIDENT';
+    if (/FOG|MIST|VISIBILITY/.test(raw)) return 'FOG';
+    if (/FLOOD|AQUAPLAN/.test(raw)) return 'FLOOD';
+    if (/WIND|STORM|GALE/.test(raw)) return 'WIND';
+    if (/FIRE|SMOKE/.test(raw)) return 'FIRE';
+    if (/ACCIDENT|CRASH|COLLISION/.test(raw)) return 'ACCIDENT';
     if (/ROADWORK|CONSTRUCTION/.test(raw)) return 'WORK';
+    if (/LANE\s+CLOS|ROAD\s+CLOS|BLOCKED/.test(raw)) return 'CLOSED';
     if (/SHARP\s+LEFT/.test(raw)) return 'LEFT';
     if (/SHARP\s+RIGHT/.test(raw)) return 'RIGHT';
     if (/WINDING|CURVE/.test(raw)) return 'CURVE';
     if (/TRAFFIC/.test(raw)) return 'TRAFFIC';
+    if (/HAZARD|DANGER/.test(raw)) return 'HAZARD';
     if (/TOLL/.test(raw)) return 'TOLL';
     if (/STOP/.test(raw)) return 'STOP';
     if (/YIELD/.test(raw)) return 'YIELD';
-    if (raw) return raw.length > 9 ? raw.slice(0, 9).trim() : raw;
+    if (raw) {
+        if (raw.length <= 9) return raw;
+        const firstWord = raw.split(/\s+/)[0];
+        if (firstWord && firstWord.length >= 3 && firstWord.length <= 9) return firstWord;
+        return raw.slice(0, 9).trim();
+    }
     return ic ? ic.toUpperCase().slice(0, 8) : 'ALERT';
 }
 
