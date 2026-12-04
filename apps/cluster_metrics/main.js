@@ -357,6 +357,7 @@ mgu.run({
             lastPanelModeVis = isPanel;
             const panelOnlyComps = [
                 'SET_WIDGETMEDIA',
+                'SET_WIDGETCONSUMPTION',
                 'SET_WIDGETTRIP',
                 'SET_WIDGETTPMS',
                 'SET_WIDGETTHERMALS',
@@ -445,6 +446,7 @@ mgu.run({
 
             const rwParts = [];
             if (settings.get('widgetMedia') !== false) rwParts.push('Media');
+            if (settings.get('widgetConsumption') !== false) rwParts.push('Cons');
             if (settings.get('widgetTrip') !== false) rwParts.push('Trip');
             if (settings.get('widgetTpms') !== false) rwParts.push('Tires');
             if (settings.get('widgetThermals') !== false) rwParts.push('Therm');
@@ -626,11 +628,12 @@ mgu.run({
                 ? (' | Trip: ' + (units.distUnit === 'mi' ? (t.tripDistKm * 0.621371).toFixed(1) + ' mi' : t.tripDistKm.toFixed(1) + ' km') +
                     (typeof t.rawWayPassed === 'number' ? ' (raw=' + t.rawWayPassed + ')' : ''))
                 : '';
+            const bcDiag = t.bcRawDiag ? (' | BC: ' + t.bcRawDiag) : '';
             setTwoRow(
                 'DIAG_POWERTRAIN',
                 'Powertrain (' + profile.vehicleType.toUpperCase() + (t.demo ? ' DEMO' : ' LIVE') + ' - ' + profile.mode.toUpperCase() + ')',
                 'Efficiency: ' + hero.value + ' ' + hero.unit + ' | Secondary: ' + (sum.subText || '--') +
-                    ' | Speed: ' + spd.value + ' ' + spd.unit + ' @ ' + Math.round(t.rpm || 0) + ' rpm' + tripDiag
+                    ' | Speed: ' + spd.value + ' ' + spd.unit + ' @ ' + Math.round(t.rpm || 0) + ' rpm' + tripDiag + bcDiag
             );
 
             const socStr = (typeof t.soc === 'number' && isFinite(t.soc)) ? (t.soc.toFixed(1) + '%') : '--';
