@@ -388,7 +388,7 @@ class MediaTracker {
         this._hmiSub = null;
         this._mpSub = null;
 
-        // Right-wing BC page cycling state (checkbox-driven; high-beam double-tap removed)
+        // Right-wing BC page cycling state (push-only, zero polling)
         this.bcStep = 0;
         this.pageIndex = 0;
         this.bcClicks = 0;
@@ -398,8 +398,13 @@ class MediaTracker {
         this._stalkRest = null;
         this._stalkDownVal = null;
         this._stalkDownAt = 0;
+        this._stalkFired = false;
+        this._stalkSuppressed = false;
+        this._primaryStalkAt = 0;
+        this._turnSignalActive = false;
         this._lastTurnSignalAt = 0;
         this.rawStalk = null;
+        this.lastNonRestStalk = null;
         this.rawKombiSel = null;
 
         this._subs = [];
@@ -666,11 +671,14 @@ class MediaTracker {
 
     triggerBcClick(reason, nowMs) {
         const now = typeof nowMs === 'number' ? nowMs : Date.now();
-        if (now - this.lastBcAt < 220) return false;
+        const src = reason || 'bc';
+        // Longer cross-source cooldown (450ms) so stalk + delayed KombiIF status never double-count one press
+        const minGap = (this.lastBcSource && this.lastBcSource !== src) ? 450 : 300;
+        if (now - this.lastBcAt < minGap) return false;
         this.lastBcAt = now;
         this.bcClicks++;
         this.bcStep++;
-        this.lastBcSource = reason || 'bc';
+        this.lastBcSource = src;
         this.pageIndex = (this.pageIndex + 1) % PAGES.length;
         return true;
     }
@@ -696,41 +704,97 @@ class MediaTracker {
     }
 
     feedTurnSignal(v, nowMs) {
-        if (!isObj(v)) return;
-        this._lastTurnSignalAt = typeof nowMs === 'number' ? nowMs : Date.now();
+        if (!isObj(v)) return false;
+        const now = typeof nowMs === 'number' ? nowMs : Date.now();
+        const ctrl = v.controlIndicateDirection;
+        const act = v.activeFunctionIndicateDirection;
+        // Only suppress stalk clicks when a left/right turn indicator is ACTUALLY active —
+        // NEVER on cyclic StatusFunctionsIndicators heartbeats reporting BLINKEN_AUS (0)!
+        let active = false;
+        if (typeof ctrl === 'number') {
+            if (ctrl >= 1 && ctrl <= 4) active = true;
+        } else if (typeof ctrl === 'string') {
+            if (/^(?:TIPP|DAUER)_BLINKEN_(?:LINKS|RECHTS)_EIN$/i.test(ctrl.trim())) active = true;
+        }
+        if (!active) {
+            if (typeof act === 'number') {
+                if (act >= 7 && act <= 10) active = true;
+            } else if (typeof act === 'string') {
+                if (/^(?:TIPP|DAUER)BLINKEN_(?:LINKS|RECHTS)$/i.test(act.trim())) active = true;
+            }
+        }
+        if (active) {
+            this._turnSignalActive = true;
+            this._lastTurnSignalAt = now;
+            // Cancel any in-flight stalk press caused by flicking the turn-signal lever
+            if (this._stalkDownVal !== null) this._stalkSuppressed = true;
+        } else if (this._turnSignalActive) {
+            this._turnSignalActive = false;
+            this._lastTurnSignalAt = now;
+        }
+        return active;
     }
 
-    feedStalk(v, nowMs) {
+    feedStalk(v, nowMs, sourceTag) {
         const now = typeof nowMs === 'number' ? nowMs : Date.now();
         const raw = isObj(v) ? v.operationColumnStalks : v;
         if (typeof raw !== 'number' || !isFinite(raw) || raw === 255) return false;
+
+        // Deduplicate staggered UDP eventgroups: once primary IndicatorSteeringColumn is alive,
+        // ignore duplicate operationColumnStalks frames from IndicatorSteeringColumnComplete
+        if (sourceTag === 'stalk') {
+            this._primaryStalkAt = now;
+        } else if (sourceTag === 'stalk_complete' && this._primaryStalkAt > 0 && now - this._primaryStalkAt < 10000) {
+            return false;
+        }
+
         this.rawStalk = raw;
         if (this._stalkRest === null) {
             this._stalkRest = raw;
             return false;
         }
-        // Ignore changes coinciding with turn-signal actuation
-        if (now - this._lastTurnSignalAt < 320) {
+        // If app started mid-press (non-zero initial value), adopt 0 as true rest once seen
+        if (raw === 0 && this._stalkRest !== 0) {
+            this._stalkRest = 0;
             this._stalkDownVal = null;
-            this._stalkRest = raw;
+            this._stalkFired = false;
+            this._stalkSuppressed = false;
             return false;
         }
+
+        const turnSuppress = this._turnSignalActive || (this._lastTurnSignalAt > 0 && now - this._lastTurnSignalAt < 250);
+
         if (raw !== this._stalkRest) {
-            if (this._stalkDownVal === null) {
+            this.lastNonRestStalk = raw;
+            if (this._stalkDownVal === null || this._stalkDownVal !== raw) {
                 this._stalkDownVal = raw;
                 this._stalkDownAt = now;
-            } else if (now - this._stalkDownAt > 1500) {
-                // Sustained new stalk position (e.g. steady high-beam lever), adopt as new rest
-                this._stalkRest = raw;
-                this._stalkDownVal = null;
+                this._stalkFired = false;
+                this._stalkSuppressed = turnSuppress;
+                return false;
+            }
+            if (turnSuppress) {
+                this._stalkSuppressed = true;
+                return false;
+            }
+            // Sustained press (>= 160ms without turn signal): confirm ONCE while held so neither
+            // long holds nor dropped UDP release packets can miss the press (never double-fires on release)
+            if (!this._stalkFired && !this._stalkSuppressed && now - this._stalkDownAt >= 160) {
+                this._stalkFired = true;
+                return this.triggerBcClick('stalk_bc', now);
             }
             return false;
         }
-        // Returned to resting value: if it was a momentary 20..1100ms button pulse, count as BC click!
+
+        // Returned to resting value: fire ONCE if quick momentary tap (10..2000ms) hasn't already fired
         if (this._stalkDownVal !== null) {
             const heldMs = now - this._stalkDownAt;
+            const shouldFire = !this._stalkFired && !this._stalkSuppressed && !turnSuppress &&
+                heldMs >= 10 && heldMs <= 2000;
             this._stalkDownVal = null;
-            if (heldMs >= 20 && heldMs <= 1100 && now - this._lastTurnSignalAt >= 320) {
+            this._stalkFired = false;
+            this._stalkSuppressed = false;
+            if (shouldFire) {
                 return this.triggerBcClick('stalk_bc', now);
             }
         }
@@ -897,8 +961,8 @@ class MediaTracker {
                     '1',
                     {
                         StatusFunctionsIndicators: (v) => this.feedTurnSignal(v, Date.now()),
-                        IndicatorSteeringColumn: (v) => this.feedStalk(v, Date.now()),
-                        IndicatorSteeringColumnComplete: (v) => this.feedStalk(v, Date.now()),
+                        IndicatorSteeringColumn: (v) => this.feedStalk(v, Date.now(), 'stalk'),
+                        IndicatorSteeringColumnComplete: (v) => this.feedStalk(v, Date.now(), 'stalk_complete'),
                     },
                     log
                 ));
