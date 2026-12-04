@@ -148,7 +148,7 @@ function extractInlineShields(roadStr, shields) {
         .trim();
 }
 
-function decodeDescription(b, isHighwayExit) {
+function decodeDescription(b, isHighwayExit, keepInlineShields) {
     const els = b && b.description && Array.isArray(b.description.elements) ? b.description.elements : [];
     let exitBadge = null;
     const shields = [];
@@ -192,7 +192,7 @@ function decodeDescription(b, isHighwayExit) {
             road = leadExit[2].trim();
         }
     }
-    if (road) {
+    if (road && !keepInlineShields) {
         road = extractInlineShields(road, shields);
     }
     return { road, exitBadge, shields };
@@ -260,6 +260,14 @@ const KNOWN_NON_ALERT_KINDS = {
     speedLimitAssist: true,
 };
 
+const KNOWN_ALERT_KINDS = {
+    speedCamera: true,
+    speedSectionCamera: true,
+    dangerousCurve: true,
+    schoolZone: true,
+    trafficEvent: true,
+};
+
 const CURVE_DIR_NAMES = ['LEFT', 'RIGHT', 'LEFT_RIGHT', 'RIGHT_LEFT'];
 
 function decodeGuidanceAlert(e, sourceOverride) {
@@ -269,12 +277,13 @@ function decodeGuidanceAlert(e, sourceOverride) {
     const b = u.body;
     const src = sourceOverride || 'guidance_event_list';
     const d = distOf(b);
+    // Strictly positive rawDistance: unpopulated zero structs carry rawDistance=0 with empty distance string
     const rawFmDist = b && isObj(b.formattedDistance) && typeof b.formattedDistance.rawDistance === 'number' &&
-        isFinite(b.formattedDistance.rawDistance) && b.formattedDistance.rawDistance >= 0 && b.formattedDistance.rawDistance < 1e7
+        isFinite(b.formattedDistance.rawDistance) && b.formattedDistance.rawDistance > 0 && b.formattedDistance.rawDistance < 1e7
         ? b.formattedDistance.rawDistance : null;
     const mDist = d.dist ? metres(d) : rawFmDist;
     const inside = b.isInsideEvent === true;
-    const desc = decodeDescription(b, false);
+    const desc = decodeDescription(b, false, true);
     const uid = b.uid !== undefined && b.uid !== null ? String(b.uid) : '';
 
     if (k === 'speedCamera') {
@@ -355,10 +364,18 @@ function decodeGuidanceAlert(e, sourceOverride) {
     }
 
     if (k === 'trafficEvent') {
+        const rawDelay = Math.max(
+            (typeof b.delay === 'number' && isFinite(b.delay) && b.delay > 0) ? b.delay : 0,
+            (typeof b.travelTimeDelay === 'number' && isFinite(b.travelTimeDelay) && b.travelTimeDelay > 0) ? b.travelTimeDelay : 0
+        );
+        const delaySec = rawDelay >= 60 ? rawDelay : 0;
+        // Reject unpopulated / placeholder trafficEvent structs (e.g. CarPlay Google Maps stub with
+        // empty description, 0 delay, and rawDistance=0) so we never fabricate "TRAFFIC AHEAD 50 ft".
+        if (!desc.road && !delaySec) return null;
+        if (b.unreliable === true && !desc.road) return null;
         const title = desc.road || 'TRAFFIC AHEAD';
         const icon = inferIconFromText(title);
         const severity = inferSeverityFromText(title, icon);
-        const delaySec = (typeof b.delay === 'number' && isFinite(b.delay) && b.delay >= 60) ? b.delay : 0;
         const delayTxt = delaySec ? ('+' + Math.round(delaySec / 60) + ' min') : '';
         return {
             id: src + ':traffic:' + (uid || title),
@@ -368,7 +385,7 @@ function decodeGuidanceAlert(e, sourceOverride) {
             subtitle: delayTxt,
             dist: d.dist || null,
             unit: d.unit || null,
-            metres: mDist,
+            metres: (mDist !== null && mDist > 0) ? mDist : null,
             severity,
             inside,
             priority: severity === 'red' ? 90 : 78,
@@ -379,7 +396,7 @@ function decodeGuidanceAlert(e, sourceOverride) {
 }
 
 function decodeEvents(reply) {
-    const out = { ok: false, error: null, events: [], alerts: [], unknownEvents: [], raw: 0, uids: [] };
+    const out = { ok: false, error: null, events: [], alerts: [], unknownEvents: [], ignoredTraffic: null, raw: 0, uids: [] };
     if (!isObj(reply)) { out.error = 'no reply'; return out; }
     const err = reply.GuidanceEventListError;
     if (err !== undefined && err !== 'NO_ERROR' && err !== 0) { out.error = String(err); return out; }
@@ -395,6 +412,12 @@ function decodeEvents(reply) {
         const a = decodeGuidanceAlert(body, 'guidance_event_list');
         if (a) {
             out.alerts.push(a);
+            continue;
+        }
+        if (u && u.kind && KNOWN_ALERT_KINDS[u.kind]) {
+            if (u.kind === 'trafficEvent' && !out.ignoredTraffic) {
+                out.ignoredTraffic = { source: 'guidance_event_list', raw: body };
+            }
             continue;
         }
         if (u && u.kind && !KNOWN_NON_ALERT_KINDS[u.kind]) {
@@ -676,6 +699,7 @@ class NavTracker {
         this.unknownEventsAt = -Infinity;
         this.trafficAlert = null;
         this.trafficAlertAt = -Infinity;
+        this.ignoredTrafficEvent = null;
         this._alertsQuerySupported = true;
         this.rawNextIntersection = null;
         this.lastStatusPoll = 0;
@@ -755,6 +779,7 @@ class NavTracker {
         this.unknownEventsAt = -Infinity;
         this.trafficAlert = null;
         this.trafficAlertAt = -Infinity;
+        this.ignoredTrafficEvent = null;
         const vkeys = Object.keys(this.viewStates);
         for (let i = 0; i < vkeys.length; i++) {
             const curSt = this.viewStates[vkeys[i]];
@@ -921,13 +946,29 @@ class NavTracker {
             this.nextInt = ni;
             this.nextIntAt = now;
         } else if (name === 'currentTrafficSituation') {
+            const gSrc = this.guideSource();
+            const isProjected = gSrc === 'CAR_PLAY' || gSrc === 'ANDROID_AUTO';
             const nMsg = isObj(v) && typeof v.numberOfTrafficMessages === 'number' ? v.numberOfTrafficMessages : 0;
             const te = isObj(v) && isObj(v.trafficEvent) ? v.trafficEvent : null;
-            if (nMsg > 0 && te) {
+            const flowRaw = isObj(v) ? v.trafficFlow : null;
+            const flowStr = typeof flowRaw === 'string' ? flowRaw.toUpperCase().trim() : '';
+            const flowNormal = flowRaw === 0 || flowRaw === 1 || flowRaw === 2 ||
+                flowStr === 'INVISIBLE' || flowStr === 'GRAY' || flowStr === 'GREEN';
+            if (!isProjected && nMsg > 0 && te) {
                 const wrapped = te.trafficEvent ? te : { trafficEvent: te };
-                this.trafficAlert = decodeGuidanceAlert(wrapped, 'guidance_traffic');
-                this.trafficAlertAt = now;
+                const dec = decodeGuidanceAlert(wrapped, 'guidance_traffic');
+                if (dec && (!flowNormal || dec.title !== 'TRAFFIC AHEAD')) {
+                    this.trafficAlert = dec;
+                    this.trafficAlertAt = now;
+                } else {
+                    this.trafficAlert = null;
+                    this.trafficAlertAt = now;
+                    this.ignoredTrafficEvent = { source: 'guidance_traffic', guide: gSrc, raw: v };
+                }
             } else {
+                if (isProjected && nMsg > 0 && te) {
+                    this.ignoredTrafficEvent = { source: 'guidance_traffic', guide: gSrc, raw: v };
+                }
                 this.trafficAlert = null;
                 this.trafficAlertAt = now;
             }
@@ -969,6 +1010,9 @@ class NavTracker {
         this.navAlertsAt = now;
         this.unknownEvents = r.unknownEvents || [];
         this.unknownEventsAt = now;
+        if (r.ignoredTraffic) {
+            this.ignoredTrafficEvent = Object.assign({ guide: this.guideSource() }, r.ignoredTraffic);
+        }
         return r;
     }
 
@@ -1079,7 +1123,8 @@ class NavTracker {
 
         const freshAlerts = (nowMonoMs !== undefined || this.navAlertsAt > 0) && (mNow - this.navAlertsAt <= STALE_MS)
             ? this.navAlerts.slice() : [];
-        if (this.trafficAlert && mNow - this.trafficAlertAt <= 15000) {
+        const isProjectedGuide = guide === 'CAR_PLAY' || guide === 'ANDROID_AUTO';
+        if (!isProjectedGuide && this.trafficAlert && mNow - this.trafficAlertAt <= 15000) {
             freshAlerts.push(this.trafficAlert);
         }
         const freshUnknowns = (mNow - this.unknownEventsAt <= STALE_MS) ? this.unknownEvents.slice() : [];
@@ -1098,6 +1143,7 @@ class NavTracker {
             renderedNotify: this.hudRenderedNotify,
             navAlerts: freshAlerts,
             unknownEvents: freshUnknowns,
+            ignoredTrafficEvent: this.ignoredTrafficEvent,
             slot321Active: this.slot321Active,
             slot321Content: this.slot321Content,
             wocHudShowing: this.wocHudShowing,

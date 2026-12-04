@@ -3489,6 +3489,84 @@ function inBox(x, y, box) {
         assert.strictEqual(rHud.layers.hud_road.visible, false);
         assert.strictEqual(rHud.layers.hud_nav.visible, false);
 
+        // 11. CarPlay Google Maps stub TrafficEvent regression: empty zero-struct must NEVER fabricate "TRAFFIC AHEAD 50 ft" or yield HUD
+        const { formatDistanceFromMetres } = require(path.join(APP_DIR, 'hud_alert_tracker'));
+        assert.deepStrictEqual(formatDistanceFromMetres(0, unitsUs), { dist: null, unit: null },
+            'formatDistanceFromMetres(0) must return null (never fabricate 50 ft)');
+
+        const stubReply = {
+            GuidanceEventListError: 'NO_ERROR',
+            viewContent: [{
+                eventsInView: [
+                    {
+                        intersection: {
+                            uid: 1,
+                            formattedDistance: { distance: '0.2', unit: 'MILE_US', rawDistance: 320 },
+                            description: { elements: [{ text: 'Stevens Creek Blvd' }] },
+                            direction: 'LEFT',
+                        },
+                    },
+                    {
+                        trafficEvent: {
+                            uid: 0,
+                            formattedDistance: { distance: '', unit: 'NONE', rawDistance: 0 },
+                            description: { elements: [] },
+                            delay: 0,
+                            isInsideEvent: false,
+                        },
+                    },
+                ],
+            }],
+        };
+        const decStub = decodeEvents(stubReply);
+        assert.strictEqual(decStub.ok, true);
+        assert.strictEqual(decStub.events.length, 1);
+        assert.strictEqual(decStub.alerts.length, 0, 'empty zero-struct trafficEvent must not create a false TRAFFIC AHEAD alert');
+        assert.strictEqual(decStub.unknownEvents.length, 0, 'filtered trafficEvent stub must never fall through to unknownEvents / yield HUD');
+        assert(decStub.ignoredTraffic && decStub.ignoredTraffic.source === 'guidance_event_list', 'ignored stub should be recorded for passive observation');
+
+        // Projected CarPlay route ignores BMW Guidance.currentTrafficSituation background traffic
+        const ntCp = new NavTracker({ crStatusPath: path.join(tmpDir, 'cr-cp.txt') });
+        ntCp.feedField('carplay', 'projectedGuidanceActive', true, 1000);
+        ntCp.feedField('guidance', 'guidingProvider', 'CAR_PLAY', 1000);
+        ntCp.feedField('guidance', 'currentTrafficSituation', {
+            trafficFlow: 'YELLOW',
+            numberOfTrafficMessages: 3,
+            trafficEvent: {
+                uid: 0,
+                formattedDistance: { distance: '', unit: 0, rawDistance: 0 },
+                description: { elements: [] },
+                delay: 0,
+            },
+        }, 1100);
+        ntCp.feedEvents(stubReply, 1150, 1100);
+        const cpSnap = ntCp.snapshot(tNow + 6000, 1200);
+        assert.strictEqual(cpSnap.guide, 'CAR_PLAY');
+        assert.strictEqual(cpSnap.navAlerts.length, 0, 'CarPlay Google Maps must have zero spurious TRAFFIC AHEAD alerts');
+        const cpAlertSnap = tracker.snapshot(tNow + 6000, { mode: 'show_and_yield', units: unitsUs, hudNav: cpSnap });
+        assert.strictEqual(cpAlertSnap.yieldHud, false);
+        assert.strictEqual(cpAlertSnap.activeAlert, null);
+
+        // Genuine BMW built-in traffic alert with description + distance + delay still renders cleanly
+        const ntBmw = new NavTracker({ crStatusPath: path.join(tmpDir, 'cr-bmw.txt') });
+        ntBmw.feedField('guidance', 'guidanceState', 'ACTIVE', 1000);
+        ntBmw.feedField('guidance', 'guidingProvider', 'BMW', 1000);
+        ntBmw.feedField('guidance', 'currentTrafficSituation', {
+            trafficFlow: 'RED',
+            numberOfTrafficMessages: 1,
+            trafficEvent: {
+                uid: 77,
+                formattedDistance: { distance: '0.5', unit: 'MILE_US', rawDistance: 804 },
+                description: { elements: [{ text: 'Congestion on I-280' }] },
+                delay: 420,
+            },
+        }, 1100);
+        const bmwSnap = ntBmw.snapshot(tNow + 6500, 1200);
+        assert.strictEqual(bmwSnap.navAlerts.length, 1);
+        assert.strictEqual(bmwSnap.navAlerts[0].title, 'Congestion on I-280');
+        assert.strictEqual(bmwSnap.navAlerts[0].subtitle, '+7 min');
+        assert.strictEqual(bmwSnap.navAlerts[0].dist, '0.5');
+
         fs.rmSync(tmpDir, { recursive: true, force: true });
     });
 
