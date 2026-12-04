@@ -2278,10 +2278,64 @@ function inBox(x, y, box) {
             recommendedCarPositionLaneIndex: 3,
         };
 
-        // A. Multi-row decoding self-orders by distanceToDestination (larger dtd = immediate lower row)
-        const decReversed = decodeLanes({ rows: [rowUpcoming, rowImmediate] });
+        // A. Multi-row decoding self-orders by distanceToDestination (larger dtd = immediate lower row) & decodes carPositionLaneIndex
+        const decReversed = decodeLanes({ rows: [rowUpcoming, rowImmediate], carPositionLaneIndex: 2 });
         assert(decReversed && decReversed.uid === '10' && decReversed.next && decReversed.next.uid === '11',
             'decodeLanes must place larger dtd row in primary lower slot and smaller dtd row in upper next slot');
+        assert.strictEqual(decReversed.carPos, 2, 'carPositionLaneIndex=2 must decode to carPos=2');
+        const decUnknownCarPos = decodeLanes({ rows: [rowImmediate], carPositionLaneIndex: 255 });
+        assert.strictEqual(decUnknownCarPos.carPos, null, 'carPositionLaneIndex=255 (unavailable) must decode to carPos=null');
+
+        // A2. Ego-lane blue chevron draws ONLY under carPos (no redundant blue bar under highlighted lanes)
+        const { windowLanes } = require(path.join(APP_DIR, 'hud_nav_renderer'));
+        const laneTestCv = new Canvas(NW, NH);
+        const countBlueUnder = (cv, x0, x1) => {
+            let n = 0;
+            for (let y = 219; y < NH; y++) {
+                for (let x = x0; x < x1; x++) {
+                    const o = (y * NW + x) * 4;
+                    if (cv.d[o + 3] > 180 && cv.d[o + 2] > 200 && cv.d[o + 2] > cv.d[o] + 100) n++;
+                }
+            }
+            return n;
+        };
+        const baseTurnNoCar = {
+            kind: 'turn', dir: 'RIGHT', dist: '500', unit: 'ft',
+            lanes: {
+                lanes: [
+                    { follow: 'NONE', follows: [], others: ['STRAIGHT_ON'], hi: false, info: 'NONE' },
+                    { follow: 'STRAIGHT_ON', follows: ['STRAIGHT_ON'], others: [], hi: true, info: 'NONE' },
+                    { follow: 'RIGHT', follows: ['RIGHT'], others: [], hi: true, info: 'NONE' },
+                ],
+                rec: 2,
+                carPos: null,
+                markers: ['SOLID', 'DASHED', 'DASHED', 'SOLID'],
+            },
+        };
+        drawHudNav(laneTestCv, baseTurnNoCar, { hideRoad: true });
+        assert.strictEqual(countBlueUnder(laneTestCv, 0, NW), 0,
+            'when carPos is null, NO redundant blue underline bar may appear under highlighted lanes');
+
+        const baseTurnWithCar = Object.assign({}, baseTurnNoCar, {
+            lanes: Object.assign({}, baseTurnNoCar.lanes, { carPos: 1 }),
+        });
+        assert.notStrictEqual(hudNavKey(baseTurnNoCar), hudNavKey(baseTurnWithCar), 'hudNavKey must change when carPos changes');
+        drawHudNav(laneTestCv, baseTurnWithCar, { hideRoad: true });
+        // 3 lanes of width 40 centered at x=132 -> x = 72..192: lane 0 [72..112], lane 1 [112..152], lane 2 [152..192]
+        assert(countBlueUnder(laneTestCv, 112, 152) > 35, 'ego-lane blue chevron must draw centered beneath lane 1 (carPos=1)');
+        assert.strictEqual(countBlueUnder(laneTestCv, 72, 112), 0, 'no blue chevron under unoccupied lane 0');
+        assert.strictEqual(countBlueUnder(laneTestCv, 152, 192), 0, 'no blue chevron under unoccupied highlighted lane 2');
+
+        // A3. 8-lane windowing preserves and offsets carPos cleanly
+        const eightLanes = {
+            lanes: [0, 1, 2, 3, 4, 5, 6, 7].map((i) => ({ follow: i >= 5 ? 'RIGHT' : 'NONE', follows: i >= 5 ? ['RIGHT'] : [], others: ['STRAIGHT_ON'], hi: i >= 5, info: 'NONE' })),
+            rec: 6,
+            carPos: 4,
+            markers: ['SOLID', 'DASHED', 'DASHED', 'DASHED', 'DASHED', 'DASHED', 'DASHED', 'DASHED', 'SOLID'],
+        };
+        const w8 = windowLanes(eightLanes);
+        assert.strictEqual(w8.lanes.length, 6);
+        assert.strictEqual(w8.carPos, 2, '8-lane window [2..7] must remap carPos=4 -> 2');
 
         // B. NavTracker tracks 2 stacked rows and fires promotion animation when upper row promotes into lower row
         const nt = new NavTracker({ crStatusPath: '/nonexistent/cr', wazeStatusPath: '/nonexistent/woc' });
