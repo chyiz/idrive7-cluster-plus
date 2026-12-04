@@ -14,6 +14,16 @@ const COVER_SIDE = 176;
 const META_KEYS = { 3: 'TITLE', 5: 'ARTIST', 7: 'ALBUM', 9: 'ALBUM_ARTIST', 17: 'COVER_FILE', 32: 'PERFORMER', 40: 'EPISODE', 47: 'SERIES' };
 const ITEM_TYPES = { 0: 'UNDEFINED', 1: 'ARTIST', 2: 'ALBUM', 3: 'TITLE', ARTIST: 'ARTIST', ALBUM: 'ALBUM', TITLE: 'TITLE', UNDEFINED: 'UNDEFINED' };
 const PAGES = ['media', 'trip', 'tpms', 'thermals', 'electrical', 'brakes', 'consumption', 'off'];
+const DEFAULT_WIDGET_ORDER = ['media', 'consumption', 'trip', 'tpms', 'thermals', 'electrical', 'brakes'];
+const WIDGET_META = {
+    media: { setting: 'widgetMedia', label: 'Media playback', short: 'Media' },
+    consumption: { setting: 'widgetConsumption', label: 'Consumption gauge', short: 'Cons' },
+    trip: { setting: 'widgetTrip', label: 'Trip & powertrain', short: 'Trip' },
+    tpms: { setting: 'widgetTpms', label: 'Tire pressure', short: 'Tires' },
+    thermals: { setting: 'widgetThermals', label: 'Powertrain thermals', short: 'Therm' },
+    electrical: { setting: 'widgetElectrical', label: 'Electrical & 12V', short: '12V' },
+    brakes: { setting: 'widgetBrakes', label: 'Brake thermal load', short: 'Brk' },
+};
 const BOLD_OPTS = { font: 'bold' };
 
 function isObj(v) { return Boolean(v && typeof v === 'object' && !Array.isArray(v)); }
@@ -993,25 +1003,67 @@ class MediaTracker {
     }
 }
 
+function normalizeWidgetOrder(raw) {
+    let items = [];
+    if (Array.isArray(raw)) {
+        items = raw;
+    } else if (typeof raw === 'string' && raw.trim()) {
+        items = raw.split(',');
+    }
+    const out = [];
+    const seen = Object.create(null);
+    for (let i = 0; i < items.length; i++) {
+        const id = String(items[i] || '').trim().toLowerCase();
+        if (WIDGET_META[id] && !seen[id]) {
+            seen[id] = true;
+            out.push(id);
+        }
+    }
+    for (let i = 0; i < DEFAULT_WIDGET_ORDER.length; i++) {
+        const id = DEFAULT_WIDGET_ORDER[i];
+        if (!seen[id]) {
+            seen[id] = true;
+            out.push(id);
+        }
+    }
+    return out;
+}
+
+function moveWidgetInOrder(order, fromIdx, toIdx) {
+    const arr = normalizeWidgetOrder(order);
+    const n = arr.length;
+    if (typeof fromIdx !== 'number' || typeof toIdx !== 'number') return arr;
+    const f = Math.max(0, Math.min(n - 1, Math.floor(fromIdx)));
+    const t = Math.max(0, Math.min(n - 1, Math.floor(toIdx)));
+    if (f === t) return arr;
+    const item = arr.splice(f, 1)[0];
+    arr.splice(t, 0, item);
+    return arr;
+}
+
+function isWidgetEnabled(id, settingsObj, alertPages) {
+    const s = settingsObj || {};
+    const ap = alertPages || {};
+    if (id === 'media') return s.widgetMedia !== false;
+    if (id === 'trip') return s.widgetTrip !== false;
+    if (id === 'consumption') return Boolean(s.widgetConsumption);
+    if (id === 'tpms') return Boolean(s.widgetTpms) || Boolean(ap.tpms);
+    if (id === 'thermals') return Boolean(s.widgetThermals) || Boolean(ap.thermals);
+    if (id === 'electrical') return Boolean(s.widgetElectrical) || Boolean(ap.electrical);
+    if (id === 'brakes') return Boolean(s.widgetBrakes) || Boolean(ap.brakes);
+    return false;
+}
+
 function buildRightWidgetCycle(settingsObj, isCharging, alertPages) {
     const s = settingsObj || {};
     const ap = alertPages || {};
-    const allowMedia = s.widgetMedia !== false;
-    const allowConsumption = Boolean(s.widgetConsumption);
-    const allowTrip = s.widgetTrip !== false;
-    const allowTpms = Boolean(s.widgetTpms) || Boolean(ap.tpms);
-    const allowThermals = Boolean(s.widgetThermals) || Boolean(ap.thermals);
-    const allowElectrical = Boolean(s.widgetElectrical) || Boolean(ap.electrical);
-    const allowBrakes = Boolean(s.widgetBrakes) || Boolean(ap.brakes);
+    const order = normalizeWidgetOrder(s.widgetOrder);
     const enabled = [];
     if (isCharging) enabled.push('charging');
-    if (allowMedia) enabled.push('media');
-    if (allowConsumption) enabled.push('consumption');
-    if (allowTrip) enabled.push('trip');
-    if (allowTpms) enabled.push('tpms');
-    if (allowThermals) enabled.push('thermals');
-    if (allowElectrical) enabled.push('electrical');
-    if (allowBrakes) enabled.push('brakes');
+    for (let i = 0; i < order.length; i++) {
+        const id = order[i];
+        if (isWidgetEnabled(id, s, ap)) enabled.push(id);
+    }
     return enabled;
 }
 
@@ -1039,8 +1091,8 @@ function resolveRightWidgetPage(settingsObj, media, isCharging, bcBase, alertPag
     const relStep = stepRaw - base;
     const idx = ((relStep % cycle.length) + cycle.length) % cycle.length;
     const picked = cycle[idx];
-    if (!isCharging && idx === 0 && picked === 'media' && !(media && media.active) && enabled.indexOf('trip') >= 0) {
-        return 'trip';
+    if (!isCharging && idx === 0 && picked === 'media' && !(media && media.active) && enabled.length >= 2) {
+        return enabled[1];
     }
     return picked;
 }
@@ -1048,11 +1100,16 @@ function resolveRightWidgetPage(settingsObj, media, isCharging, bcBase, alertPag
 module.exports = {
     COVER_SIDE,
     PAGES,
+    DEFAULT_WIDGET_ORDER,
+    WIDGET_META,
     MediaTracker,
     parseHmiPlayerMetadata,
     parseMediaPlayerMetadata,
     parseTimeStruct,
     paginateTitle,
+    normalizeWidgetOrder,
+    moveWidgetInOrder,
+    isWidgetEnabled,
     buildRightWidgetCycle,
     resolveRightWidgetPage,
     cleanMediaText,
