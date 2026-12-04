@@ -882,12 +882,12 @@ function inBox(x, y, box) {
             hu.ui.comp('SET_CLUSTERSLOTMODE').emit('action', { row: 0 }); // 'panel_only'
             await wait(15);
             assert.strictEqual(hu.settings.get('clusterSlotMode'), 'panel_only');
-            hu.ui.comp('SET_WIDGETTRIP').emit('action', {});
+            hu.ui.comp('SET_WIDGETEFFICIENCY').emit('action', {});
             await wait(15);
-            assert.strictEqual(hu.settings.get('widgetTrip'), false);
-            hu.ui.comp('SET_WIDGETTRIP').emit('action', {});
+            assert.strictEqual(hu.settings.get('widgetEfficiency'), false);
+            hu.ui.comp('SET_WIDGETEFFICIENCY').emit('action', {});
             await wait(15);
-            assert.strictEqual(hu.settings.get('widgetTrip'), true);
+            assert.strictEqual(hu.settings.get('widgetEfficiency'), true);
             hu.ui.comp('SET_WIDGETMEDIA').emit('action', {});
             await wait(15);
             assert.strictEqual(hu.settings.get('widgetMedia'), false);
@@ -919,9 +919,9 @@ function inBox(x, y, box) {
             assert.strictEqual(hu.settings.get('alertElectrical'), true);
             assert.strictEqual(hu.settings.get('alertBrakes'), true);
             assert.strictEqual(hu.settings.get('alertColdRpm'), false);
-            assert.strictEqual(hu.settings.get('widgetThermals'), true);
-            assert.strictEqual(hu.settings.get('widgetElectrical'), true);
-            assert.strictEqual(hu.settings.get('widgetBrakes'), true);
+            assert.strictEqual(hu.settings.get('widgetEfficiency'), true);
+            assert.strictEqual(hu.settings.get('widgetPerformance'), true);
+            assert.strictEqual(hu.settings.get('widgetHealth'), true);
 
             // Open native DIAG screen via BTN_DIAG and verify all diagnostic rows populate including DIAG_HEADWAY & DIAG_CHARGING
             hu.ui.comp('BTN_DIAG').emit('action', {});
@@ -1576,24 +1576,25 @@ function inBox(x, y, box) {
         model.telemetry.stage = 'D';
         model.telemetry.gear = 5;
 
-        // Cycle 1: KombiIF.statusKombiSelection change -> flips page 'media' -> 'trip'
+        // Cycle 1: KombiIF.statusKombiSelection change -> flips page 'media' -> 'efficiency'
         mt.feedKombiSelection({ statusActivationInstrumentPackContent: 1, statusActivationInstrumentPackBC: 10 }, 12000); // baseline
         assert.strictEqual(mt.feedKombiSelection({ statusActivationInstrumentPackContent: 2, statusActivationInstrumentPackBC: 11 }, 12500), true);
         mSnap = mt.snapshot(12500, false);
-        assert.strictEqual(mSnap.page, 'trip');
+        assert.strictEqual(mSnap.page, 'efficiency');
         model.telemetry.media = mSnap;
-        r.render(model, { enabled: true, rightWidgetMode: 'cycle' }, 12500);
-        assert.strictEqual(r.lastSummary.rightWidgetPage, 'trip');
+        const twoPageSet = { enabled: true, widgetMedia: true, widgetEfficiency: true, widgetPerformance: false, widgetHealth: false };
+        r.render(model, twoPageSet, 12500);
+        assert.strictEqual(r.lastSummary.rightWidgetPage, 'efficiency');
         assert.strictEqual(r.layers.right_widget.visible, true);
 
-        // Cycle 2: Left-stalk momentary button pulse (operationColumnStalks 0 -> 4 -> 0) -> flips 'trip' -> 'off' (when widgetTpms not enabled)
+        // Cycle 2: Left-stalk momentary button pulse (operationColumnStalks 0 -> 4 -> 0) -> flips 'efficiency' -> 'off'
         mt.feedStalk({ operationColumnStalks: 0 }, 13000); // baseline rest
         mt.feedStalk({ operationColumnStalks: 4 }, 13100); // press
         assert.strictEqual(mt.feedStalk({ operationColumnStalks: 0 }, 13220), true); // release
         mSnap = mt.snapshot(13220, false);
-        assert.strictEqual(mSnap.page, 'tpms');
+        assert.strictEqual(mSnap.page, 'performance');
         model.telemetry.media = mSnap;
-        r.render(model, { enabled: true, rightWidgetMode: 'cycle' }, 13220);
+        r.render(model, twoPageSet, 13220);
         assert.strictEqual(r.lastSummary.rightWidgetPage, 'off');
         assert.strictEqual(r.layers.right_widget.visible, false);
 
@@ -1608,7 +1609,7 @@ function inBox(x, y, box) {
         assert.strictEqual(mt.feedKombiSelection({ statusActivationInstrumentPackContent: 3, statusActivationInstrumentPackBC: 12 }, 15150), true);
         mSnap = mt.snapshot(15150, false);
         model.telemetry.media = mSnap;
-        r.render(model, { enabled: true, rightWidgetMode: 'cycle' }, 15150);
+        r.render(model, twoPageSet, 15150);
         assert.strictEqual(r.lastSummary.rightWidgetPage, 'media', '3rd genuine BC click must cycle right_widget back to media');
 
         // Cycle 4: BC button reliability regression checks (zero polling, no dropped taps, no double-firing):
@@ -1734,8 +1735,9 @@ function inBox(x, y, box) {
             'Chinese & Japanese glyphs must draw crisp bright pixels (title=' + titleGlyphPixels + ', artist=' + artistGlyphPixels + ')');
 
         // C. Checkbox cycling + Charge detection + Charging widget lock + Charging speed hero meter
-        r.render(model, { enabled: true, widgetMedia: false, widgetTrip: false }, 4200);
-        assert.strictEqual(r.lastSummary.rightWidgetPage, 'off', 'both checkboxes unchecked -> right_widget off when not charging');
+        const allWidgetsOff = { enabled: true, widgetMedia: false, widgetEfficiency: false, widgetPerformance: false, widgetHealth: false };
+        r.render(model, allWidgetsOff, 4200);
+        assert.strictEqual(r.lastSummary.rightWidgetPage, 'off', 'all widget checkboxes unchecked -> right_widget off when not charging');
         assert.strictEqual(r.layers.right_widget.visible, false);
 
         const chgRaw = {
@@ -1750,8 +1752,8 @@ function inBox(x, y, box) {
 
         model.telemetry.hvKw = -3.5;
         model.telemetry.charging = chgOn;
-        // Even with BOTH widgetMedia=false and widgetTrip=false, charging forces rightWidgetPage='charging'!
-        r.render(model, { enabled: true, widgetMedia: false, widgetTrip: false }, 5100);
+        // Even with all normal widgets off, charging forces rightWidgetPage='charging'!
+        r.render(model, allWidgetsOff, 5100);
         assert.strictEqual(r.lastSummary.isCharging, true);
         assert.strictEqual(r.lastSummary.rightWidgetPage, 'charging', 'charging widget must auto-activate and cannot be turned off while charging');
         assert.strictEqual(r.layers.right_widget.visible, true);
@@ -1765,7 +1767,7 @@ function inBox(x, y, box) {
         assert.strictEqual(chgOff.active, false);
         model.telemetry.charging = chgOff;
         model.telemetry.hvKw = 0.2;
-        r.render(model, { enabled: true, widgetMedia: false, widgetTrip: false }, 6100);
+        r.render(model, allWidgetsOff, 6100);
         assert.strictEqual(r.lastSummary.isCharging, false);
         assert.strictEqual(r.lastSummary.rightWidgetPage, 'off', 'charging widget must disable automatically when not charging');
         mt.stop();
@@ -2198,7 +2200,7 @@ function inBox(x, y, box) {
                 charging: tzState,
             },
         };
-        const opts = { enabled: true, widgetMedia: true, widgetTrip: true };
+        const opts = { enabled: true, widgetMedia: true, widgetEfficiency: true, widgetPerformance: false, widgetHealth: false };
         r.render(model, opts, 1000);
         assert.strictEqual(r.lastSummary.rightWidgetPage, 'charging', 'charging must auto-open on charging widget');
         model.telemetry.media.bcStep = 6;
@@ -2206,7 +2208,7 @@ function inBox(x, y, box) {
         assert.strictEqual(r.lastSummary.rightWidgetPage, 'media', '1st BC click while charging must switch to media');
         model.telemetry.media.bcStep = 7;
         r.render(model, opts, 1400);
-        assert.strictEqual(r.lastSummary.rightWidgetPage, 'trip', '2nd BC click while charging must switch to trip');
+        assert.strictEqual(r.lastSummary.rightWidgetPage, 'efficiency', '2nd BC click while charging must switch to efficiency');
         model.telemetry.media.bcStep = 8;
         r.render(model, opts, 1600);
         assert.strictEqual(r.lastSummary.rightWidgetPage, 'off', '3rd BC click while charging must hide right widget');
@@ -2214,14 +2216,14 @@ function inBox(x, y, box) {
         r.render(model, opts, 1800);
         assert.strictEqual(r.lastSummary.rightWidgetPage, 'charging', '4th BC click must cycle back to charging');
 
-        // D. Smart alert preview auto-switches right_widget to 'tpms' & HUD (and NEVER draws tiny text on brake_rail)
+        // D. Smart alert preview auto-switches right_widget to temporary 'alert:tpms' pin & HUD (and NEVER draws tiny text on brake_rail)
         model.previewAlert = {
             id: 'tpms', severity: 'red', corner: 'FL', seq: 1,
             label: 'FL 21psi', hudText: 'Tire Pressure Critical', title: 'TIRE FLAT - CRITICAL',
             detail: 'Front Left: 21 psi (Target 35 psi)',
         };
         r.render(model, opts, 2000);
-        assert.strictEqual(r.lastSummary.rightWidgetPage, 'tpms', 'previewAlert must auto-switch right_widget to tpms alert view');
+        assert.strictEqual(r.lastSummary.rightWidgetPage, 'alert:tpms', 'previewAlert must auto-switch right_widget to alert:tpms pin');
         assert.strictEqual(r.layers.brake_rail.visible, false, 'brake_rail must stay hidden in Park without tiny alert text');
     });
 
@@ -2538,16 +2540,16 @@ function inBox(x, y, box) {
         const aV12 = detectAnomaly({ v12: 11.5 }, unitsMod.US_PRESET, aState, 6500);
         assert.strictEqual(aV12.hudText, '12V Battery Critical');
 
-        // Verify normal 4-wheel TPMS widget + alert auto-switch + BC dismiss (even when bcStep starts at 1!)
+        // Verify normal Vehicle Health (4-wheel Tires + Vitals) + temporary alert pin auto-switch + BC dismiss!
         const r = new OverlayRenderer({ allowPanel: true });
-        const settingsObj = { enabled: true, widgetMedia: true, widgetTrip: true, widgetTpms: true };
+        const settingsObj = { enabled: true, widgetMedia: true, widgetEfficiency: true, widgetPerformance: false, widgetHealth: true };
         const m = {
             units: unitsMod.US_PRESET,
             profile: { vehicleType: 'phev', engineOn: false, mode: 'ev_drive', isEv: true, isCold: false, coldCeilingRpm: null, alert: null },
             efficiency: { evKmPerKwh: 6.2, fuelLPer100km: null, isDfco: false },
             telemetry: {
                 speedKmh: 72, rpm: 0, hvKw: 12.0, soc: 74, stage: 'D', program: 'D', gear: 5, frictionG: 0,
-                oilTempC: 90, coolantTempC: 88, v12: 14.1, soc12: 88,
+                oilTempC: 90, coolantTempC: 88, gearboxOilC: 82, battTempC: 27, hvVolts: 364, v12: 14.1, soc12: 88,
                 tpms: {
                     FL: { pressureBar: 2.41, targetBar: 2.41, tempC: 26 },
                     FR: { pressureBar: 2.41, targetBar: 2.41, tempC: 27 },
@@ -2557,25 +2559,25 @@ function inBox(x, y, box) {
                 media: { active: true, playing: true, title: 'The Daily', artist: 'NYT', bcStep: 2 },
             },
         };
-        // Step 2 in ['media', 'trip', 'tpms', 'off'] -> normal 4-wheel 'tpms' view!
+        // Step 2 in ['media', 'efficiency', 'health', 'off'] -> frameless Vehicle Health view!
         r.render(m, settingsObj, 3000);
-        assert.strictEqual(r.lastSummary.rightWidgetPage, 'tpms');
+        assert.strictEqual(r.lastSummary.rightWidgetPage, 'health');
         let belowSafe = 0;
         for (let y = 428; y < r.layers.right_widget.cv.h; y++) {
             for (let x = 0; x < r.layers.right_widget.cv.w; x++) {
                 if (r.layers.right_widget.cv.d[(y * r.layers.right_widget.cv.w + x) * 4 + 3] > 0) belowSafe++;
             }
         }
-        assert.strictEqual(belowSafe, 0, 'normal 4-wheel TPMS widget must keep ry >= 428 clear');
+        assert.strictEqual(belowSafe, 0, 'frameless Vehicle Health widget must keep ry >= 428 clear');
 
-        // Driver is on 'trip' (bcStep = 1), then TPMS Low Alert fires -> auto-switches to 'tpms' + shows HUD alert!
+        // Driver is on 'efficiency' (bcStep = 1), then TPMS Low Alert fires -> auto-switches to 'alert:tpms' pin + shows HUD alert!
         m.telemetry.media.bcStep = 1;
         r.render(m, settingsObj, 3200);
-        assert.strictEqual(r.lastSummary.rightWidgetPage, 'trip');
+        assert.strictEqual(r.lastSummary.rightWidgetPage, 'efficiency');
 
         m.profile.alert = aTpms;
         r.render(m, settingsObj, 3400);
-        assert.strictEqual(r.lastSummary.rightWidgetPage, 'tpms', 'alert must auto-switch right_widget to tpms alert view');
+        assert.strictEqual(r.lastSummary.rightWidgetPage, 'alert:tpms', 'alert must auto-switch right_widget to temporary alert:tpms pin');
         assert(r.lastSummary.activeAlert && r.lastSummary.activeAlert.hudText === 'Tire Pressure Low');
         let hudRow3Lit = 0;
         for (let y = 74; y < 99; y++) {
@@ -2585,7 +2587,7 @@ function inBox(x, y, box) {
         }
         assert(hudRow3Lit > 120, 'HUD Row 3 must render readable "Tire Pressure Low" message');
 
-        // Driver presses BC once (bcStep 1 -> 2): HUD alert MUST dismiss AND right_widget MUST switch to 'media' (NOT stay on 'tpms'!)
+        // Driver presses BC once (bcStep 1 -> 2): HUD alert MUST dismiss AND right_widget MUST switch to 'media' (NOT stay on alert!)
         m.telemetry.media.bcStep = 2;
         r.render(m, settingsObj, 3600);
         assert.strictEqual(r.lastSummary.alertDismissed, true, 'BC press must dismiss active alert');
@@ -3579,34 +3581,34 @@ function inBox(x, y, box) {
         const { resolveRightWidgetPage } = require(path.join(APP_DIR, 'media_tracker'));
         const unitsUs = unitsMod.US_PRESET;
 
-        // 1. All 4 alert pages are enabled by default in app.json, can be disabled, and are force-enabled when an alert is active
+        // 1. All 4 use-case widgets & alert categories default to true in app.json; alerts pin temporarily without cluttering normal BC cycle
         const appJson = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'app.json'), 'utf8'));
         const defByKey = {};
         appJson.settings.forEach((it) => { defByKey[it.key] = it.default; });
-        assert.strictEqual(defByKey.widgetTpms, true);
-        assert.strictEqual(defByKey.widgetThermals, true);
-        assert.strictEqual(defByKey.widgetElectrical, true);
-        assert.strictEqual(defByKey.widgetBrakes, true);
+        assert.strictEqual(defByKey.widgetMedia, true);
+        assert.strictEqual(defByKey.widgetEfficiency, true);
+        assert.strictEqual(defByKey.widgetPerformance, true);
+        assert.strictEqual(defByKey.widgetHealth, true);
         assert.strictEqual(defByKey.alertTires, true);
         assert.strictEqual(defByKey.alertThermals, true);
         assert.strictEqual(defByKey.alertElectrical, true);
         assert.strictEqual(defByKey.alertBrakes, true);
         assert.strictEqual(defByKey.alertColdRpm, false);
 
-        const defaultSet = { enabled: true, widgetMedia: true, widgetTrip: true, widgetTpms: true, widgetThermals: true, widgetElectrical: true, widgetBrakes: true };
-        const defaultPages = [0, 1, 2, 3, 4, 5, 6].map((st) => resolveRightWidgetPage(defaultSet, { active: true, bcStep: st }, false, 0, {}));
-        assert.deepStrictEqual(defaultPages, ['media', 'trip', 'tpms', 'thermals', 'electrical', 'brakes', 'off'],
-            'all 4 alert widget pages must be enabled by default in BC cycle');
+        const defaultSet = { enabled: true, widgetMedia: true, widgetEfficiency: true, widgetPerformance: true, widgetHealth: true };
+        const defaultPages = [0, 1, 2, 3, 4].map((st) => resolveRightWidgetPage(defaultSet, { active: true, bcStep: st }, false, 0, {}));
+        assert.deepStrictEqual(defaultPages, ['media', 'efficiency', 'performance', 'health', 'off'],
+            'normal BC cycle must have exactly 4 core use-case pages + off (5 stops)');
 
-        // User disables Thermals, Electrical, Brakes -> normal BC cycle skips them
-        const userDisabled = { enabled: true, widgetMedia: true, widgetTrip: true, widgetTpms: true, widgetThermals: false, widgetElectrical: false, widgetBrakes: false };
-        const normalDisabledCycle = [0, 1, 2, 3].map((st) => resolveRightWidgetPage(userDisabled, { active: true, bcStep: st }, false, 0, {}));
-        assert.deepStrictEqual(normalDisabledCycle, ['media', 'trip', 'tpms', 'off']);
+        // User disables Performance & Health -> normal BC cycle skips them cleanly
+        const userDisabled = { enabled: true, widgetMedia: true, widgetEfficiency: true, widgetPerformance: false, widgetHealth: false };
+        const normalDisabledCycle = [0, 1, 2].map((st) => resolveRightWidgetPage(userDisabled, { active: true, bcStep: st }, false, 0, {}));
+        assert.deepStrictEqual(normalDisabledCycle, ['media', 'efficiency', 'off']);
 
-        // When Thermals alert fires, 'thermals' is FORCE-ENABLED into the BC cycle even though widgetThermals=false!
-        const forcedCycle = [0, 1, 2, 3, 4].map((st) => resolveRightWidgetPage(userDisabled, { active: true, bcStep: st }, false, 0, { thermals: true }));
-        assert.deepStrictEqual(forcedCycle, ['media', 'trip', 'tpms', 'thermals', 'off'],
-            'disabled widgetThermals must be force-enabled into BC cycle while thermal alert is active');
+        // When Thermals alert fires, 'alert:thermals' pins temporarily at position 0 even when widgetPerformance=false!
+        const forcedCycle = [0, 1, 2, 3].map((st) => resolveRightWidgetPage(userDisabled, { active: true, bcStep: st }, false, 0, { thermals: true }));
+        assert.deepStrictEqual(forcedCycle, ['alert:thermals', 'media', 'efficiency', 'off'],
+            'active alert must prepend temporary alert:thermals pin at index 0');
 
         // 2. Tier-1 Zero-Cost Alerts: Oil over-temp, Coolant high, HV temp, Slow leak, Axle imbalance, 12V charging drop, Charging fault, Downhill Brake heat, Cold RPM
         const st0 = createAlertState();
@@ -3674,7 +3676,7 @@ function inBox(x, y, box) {
         assert.strictEqual(mutedProf.alertsByPage.brakes, undefined, 'alertBrakes=false must mute brake_heat');
         assert(mutedProf.alertsByPage.thermals && mutedProf.alertsByPage.thermals.id === 'oil_temp', 'other categories stay active');
 
-        // 3. OverlayRenderer: Engine Oil alert opens 'thermals' (even when widgetThermals=false), BC dismiss leaves Tires UNHIJACKED!
+        // 3. OverlayRenderer: Engine Oil alert pins 'alert:thermals' (with amber dot!), BC dismiss steps cleanly to 'media', and alert vanishes once cleared!
         const r = new OverlayRenderer({ allowPanel: true });
         const model = {
             units: unitsUs,
@@ -3689,22 +3691,24 @@ function inBox(x, y, box) {
             telemetry: Object.assign({}, tBase, { oilTempC: 128, media: { active: true, title: 'Track', artist: 'Artist', bcStep: 0 } }),
         };
         r.render(model, userDisabled, 10000);
-        assert.strictEqual(r.lastSummary.rightWidgetPage, 'thermals', 'Oil over-temp must auto-switch to thermals page (force-enabled)');
+        assert.strictEqual(r.lastSummary.rightWidgetPage, 'alert:thermals', 'Oil over-temp must auto-switch to temporary alert:thermals pin');
         assert.strictEqual(r.lastSummary.activeAlert.id, 'oil_temp');
+        assert.strictEqual(r.layers.right_dots.visible, true, 'temporary alert pin must briefly show colored page dots on trigger');
+        assert.strictEqual(r.lastSummary.pageDotsCount, 4, 'cycle has alert:thermals + media + efficiency + off');
 
-        // Press BC -> dismisses HUD alert, switches to 'media', and cycling to 'tpms' shows clean 4-wheel tires (no thermal hijack)!
+        // Press BC -> dismisses HUD alert, jumps straight to 'media', and cycling wraps cleanly back to 'alert:thermals' while active!
         model.telemetry.media.bcStep = 1;
         r.render(model, userDisabled, 10500);
         assert.strictEqual(r.lastSummary.alertDismissed, true);
         assert.strictEqual(r.lastSummary.rightWidgetPage, 'media');
-        model.telemetry.media.bcStep = 3; // media(1) -> trip(2) -> tpms(3)
+        model.telemetry.media.bcStep = 2; // media(1) -> efficiency(2)
         r.render(model, userDisabled, 11000);
-        assert.strictEqual(r.lastSummary.rightWidgetPage, 'tpms', 'Tires page stays accessible');
-        model.telemetry.media.bcStep = 4; // tpms(3) -> thermals(4) (force-enabled!)
+        assert.strictEqual(r.lastSummary.rightWidgetPage, 'efficiency');
+        model.telemetry.media.bcStep = 4; // off(3) -> alert:thermals(4) (stays pinned while active!)
         r.render(model, userDisabled, 11500);
-        assert.strictEqual(r.lastSummary.rightWidgetPage, 'thermals', 'disabled thermals stays force-pinned in BC cycle while alert is active');
+        assert.strictEqual(r.lastSummary.rightWidgetPage, 'alert:thermals', 'temporary alert pin stays reachable via BC while alert is active');
 
-        // 4. Pixel safety check on all 4 pages (normal + alert): ry >= 428 MUST stay 100% clear!
+        // 4. Pixel safety check on all 4 core pages + all 4 alert cards: ry >= 428 MUST stay 100% clear!
         const checkSafeBottom = (label) => {
             const cv = r.layers.right_widget.cv;
             let below = 0, lit = 0;
@@ -3719,19 +3723,28 @@ function inBox(x, y, box) {
             assert(lit > 2000, label + ' must render visible content, got ' + lit);
             assert.strictEqual(below, 0, label + ' must keep ry >= 428 completely clear, got ' + below);
         };
-        checkSafeBottom('thermals alert');
+        checkSafeBottom('thermals alert pin');
+        // Clear alert -> temporary pin vanishes cleanly; verify Efficiency, Performance, Vehicle Health!
         model.profile.alert = null;
         model.profile.alerts = [];
         model.profile.alertsByPage = {};
-        model.telemetry.media.bcStep = 4; r.render(model, defaultSet, 12000); assert.strictEqual(r.lastSummary.rightWidgetPage, 'thermals'); checkSafeBottom('thermals normal');
-        model.telemetry.media.bcStep = 5; r.render(model, defaultSet, 12200); assert.strictEqual(r.lastSummary.rightWidgetPage, 'electrical'); checkSafeBottom('electrical normal');
-        model.telemetry.media.bcStep = 6; r.render(model, defaultSet, 12400); assert.strictEqual(r.lastSummary.rightWidgetPage, 'brakes'); checkSafeBottom('brakes normal');
+        model.telemetry.media.bcStep = 1; r.render(model, defaultSet, 12000); assert.strictEqual(r.lastSummary.rightWidgetPage, 'efficiency'); checkSafeBottom('efficiency');
+        model.telemetry.media.bcStep = 2; r.render(model, defaultSet, 12200); assert.strictEqual(r.lastSummary.rightWidgetPage, 'performance'); checkSafeBottom('performance');
+        model.telemetry.media.bcStep = 3; r.render(model, defaultSet, 12400); assert.strictEqual(r.lastSummary.rightWidgetPage, 'health'); checkSafeBottom('vehicle health');
+        assert.strictEqual(r.lastSummary.pageDotsCount, 5, 'cleared alert vanishes -> back to 4 core pages + off');
+        // Electrical & Brake alerts auto-pin cleanly with glowing red indicator dot
         model.profile.alerts = [{ id: 'v12', page: 'electrical', severity: 'red', title: '12V VOLTAGE CRITICAL', heroVal: '11.5 V', detail: '12V Aux Voltage < 11.7 V', advice: 'Check charging system' }];
         model.profile.alertsByPage = { electrical: model.profile.alerts[0] };
-        r.render(model, defaultSet, 12600); assert.strictEqual(r.lastSummary.rightWidgetPage, 'electrical'); checkSafeBottom('electrical alert');
+        r.render(model, defaultSet, 12600); assert.strictEqual(r.lastSummary.rightWidgetPage, 'alert:electrical'); checkSafeBottom('electrical alert pin');
         model.profile.alerts = [{ id: 'brake_heat', page: 'brakes', severity: 'red', title: 'BRAKES HOT', heroVal: 'HIGH HEAT', detail: 'Sustained downhill hydraulic braking', advice: 'Use lower gear / coast to cool' }];
         model.profile.alertsByPage = { brakes: model.profile.alerts[0] };
-        r.render(model, defaultSet, 12800); assert.strictEqual(r.lastSummary.rightWidgetPage, 'brakes'); checkSafeBottom('brakes alert');
+        r.render(model, defaultSet, 12800); assert.strictEqual(r.lastSummary.rightWidgetPage, 'alert:brakes'); checkSafeBottom('brakes alert pin');
+        let redDotPx = 0;
+        const dCv = r.layers.right_dots.cv;
+        for (let i = 0; i < dCv.d.length; i += 4) {
+            if (dCv.d[i + 3] > 200 && dCv.d[i] > 210 && dCv.d[i + 2] < 100) redDotPx++;
+        }
+        assert(redDotPx > 15, 'critical red alert pin must render glowing red indicator dot, got ' + redDotPx);
     });
 
     /* 30. Powertrain-Aware Stock Consumption Gauge Widget & ResetLogic3 Car Status Range Selection */
@@ -3742,8 +3755,8 @@ function inBox(x, y, box) {
 
         // 1. app.json default & all 5 Car Status range options decode cleanly
         const appJson = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'app.json'), 'utf8'));
-        const consSetting = appJson.settings.find((it) => it.key === 'widgetConsumption');
-        assert(consSetting && consSetting.default === true, 'widgetConsumption must default to true in app.json');
+        const effSetting = appJson.settings.find((it) => it.key === 'widgetEfficiency');
+        assert(effSetting && effSetting.default === true, 'widgetEfficiency must default to true in app.json');
 
         assert.strictEqual(decodeResetOption(4).label, 'SINCE START');
         assert.strictEqual(decodeResetOption('CHARGE').label, 'SINCE CHARGE');
@@ -3791,8 +3804,8 @@ function inBox(x, y, box) {
         assert(Math.abs(bcEvToKmPerKwh(340, 2, 2, false) - (3.4 * 1.609344)) < 0.05, 'KombiIF commaPos=2 must decode 340 -> 3.40 mi/kWh');
 
         // 3. BC cycle placement & powertrain-aware rendering (switches EV <-> Fuel by profile.isEv, NOT driveMode!)
-        const cSet = { enabled: true, widgetMedia: true, widgetConsumption: true, widgetTrip: true };
-        assert.strictEqual(resolveRightWidgetPage(cSet, { active: true, bcStep: 1 }, false, 0, {}), 'consumption');
+        const cSet = { enabled: true, widgetMedia: true, widgetEfficiency: true, widgetPerformance: true, widgetHealth: true };
+        assert.strictEqual(resolveRightWidgetPage(cSet, { active: true, bcStep: 1 }, false, 0, {}), 'efficiency');
 
         // Verify plain-English frameless hybrid/eco status line across Sailing, Regen %, ICE start reasons & DFCO
         assert.strictEqual(formatEfficiencyStatus({ sailing: true }, {}, { vehicleType: 'phev', isEv: true }, unitsMod.US_PRESET).text, 'SAILING  -  COASTING FREE');
@@ -3814,7 +3827,7 @@ function inBox(x, y, box) {
             },
         };
         r.render(evModel, cSet, 1000);
-        assert.strictEqual(r.lastSummary.rightWidgetPage, 'consumption');
+        assert.strictEqual(r.lastSummary.rightWidgetPage, 'efficiency');
         const cv = r.layers.right_widget.cv;
         let evCyan = 0, evBelow = 0;
         for (let y = 0; y < cv.h; y++) {
@@ -3870,7 +3883,7 @@ function inBox(x, y, box) {
     await test('Auto-fading iOS-style widget page indicator dots on BC switch (hold, smooth fade, off slot & hide)', () => {
         const { OverlayRenderer, formatEfficiencyStatus } = require(path.join(APP_DIR, 'overlay_renderer'));
         const r = new OverlayRenderer({ allowPanel: true });
-        const pSet = { enabled: true, widgetMedia: true, widgetConsumption: true, widgetTrip: true, widgetTpms: true };
+        const pSet = { enabled: true, widgetMedia: true, widgetEfficiency: true, widgetPerformance: true, widgetHealth: true };
         const makeModel = (bcStep) => ({
             units: unitsMod.US_PRESET,
             profile: { vehicleType: 'phev', engineOn: false, mode: 'ev_drive', isEv: true, isCold: false, coldCeilingRpm: null, alert: null },
@@ -3888,9 +3901,9 @@ function inBox(x, y, box) {
         assert.strictEqual(r.lastSummary.pageDotsAlpha, 0, 'dots must not flash on initial startup before BC press');
         assert(!r.layers.right_dots || r.layers.right_dots.visible === false);
 
-        // 2. Press BC (0 -> 1 = consumption): dots appear at full opacity on index 1 of 5 (media/consumption/trip/tpms/off)
+        // 2. Press BC (0 -> 1 = efficiency): dots appear at full opacity on index 1 of 5 (media/efficiency/performance/health/off)
         r.render(makeModel(1), pSet, 11000);
-        assert.strictEqual(r.lastSummary.rightWidgetPage, 'consumption');
+        assert.strictEqual(r.lastSummary.rightWidgetPage, 'efficiency');
         assert.strictEqual(r.lastSummary.pageDotsCount, 5);
         assert.strictEqual(r.lastSummary.pageDotsIdx, 1);
         assert.strictEqual(r.lastSummary.pageDotsAlpha, 1);
@@ -3941,40 +3954,39 @@ function inBox(x, y, box) {
             DEFAULT_WIDGET_ORDER, normalizeWidgetOrder, moveWidgetInOrder, buildRightWidgetCycle, resolveRightWidgetPage,
         } = require(path.join(APP_DIR, 'media_tracker'));
 
-        // 1. normalizeWidgetOrder & moveWidgetInOrder edge cases
+        // 1. normalizeWidgetOrder & moveWidgetInOrder edge cases (including legacy alias migration!)
         assert.deepStrictEqual(normalizeWidgetOrder(undefined), DEFAULT_WIDGET_ORDER);
         assert.deepStrictEqual(normalizeWidgetOrder('tpms,bogus,tpms,consumption'), [
-            'tpms', 'consumption', 'media', 'trip', 'thermals', 'electrical', 'brakes',
-        ], 'must deduplicate, drop unknown entries, and append remaining widgets in default order');
+            'health', 'efficiency', 'media', 'performance',
+        ], 'must map legacy aliases (tpms->health, consumption->efficiency), deduplicate, drop unknown, and append remaining');
         assert.deepStrictEqual(moveWidgetInOrder(DEFAULT_WIDGET_ORDER, 3, 0), [
-            'tpms', 'media', 'consumption', 'trip', 'thermals', 'electrical', 'brakes',
+            'health', 'media', 'efficiency', 'performance',
         ]);
         assert.deepStrictEqual(moveWidgetInOrder(DEFAULT_WIDGET_ORDER, 0, 2), [
-            'consumption', 'trip', 'media', 'tpms', 'thermals', 'electrical', 'brakes',
+            'efficiency', 'performance', 'media', 'health',
         ]);
 
-        // 2. buildRightWidgetCycle & resolveRightWidgetPage honor custom widgetOrder
+        // 2. buildRightWidgetCycle & resolveRightWidgetPage honor custom widgetOrder + temporary alert pins
         const customSet = {
             enabled: true,
-            widgetMedia: true, widgetConsumption: true, widgetTrip: true,
-            widgetTpms: true, widgetThermals: false, widgetElectrical: true, widgetBrakes: false,
-            widgetOrder: 'consumption,tpms,media,thermals,trip,electrical,brakes',
+            widgetMedia: true, widgetEfficiency: true, widgetPerformance: false, widgetHealth: true,
+            widgetOrder: 'efficiency,health,media,performance',
         };
-        assert.deepStrictEqual(buildRightWidgetCycle(customSet, false, {}), ['consumption', 'tpms', 'media', 'trip', 'electrical']);
-        // Force-enabled alert page joins at its configured position
-        assert.deepStrictEqual(buildRightWidgetCycle(customSet, false, { thermals: true }), ['consumption', 'tpms', 'media', 'thermals', 'trip', 'electrical']);
-        // Charging still auto-focuses first while plugged in
+        assert.deepStrictEqual(buildRightWidgetCycle(customSet, false, {}), ['efficiency', 'health', 'media']);
+        // Active alert prepends a temporary pin without mutating user order
+        assert.deepStrictEqual(buildRightWidgetCycle(customSet, false, { thermals: true }), ['alert:thermals', 'efficiency', 'health', 'media']);
+        // Charging auto-focuses first while plugged in (when no alert)
         assert.deepStrictEqual(buildRightWidgetCycle(customSet, true, {})[0], 'charging');
-        // BC step 0 -> 'consumption', step 1 -> 'tpms', step 2 -> 'media'
-        assert.strictEqual(resolveRightWidgetPage(customSet, { active: true, bcStep: 0 }, false, 0, {}), 'consumption');
-        assert.strictEqual(resolveRightWidgetPage(customSet, { active: true, bcStep: 1 }, false, 0, {}), 'tpms');
+        // BC step 0 -> 'efficiency', step 1 -> 'health', step 2 -> 'media'
+        assert.strictEqual(resolveRightWidgetPage(customSet, { active: true, bcStep: 0 }, false, 0, {}), 'efficiency');
+        assert.strictEqual(resolveRightWidgetPage(customSet, { active: true, bcStep: 1 }, false, 0, {}), 'health');
         assert.strictEqual(resolveRightWidgetPage(customSet, { active: true, bcStep: 2 }, false, 0, {}), 'media');
 
-        // Inactive media at #1 falls back to the user's #2 widget ('consumption')
-        const noMediaFallbackSet = Object.assign({}, customSet, { widgetOrder: 'media,consumption,trip,tpms,thermals,electrical,brakes' });
-        assert.strictEqual(resolveRightWidgetPage(noMediaFallbackSet, { active: false, bcStep: 0 }, false, 0, {}), 'consumption');
+        // Inactive media at #1 falls back to the user's #2 widget ('efficiency')
+        const noMediaFallbackSet = Object.assign({}, customSet, { widgetOrder: 'media,efficiency,performance,health' });
+        assert.strictEqual(resolveRightWidgetPage(noMediaFallbackSet, { active: false, bcStep: 0 }, false, 0, {}), 'efficiency');
 
-        // 3. End-to-end WIDGET_ORDER RHMI screen in hu-stub.js
+        // 3. End-to-end WIDGET_ORDER RHMI screen in hu-stub.js (4 clean positions!)
         const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-worder-'));
         const dataDir = path.join(tmpDir, 'data');
         fs.mkdirSync(dataDir);
@@ -4002,17 +4014,17 @@ function inBox(x, y, box) {
             await wait(30);
             assert(hu.stack.includes('WIDGET_ORDER'), 'BTN_WIDGET_ORDER must open WIDGET_ORDER screen');
 
-            // Select slot 1 ('consumption') and tap Move Selected Up -> becomes slot 0!
+            // Select slot 1 ('efficiency') and tap Move Selected Up -> becomes slot 0!
             hu.ui.comp('WO_SLOT_1').emit('action', {});
             await wait(20);
             hu.ui.comp('WO_MOVE_UP').emit('action', {});
             await wait(20);
-            assert.strictEqual(hu.settings.get('widgetOrder').split(',')[0], 'consumption', 'Move Up must place consumption at #1');
+            assert.strictEqual(hu.settings.get('widgetOrder').split(',')[0], 'efficiency', 'Move Up must place efficiency at #1');
             assert.strictEqual(hu.settings.get('widgetOrder').split(',')[1], 'media');
             let saved = JSON.parse(fs.readFileSync(hu.settings.file, 'utf8'));
             assert.strictEqual(saved.widgetOrder, hu.settings.get('widgetOrder'), 'widgetOrder must persist to settings.json');
 
-            // Tap slot 0 again to deselect, then tap slot 3 ('tpms') and tap slot 1 -> direct move to #2!
+            // Tap slot 0 again to deselect, then tap slot 3 ('health') and tap slot 1 -> direct move to #2!
             hu.ui.comp('WO_SLOT_0').emit('action', {});
             await wait(20);
             hu.ui.comp('WO_SLOT_3').emit('action', {});
@@ -4020,8 +4032,8 @@ function inBox(x, y, box) {
             hu.ui.comp('WO_SLOT_1').emit('action', {});
             await wait(20);
             saved = JSON.parse(fs.readFileSync(hu.settings.file, 'utf8'));
-            assert.strictEqual(saved.widgetOrder.split(',')[0], 'consumption');
-            assert.strictEqual(saved.widgetOrder.split(',')[1], 'tpms', 'Direct slot tap must move tpms to #2');
+            assert.strictEqual(saved.widgetOrder.split(',')[0], 'efficiency');
+            assert.strictEqual(saved.widgetOrder.split(',')[1], 'health', 'Direct slot tap must move health to #2');
             assert.strictEqual(saved.widgetOrder.split(',')[2], 'media');
 
             // Reset to default order

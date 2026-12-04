@@ -2758,12 +2758,17 @@ class SignalHub {
         const anyHudHeadway = l1 === 'headway' || l2 === 'headway' || l3 === 'headway';
         const anyHudBrake = l1 === 'brake' || l2 === 'brake' || l3 === 'brake';
 
+        const mediaEnabled = s.widgetMedia !== false;
+        const effEnabled = s.widgetEfficiency !== undefined ? (s.widgetEfficiency !== false)
+            : (s.widgetConsumption !== undefined ? (s.widgetConsumption !== false) : (s.widgetTrip !== false));
+        const perfEnabled = s.widgetPerformance !== false;
+        const healthEnabled = s.widgetHealth !== undefined ? (s.widgetHealth !== false) : (s.widgetTpms !== false);
+
         const wantGapAhead = (enabled && wantHud && ((s.hudHeadway || 'full') !== 'off' || anyHudHeadway)) || forceAll;
         const wantClimate = (enabled && wantPanel && s.cabinTempDisplay !== false) || forceAll;
-        const wantMedia = (enabled && wantPanel && (s.widgetMedia !== false || s.widgetTrip !== false)) || forceAll;
-        const effEnabled = s.widgetEfficiency !== undefined ? (s.widgetEfficiency !== false) : (s.widgetConsumption !== false);
+        const wantMedia = (enabled && wantPanel && mediaEnabled) || forceAll;
         const wantConsumption = (enabled && wantPanel && effEnabled) || forceAll;
-        const wantPerformance = (enabled && wantPanel && (s.widgetPerformance !== false || s.widgetThermals === true || s.widgetBrakes === true)) || forceAll;
+        const wantPerformance = (enabled && wantPanel && perfEnabled) || forceAll;
         const wantNav = (enabled && wantHud) || forceAll;
         const wantHudAlerts = (enabled && wantHud) || forceAll;
 
@@ -2791,9 +2796,9 @@ class SignalHub {
             effSailing: wantSailing,
             brakeUds: (enabled && (wantPerformance || (wantCluster && (s.brakeIndicator || 'bar_num') !== 'off') || (wantHud && anyHudBrake))) || forceAll,
             hvUds: (enabled && veh !== 'ice') || forceAll,
-            v12Uds: (enabled && (wantElecAlerts || (wantPanel && (s.widgetHealth !== false || s.widgetTrip !== false || s.widgetElectrical === true)) || (wantCluster && (crMode === 'auto' || crMode === 'v12')))) || forceAll,
-            gbxUds: (enabled && (wantThermAlerts || wantPerformance || (wantPanel && (s.widgetHealth !== false || s.widgetTrip !== false || s.widgetThermals === true)) || (wantCluster && (clMode === 'oil_gbx' || crMode === 'gbx')))) || forceAll,
-            iatUds: (enabled && ((wantPerformance && veh !== 'phev') || (wantPanel && (s.widgetTrip !== false || s.widgetThermals === true) && veh !== 'phev') || (wantCluster && (crMode === 'iat' || crMode === 'auto')))) || forceAll,
+            v12Uds: (enabled && (wantElecAlerts || (wantPanel && healthEnabled) || (wantCluster && (crMode === 'auto' || crMode === 'v12')))) || forceAll,
+            gbxUds: (enabled && (wantThermAlerts || wantPerformance || (wantPanel && healthEnabled) || (wantCluster && (clMode === 'oil_gbx' || crMode === 'gbx')))) || forceAll,
+            iatUds: (enabled && ((wantPerformance && veh !== 'phev') || (wantCluster && (crMode === 'iat' || crMode === 'auto')))) || forceAll,
         };
 
         if (!this._started || this.stopped) return this._demand;
