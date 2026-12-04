@@ -71,15 +71,21 @@
       "_optional": "pedal angle to gate regen vs active acceleration",
       "AngleAcceleratorPedal": "s"
     },
+    "de.bmw.powertrain.Powertrain": {
+      "_optional": "ZF 8HP positive clutch engagement (lockup / shift / decoupled) and rear-axle shaft RPM",
+      "WheelMomentDrive4": "s"
+    },
     "de.bmw.infotainment.drivingexcitement.FES": {
-      "_optional": "drive mode, live turbo boost pressure and crankshaft torque",
+      "_optional": "drive mode, live turbo boost pressure, crankshaft torque, and combined EV/ICE powertrain torque & e-motor RPM",
       "statusFESVehicleDynamicSwitchHMI": "rs",
       "statusSwitchDriveDynamicSport2": "rs",
-      "statusActualValueTorque2": "rs"
+      "statusActualValueTorque2": "rs",
+      "displaySportPowertrain": "s"
     },
     "de.bmw.infotainment.drivingexcitement.Efficiencytainment": {
-      "_optional": "PHEV combustion engine start / switch-off prevention reason (low HV SoC, warmup, comfort)",
-      "statusReasonPowerUpCombustionEngine": "rs"
+      "_optional": "PHEV combustion engine start reason and transmission sailing (decoupled coasting) state",
+      "statusReasonPowerUpCombustionEngine": "rs",
+      "statusPowerTrainSailing": "rs"
     },
     "de.bmw.infotainment.drivingexcitement.Efficiencytainment2": {
       "_optional": "PHEV high-voltage battery temperature, charge state, operating mode, and real-time eDRIVE / regen needle %",
