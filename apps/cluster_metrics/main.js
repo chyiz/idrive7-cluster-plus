@@ -17,7 +17,7 @@ const { EfficiencyTracker } = require('./efficiency');
 const { VehicleProfile } = require('./vehicle_profile');
 const { OverlayRenderer } = require('./overlay_renderer');
 const { formatTemp, formatSpeed } = require('./units');
-const { DEFAULT_WIDGET_ORDER, WIDGET_META, normalizeWidgetOrder, moveWidgetInOrder } = require('./media_tracker');
+const { DEFAULT_WIDGET_ORDER, WIDGET_META, normalizeWidgetOrder, moveWidgetInOrder, isWidgetEnabled } = require('./media_tracker');
 
 function asciiOnly(str) {
     return String(str || '').replace(/\u00B0/g, ' ').replace(/[^\x20-\x7e]/g, '');
@@ -363,12 +363,9 @@ mgu.run({
             lastPanelModeVis = isPanel;
             const panelOnlyComps = [
                 'SET_WIDGETMEDIA',
-                'SET_WIDGETCONSUMPTION',
-                'SET_WIDGETTRIP',
-                'SET_WIDGETTPMS',
-                'SET_WIDGETTHERMALS',
-                'SET_WIDGETELECTRICAL',
-                'SET_WIDGETBRAKES',
+                'SET_WIDGETEFFICIENCY',
+                'SET_WIDGETPERFORMANCE',
+                'SET_WIDGETHEALTH',
                 'WIDGET_CHARGING',
                 'BTN_WIDGET_ORDER',
                 'SET_CABINTEMPDISPLAY',
@@ -381,9 +378,7 @@ mgu.run({
         }
 
         function isWidgetSettingOn(id) {
-            const meta = WIDGET_META[id];
-            if (!meta) return false;
-            return settings.get(meta.setting) !== false;
+            return isWidgetEnabled(id, settings.values);
         }
 
         function currentWidgetOrderSummary(includeCharging) {
@@ -717,9 +712,14 @@ mgu.run({
                     ' | IAT: ' + fmtTempAscii(t.iatC, units)
             );
 
-            const gearDesc = sum.inNormalD
+            const gbx = t.gearbox || {};
+            const gbxExtra = gbx.clutchState
+                ? (' [' + gbx.clutchState + (gbx.shaftRpm ? (', ' + gbx.shaftRpm + ' rpm') : '') +
+                    (gbx.lastShift ? (', ' + gbx.lastShift.from + '->' + gbx.lastShift.to + (gbx.lastShift.durationMs ? (' ' + gbx.lastShift.durationMs + 'ms') : '')) : '') + ']')
+                : '';
+            const gearDesc = (sum.inNormalD
                 ? ('D' + Math.round(t.gear) + ' (white digit shown next to D)')
-                : ((t.stage || '--') + ' / prog=' + (t.program || 'D') + ' / gear=' + (t.gear !== null ? t.gear : '--') + ' (hidden)');
+                : ((t.stage || '--') + ' / prog=' + (t.program || 'D') + ' / gear=' + (t.gear !== null ? t.gear : '--') + ' (hidden)')) + gbxExtra;
             const swTag = t.driverBraking === true ? 'ON' : (t.driverBraking === false ? 'OFF' : '--');
             const barTag = (typeof t.brakeBar === 'number' && isFinite(t.brakeBar)) ? (t.brakeBar.toFixed(1) + ' bar, ') : '';
             const brakeDesc = sum.brakeMode === 'off'

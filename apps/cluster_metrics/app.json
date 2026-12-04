@@ -1,7 +1,7 @@
 {
   "id": "cluster_metrics",
   "title": "Cluster+",
-  "description": "Stock+ instrument cluster & HUD overlay for BMW iDrive 7: live efficiency & power, active gear, cabin & powertrain temps, HV battery %, hydraulic brake & charging bars, Media/Trip/TPMS/Charging widgets, and HUD navigation",
+  "description": "Stock+ instrument cluster & HUD overlay for BMW iDrive 7: live efficiency & power, active gear, cabin & powertrain temps, HV battery %, hydraulic brake & charging bars, Media/Efficiency/Performance/Health widgets, and HUD navigation",
   "version": "0.9.5",
   "autostart": true,
   "license": "GPL-3.0-only",
@@ -437,12 +437,9 @@
       "settings": [
         "clusterSlotMode",
         "widgetMedia",
-        "widgetConsumption",
-        "widgetTrip",
-        "widgetTpms",
-        "widgetThermals",
-        "widgetElectrical",
-        "widgetBrakes",
+        "widgetEfficiency",
+        "widgetPerformance",
+        "widgetHealth",
         [
           "checkbox",
           "WIDGET_CHARGING",
@@ -507,21 +504,6 @@
           "tworow",
           "WO_SLOT_3",
           "Position 4"
-        ],
-        [
-          "tworow",
-          "WO_SLOT_4",
-          "Position 5"
-        ],
-        [
-          "tworow",
-          "WO_SLOT_5",
-          "Position 6"
-        ],
-        [
-          "tworow",
-          "WO_SLOT_6",
-          "Position 7"
         ],
         [
           "button",
@@ -676,38 +658,20 @@
       "default": true
     },
     {
-      "key": "widgetConsumption",
-      "label": "Right widget: Consumption gauge",
+      "key": "widgetEfficiency",
+      "label": "Right widget: Efficiency & trip",
       "type": "bool",
       "default": true
     },
     {
-      "key": "widgetTrip",
-      "label": "Right widget: Trip & powertrain",
+      "key": "widgetPerformance",
+      "label": "Right widget: Performance & gearbox",
       "type": "bool",
       "default": true
     },
     {
-      "key": "widgetTpms",
-      "label": "Right widget: Tire pressure",
-      "type": "bool",
-      "default": true
-    },
-    {
-      "key": "widgetThermals",
-      "label": "Right widget: Powertrain thermals",
-      "type": "bool",
-      "default": true
-    },
-    {
-      "key": "widgetElectrical",
-      "label": "Right widget: Electrical & 12V",
-      "type": "bool",
-      "default": true
-    },
-    {
-      "key": "widgetBrakes",
-      "label": "Right widget: Brake thermal load",
+      "key": "widgetHealth",
+      "label": "Right widget: Vehicle health & tires",
       "type": "bool",
       "default": true
     },

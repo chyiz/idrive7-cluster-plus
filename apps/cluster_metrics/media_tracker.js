@@ -13,17 +13,23 @@ const { foldAscii } = require('./hud_nav_renderer');
 const COVER_SIDE = 176;
 const META_KEYS = { 3: 'TITLE', 5: 'ARTIST', 7: 'ALBUM', 9: 'ALBUM_ARTIST', 17: 'COVER_FILE', 32: 'PERFORMER', 40: 'EPISODE', 47: 'SERIES' };
 const ITEM_TYPES = { 0: 'UNDEFINED', 1: 'ARTIST', 2: 'ALBUM', 3: 'TITLE', ARTIST: 'ARTIST', ALBUM: 'ALBUM', TITLE: 'TITLE', UNDEFINED: 'UNDEFINED' };
-const PAGES = ['media', 'trip', 'tpms', 'thermals', 'electrical', 'brakes', 'consumption', 'off'];
-const DEFAULT_WIDGET_ORDER = ['media', 'consumption', 'trip', 'tpms', 'thermals', 'electrical', 'brakes'];
+const PAGES = ['media', 'efficiency', 'performance', 'health', 'off'];
+const DEFAULT_WIDGET_ORDER = ['media', 'efficiency', 'performance', 'health'];
 const WIDGET_META = {
     media: { setting: 'widgetMedia', label: 'Media playback', short: 'Media' },
-    consumption: { setting: 'widgetConsumption', label: 'Consumption gauge', short: 'Cons' },
-    trip: { setting: 'widgetTrip', label: 'Trip & powertrain', short: 'Trip' },
-    tpms: { setting: 'widgetTpms', label: 'Tire pressure', short: 'Tires' },
-    thermals: { setting: 'widgetThermals', label: 'Powertrain thermals', short: 'Therm' },
-    electrical: { setting: 'widgetElectrical', label: 'Electrical & 12V', short: '12V' },
-    brakes: { setting: 'widgetBrakes', label: 'Brake thermal load', short: 'Brk' },
+    efficiency: { setting: 'widgetEfficiency', label: 'Efficiency & trip', short: 'Eff' },
+    performance: { setting: 'widgetPerformance', label: 'Performance & gearbox', short: 'Perf' },
+    health: { setting: 'widgetHealth', label: 'Vehicle health & tires', short: 'Health' },
 };
+const LEGACY_WIDGET_ALIASES = {
+    consumption: 'efficiency',
+    trip: 'efficiency',
+    thermals: 'performance',
+    brakes: 'performance',
+    tpms: 'health',
+    electrical: 'health',
+};
+const ALERT_PIN_ORDER = ['tpms', 'brakes', 'thermals', 'electrical'];
 const BOLD_OPTS = { font: 'bold' };
 
 function isObj(v) { return Boolean(v && typeof v === 'object' && !Array.isArray(v)); }
@@ -1013,8 +1019,9 @@ function normalizeWidgetOrder(raw) {
     const out = [];
     const seen = Object.create(null);
     for (let i = 0; i < items.length; i++) {
-        const id = String(items[i] || '').trim().toLowerCase();
-        if (WIDGET_META[id] && !seen[id]) {
+        const rawId = String(items[i] || '').trim().toLowerCase();
+        const id = WIDGET_META[rawId] ? rawId : (LEGACY_WIDGET_ALIASES[rawId] || '');
+        if (id && WIDGET_META[id] && !seen[id]) {
             seen[id] = true;
             out.push(id);
         }
@@ -1041,16 +1048,24 @@ function moveWidgetInOrder(order, fromIdx, toIdx) {
     return arr;
 }
 
-function isWidgetEnabled(id, settingsObj, alertPages) {
+function isWidgetEnabled(id, settingsObj) {
     const s = settingsObj || {};
-    const ap = alertPages || {};
     if (id === 'media') return s.widgetMedia !== false;
-    if (id === 'trip') return s.widgetTrip !== false;
-    if (id === 'consumption') return Boolean(s.widgetConsumption);
-    if (id === 'tpms') return Boolean(s.widgetTpms) || Boolean(ap.tpms);
-    if (id === 'thermals') return Boolean(s.widgetThermals) || Boolean(ap.thermals);
-    if (id === 'electrical') return Boolean(s.widgetElectrical) || Boolean(ap.electrical);
-    if (id === 'brakes') return Boolean(s.widgetBrakes) || Boolean(ap.brakes);
+    if (id === 'efficiency') {
+        if (s.widgetEfficiency !== undefined) return Boolean(s.widgetEfficiency);
+        if (s.widgetConsumption !== undefined) return Boolean(s.widgetConsumption);
+        if (s.widgetTrip !== undefined) return Boolean(s.widgetTrip);
+        return true;
+    }
+    if (id === 'performance') {
+        if (s.widgetPerformance !== undefined) return Boolean(s.widgetPerformance);
+        return true;
+    }
+    if (id === 'health') {
+        if (s.widgetHealth !== undefined) return Boolean(s.widgetHealth);
+        if (s.widgetTpms !== undefined) return Boolean(s.widgetTpms);
+        return true;
+    }
     return false;
 }
 
@@ -1059,10 +1074,15 @@ function buildRightWidgetCycle(settingsObj, isCharging, alertPages) {
     const ap = alertPages || {};
     const order = normalizeWidgetOrder(s.widgetOrder);
     const enabled = [];
+    // Active vehicle alerts pin temporarily at the front of the BC cycle and vanish once cleared
+    for (let i = 0; i < ALERT_PIN_ORDER.length; i++) {
+        const dom = ALERT_PIN_ORDER[i];
+        if (ap[dom]) enabled.push('alert:' + dom);
+    }
     if (isCharging) enabled.push('charging');
     for (let i = 0; i < order.length; i++) {
         const id = order[i];
-        if (isWidgetEnabled(id, s, ap)) enabled.push(id);
+        if (isWidgetEnabled(id, s)) enabled.push(id);
     }
     return enabled;
 }
@@ -1072,13 +1092,13 @@ function resolveRightWidgetPage(settingsObj, media, isCharging, bcBase, alertPag
     const ap = alertPages || {};
     const hasAlertPage = Boolean(ap.tpms || ap.thermals || ap.electrical || ap.brakes);
     if (!isCharging && !hasAlertPage && s.rightWidgetMode &&
-        s.widgetMedia === undefined && s.widgetConsumption === undefined && s.widgetTrip === undefined && s.widgetTpms === undefined &&
-        s.widgetThermals === undefined && s.widgetElectrical === undefined && s.widgetBrakes === undefined) {
+        s.widgetMedia === undefined && s.widgetEfficiency === undefined && s.widgetPerformance === undefined && s.widgetHealth === undefined &&
+        s.widgetConsumption === undefined && s.widgetTrip === undefined && s.widgetTpms === undefined) {
         const legacyMode = s.rightWidgetMode;
         if (legacyMode === 'off') return 'off';
         if (legacyMode === 'media') return 'media';
-        if (legacyMode === 'trip') return 'trip';
-        if (legacyMode === 'tpms') return 'tpms';
+        if (legacyMode === 'trip') return 'efficiency';
+        if (legacyMode === 'tpms') return 'health';
     }
     const enabled = buildRightWidgetCycle(s, isCharging, ap);
     if (!enabled.length) return 'off';
@@ -1091,7 +1111,7 @@ function resolveRightWidgetPage(settingsObj, media, isCharging, bcBase, alertPag
     const relStep = stepRaw - base;
     const idx = ((relStep % cycle.length) + cycle.length) % cycle.length;
     const picked = cycle[idx];
-    if (!isCharging && idx === 0 && picked === 'media' && !(media && media.active) && enabled.length >= 2) {
+    if (!isCharging && !hasAlertPage && idx === 0 && picked === 'media' && !(media && media.active) && enabled.length >= 2) {
         return enabled[1];
     }
     return picked;
