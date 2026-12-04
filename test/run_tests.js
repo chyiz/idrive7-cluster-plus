@@ -2282,6 +2282,29 @@ function inBox(x, y, box) {
         assert.strictEqual(alphaAt(1400, 600), 0, 'backdrop must NOT spill onto bottom-left map at (1400, 600)');
         assert(alphaAt(1560, 592) > 20, 'backdrop must reach bottom-right gauge curve at (1560, 592)');
         assert.strictEqual(alphaAt(1560, 606), 0, 'backdrop must stop cleanly above Power % / 100% strip at y>=604');
+
+        // Verify gaugeCalGrid renders transparent coordinate grid + magenta/yellow boundary contour without widget clutter
+        const rCal = new OverlayRenderer({ allowPanel: true });
+        const calModel = {
+            units: unitsMod.US_PRESET,
+            profile: { vehicleType: 'phev', engineOn: false, mode: 'ev_drive', isEv: true, isCold: false, coldCeilingRpm: null, alert: null },
+            efficiency: { evKmPerKwh: 5.5, fuelLPer100km: null, isDfco: false },
+            telemetry: { speedKmh: 0, rpm: 0, hvKw: 0, soc: 70, stage: 'P', program: 'D', gear: null, frictionG: 0, media: { active: true, title: 'Song', artist: 'Art', page: 'media', bcStep: 0 } },
+        };
+        rCal.render(calModel, { enabled: true, gaugeCalGrid: true, widgetMedia: false, widgetTrip: false, widgetTpms: false }, 20000);
+        assert.strictEqual(rCal.lastSummary.rightWidgetPage, 'cal_grid', 'gaugeCalGrid must switch right_widget into cal_grid mode');
+        assert.strictEqual(rCal.layers.right_widget.visible, true);
+        const gcv = rCal.layers.right_widget.cv;
+        let magPx = 0, yelPx = 0, transPx = 0;
+        for (let i = 0; i < gcv.d.length; i += 4) {
+            const r0 = gcv.d[i], g0 = gcv.d[i + 1], b0 = gcv.d[i + 2], a0 = gcv.d[i + 3];
+            if (a0 === 0) transPx++;
+            else if (a0 > 200 && r0 > 220 && b0 > 180 && g0 < 120) magPx++;
+            else if (a0 > 200 && r0 > 220 && g0 > 190 && b0 < 100) yelPx++;
+        }
+        assert(magPx > 400, 'calibration grid must draw magenta outer gauge contour, got ' + magPx);
+        assert(yelPx > 250, 'calibration grid must draw yellow left seam contour, got ' + yelPx);
+        assert(transPx > gcv.w * gcv.h * 0.75, 'calibration grid must stay mostly transparent so stock gauge shows through');
     });
 
     /* 22. v0.8.6: Two-Level Stacked HUD Lane Guidance & Promotion Slide-Down Animation */
