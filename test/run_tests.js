@@ -4140,6 +4140,99 @@ function inBox(x, y, box) {
         assert.strictEqual(pct, 75, 'regen recovery % must equal 75%');
     });
 
+    /* 34. Drive-Mode-Matched Frameless Performance Widget (ZF 8HP EV/ICE Gearbox + G-Force + Limiters) */
+    await test('Drive-mode-matched frameless Performance widget (Sport/Eco/Comfort palettes, EV/ICE gearbox & clearance)', () => {
+        const { OverlayRenderer, performanceDrivePalette } = require(path.join(APP_DIR, 'overlay_renderer'));
+        const { Canvas } = require(path.join(KIT_RT, 'canvas'));
+
+        // 1. Verify drive-mode palettes match BMW cluster themes & preserve neutral nominal thermal bars in Sport
+        const pSport = performanceDrivePalette('sport', false, false);
+        assert.strictEqual(pSport.mode, 'sport');
+        assert(pSport.accentRgba[0] > 230 && pSport.accentRgba[2] < 90, 'Sport accent must be crimson-red');
+        assert(pSport.nominalBar[0] > 190 && pSport.nominalBar[2] > 210, 'Sport nominal thermal bars must stay neutral silver so amber/red warnings pop');
+
+        const pEco = performanceDrivePalette('eco', false, false);
+        assert.strictEqual(pEco.mode, 'eco');
+        assert(pEco.accentRgba[2] > 230 && pEco.accentRgba[0] < 90, 'Eco accent must be electric cyan-blue');
+
+        const pComfEv = performanceDrivePalette('comfort', true, false);
+        assert.strictEqual(pComfEv.mode, 'comfort_ev');
+        assert(pComfEv.accentRgba[2] > 230, 'Comfort EV accent must use eDrive cyan');
+
+        const pComfGas = performanceDrivePalette('comfort', false, false);
+        assert.strictEqual(pComfGas.mode, 'comfort_gas');
+        assert(pComfGas.accentRgba[0] > 220 && pComfGas.accentRgba[1] > 130 && pComfGas.accentRgba[2] < 90, 'Comfort Gas accent must use warm bronze-amber');
+
+        // 2. Render Sport Red, Eco Cyan, Comfort Gas, Pure EV, and Cold Start states and verify colors + ry < 428
+        const r = new OverlayRenderer({ allowPanel: true });
+        const cv = new Canvas(536, 520);
+        const baseT = {
+            stage: 'D', program: 'M', gear: 4, driveMode: 'sport',
+            rpm: 2840, oilTempC: 100, gearboxOilC: 90, battTempC: 31, iatC: 34,
+            boostBar: 0.25, gLat: 0.56, gLong: -0.28, peakG: 0.78,
+            brakeBar: 0, frictionG: 0, xdriveFrontPct: 30, roadGripMu: 0.94,
+            tpms: { FL: { tempC: 48 }, FR: { tempC: 47 }, RL: { tempC: 44 }, RR: { tempC: 45 } },
+            gearbox: {
+                gear: 4, ratio: 1.667, ratioText: '1.67:1', shaftRpm: 2840, shaftSource: 'ice',
+                slipRpm: 15, clutchState: 'locked', inputTorqueNm: 385,
+                lastShift: { from: 6, to: 4, durationMs: 165, atMs: 1000 }, peakG: 0.78,
+            },
+        };
+        const checkClear = (label) => {
+            let below = 0, lit = 0;
+            for (let y = 0; y < cv.h; y++) {
+                for (let x = 0; x < cv.w; x++) {
+                    const a = cv.d[(y * cv.w + x) * 4 + 3];
+                    if (a > 0) {
+                        lit++;
+                        if (y >= 428) below++;
+                    }
+                }
+            }
+            assert(lit > 6000, label + ' must draw rich non-empty content, got ' + lit);
+            assert.strictEqual(below, 0, label + ' must keep ry >= 428 completely clear, got ' + below);
+        };
+
+        // Sport Red (torque bar y=208..214 must render crimson-red pixels!)
+        r._paintRightPerformance(cv, baseT, { vehicleType: 'phev', isEv: false, isCold: false, brakeHeatPct: 28 }, unitsMod.US_PRESET, 75);
+        checkClear('Performance Sport');
+        let sportRedBar = 0;
+        for (let y = 208; y <= 214; y++) {
+            for (let x = 48; x <= 260; x++) {
+                const o = (y * cv.w + x) * 4;
+                if (cv.d[o + 3] > 200 && cv.d[o] > 220 && cv.d[o + 2] < 100) sportRedBar++;
+            }
+        }
+        assert(sportRedBar > 400, 'Sport mode torque bar must render crimson-red fill, got ' + sportRedBar);
+
+        // Eco / Pure EV (torque bar y=208..214 must render electric cyan pixels!)
+        const evT = Object.assign({}, baseT, {
+            driveMode: 'eco', program: 'D', gear: 6, rpm: 0,
+            gearbox: Object.assign({}, baseT.gearbox, { gear: 6, ratioText: '1.00:1', shaftRpm: 1920, shaftSource: 'emotor', inputTorqueNm: 245 }),
+        });
+        r._paintRightPerformance(cv, evT, { vehicleType: 'phev', isEv: true, isCold: false, brakeHeatPct: 12 }, unitsMod.METRIC_PRESET, 75);
+        checkClear('Performance EV/Eco');
+        let ecoCyanBar = 0;
+        for (let y = 208; y <= 214; y++) {
+            for (let x = 48; x <= 220; x++) {
+                const o = (y * cv.w + x) * 4;
+                if (cv.d[o + 3] > 200 && cv.d[o + 2] > 220 && cv.d[o] < 100) ecoCyanBar++;
+            }
+        }
+        assert(ecoCyanBar > 400, 'Eco/EV mode torque bar must render cyan fill, got ' + ecoCyanBar);
+
+        // Cold Start Warm-Up (icy-blue underline at y=121..122) + ICE turbo pushing hard (Boost + Caliper + Slip)
+        r._paintRightPerformance(cv, Object.assign({}, baseT, { driveMode: 'comfort', oilTempC: 44, gearboxOilC: 36 }),
+            { vehicleType: 'ice', isEv: false, isCold: true, coldCeilingRpm: 3500, brakeHeatPct: 4 }, unitsMod.US_PRESET, 75);
+        checkClear('Performance Cold Warm-Up');
+
+        r._paintRightPerformance(cv, Object.assign({}, baseT, {
+            driveMode: 'sport', boostBar: 1.2, brakeBar: 44, frictionG: 0.45, oilTempC: 122, gearboxOilC: 108,
+            gearbox: Object.assign({}, baseT.gearbox, { clutchState: 'slip', slipRpm: 190 }),
+        }), { vehicleType: 'ice', isEv: false, isCold: false, brakeHeatPct: 64 }, unitsMod.US_PRESET, 75);
+        checkClear('Performance ICE At-The-Limit');
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {

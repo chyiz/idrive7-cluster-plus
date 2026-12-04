@@ -1261,6 +1261,39 @@ class OverlayRenderer {
                         this._paintRightConsumption(lRw.cv, t, eff, profile, units);
                         this.lastRightWidgetKey = rwKey;
                     }
+                } else if (rightWidgetPage === 'performance') {
+                    const gbx = t.gearbox || {};
+                    const ls = gbx.lastShift;
+                    const maxTyreC = maxTpmsTempC(t.tpms);
+                    const bHeat = (profile && typeof profile.brakeHeatPct === 'number') ? profile.brakeHeatPct : 0;
+                    const rwKey = 'F|' + [
+                        t.driveMode || 'comfort',
+                        profile ? profile.vehicleType : 'phev',
+                        profile && profile.isEv ? 1 : 0,
+                        profile && profile.isCold ? 1 : 0,
+                        profile && profile.coldCeilingRpm ? profile.coldCeilingRpm : 0,
+                        units.system, units.tempUnit, units.pressUnit,
+                        t.stage || '', t.program || 'D', t.gear || 0,
+                        gbx.clutchState || '', gbx.shaftRpm || 0, gbx.slipRpm !== null && gbx.slipRpm !== undefined ? Math.round(gbx.slipRpm / 10) : '-',
+                        gbx.inputTorqueNm !== null && gbx.inputTorqueNm !== undefined ? Math.round(gbx.inputTorqueNm / 5) : '-',
+                        ls ? (ls.from + '-' + ls.to + ':' + (ls.durationMs || 0)) : '',
+                        typeof t.boostBar === 'number' ? t.boostBar.toFixed(2) : '-',
+                        typeof t.gLat === 'number' ? t.gLat.toFixed(2) : '0',
+                        typeof t.gLong === 'number' ? t.gLong.toFixed(2) : '0',
+                        typeof t.peakG === 'number' ? t.peakG.toFixed(2) : '0',
+                        bHeat,
+                        typeof t.brakeBar === 'number' ? Math.round(t.brakeBar) : -1,
+                        Math.round((t.frictionG || 0) * 50),
+                        typeof t.xdriveFrontPct === 'number' ? Math.round(t.xdriveFrontPct) : -1,
+                        typeof t.roadGripMu === 'number' ? t.roadGripMu.toFixed(2) : '-',
+                        Math.round(t.oilTempC || -99), Math.round(t.gearboxOilC || -99),
+                        Math.round(t.battTempC || -99), Math.round(t.iatC || -99),
+                        maxTyreC !== null ? Math.round(maxTyreC) : -99,
+                    ].join('|');
+                    if (rwKey !== this.lastRightWidgetKey || !lRw.prevBuf) {
+                        this._paintRightPerformance(lRw.cv, t, profile, units, Number(s.coldOilC) || 75);
+                        this.lastRightWidgetKey = rwKey;
+                    }
                 } else if (rightWidgetPage === 'tpms') {
                     const tpAlert = alertsByPage.tpms || null;
                     const tp = (tpAlert && tpAlert.previewTpms) || t.tpms || {};
@@ -2158,6 +2191,297 @@ class OverlayRenderer {
             drawTextOutline(cv, cols[i].lbl, xs[i], 377, 12, COL.tagBlue, { font: 'bold', align: aligns[i] });
             const vFit = fitTextLine(cv, cols[i].val, 92, [21, 19, 17], 'num');
             drawTextOutline(cv, vFit.text, xs[i], 403, vFit.size, cols[i].col, { font: 'num', align: aligns[i] });
+        }
+    }
+
+    /**
+     * Right-Wing Frameless Performance Use-Case Widget (`'performance'`):
+     *   - Automatically adapts color theme to BMW Drive Mode (Sport Crimson-Red, Eco Pro Cyan-Blue,
+     *     Comfort eDrive Cyan in EV or Warm Comfort Bronze-Amber in Gas) while keeping nominal
+     *     thermal headroom bars neutral so amber/red thermal warnings always pop immediately.
+     *   - Top: Full ZF 8HP / 8P75PH transmission telemetry live in both EV & ICE (8-gear ladder,
+     *     hardware clutch engagement pill, shaft/e-motor RPM, gear ratio & last shift ms, torque/boost bar).
+     *   - Middle: Open 2D G-force reticle + peak hold | Rotor heat / live caliper pressure + xDrive/grip.
+     *   - Bottom: Frameless 4-limiter thermal strip (ENG OIL, GBX OIL, HV BATT / INTAKE, MAX TYR).
+     */
+    _paintRightPerformance(cv, t, profile, units, coldOilC) {
+        cv.clear(COL.clear);
+        const tel = t || {};
+        const prof = profile || {};
+        const gbx = tel.gearbox || {};
+        const isEv = Boolean(prof.isEv);
+        const isPhev = prof.vehicleType !== 'ice';
+        const isCold = Boolean(prof.isCold);
+        const driveMode = tel.driveMode || 'comfort';
+        const pal = performanceDrivePalette(driveMode, isEv, isCold);
+
+        const midX = 198;
+        const leftX = 48;
+        const rightX = 348;
+        const spanW = rightX - leftX;
+
+        const bHeat = (typeof prof.brakeHeatPct === 'number' && isFinite(prof.brakeHeatPct))
+            ? clamp(Math.round(prof.brakeHeatPct), 0, 100) : 0;
+        const anyHot = (typeof tel.oilTempC === 'number' && tel.oilTempC >= 118) ||
+            (typeof tel.gearboxOilC === 'number' && tel.gearboxOilC >= 105) ||
+            (isPhev && typeof tel.battTempC === 'number' && tel.battTempC >= 42) ||
+            bHeat >= 55;
+
+        paintRadialGlow(cv, midX, 236, 158, anyHot && driveMode !== 'sport' ? [255, 150, 56] : pal.glowRgb, anyHot ? 26 : 20);
+
+        // Frameless Header: Cold warm-up override takes visual precedence over drive mode
+        if (isCold && prof.coldCeilingRpm) {
+            drawTextOutline(cv, 'WARM-UP  -  MAX ' + Math.round(prof.coldCeilingRpm) + ' RPM', midX, 110, 15, '#93c5fd', { font: 'bold', align: 'center' });
+            cv.fillRect(54, 121, 288, 2, [96, 165, 250, 210]);
+        } else {
+            drawTextOutline(cv, pal.headerText, midX, 110, 15, pal.headerCol, { font: 'bold', align: 'center' });
+            cv.fillRect(54, 121, 288, 1, pal.divider);
+        }
+
+        // ---- SECTION 1: ZF 8HP TRANSMISSION & POWER DELIVERY (y = 132..218, FRAMELESS) ----
+        const gearNum = (typeof gbx.gear === 'number' && gbx.gear >= 1 && gbx.gear <= 8)
+            ? gbx.gear
+            : ((typeof tel.gear === 'number' && tel.gear >= 1 && tel.gear <= 8) ? tel.gear : null);
+        const stage = tel.stage || (gearNum ? 'D' : 'P');
+        const prog = tel.program || 'D';
+        const progTxt = (stage === 'P' || stage === 'R' || stage === 'N')
+            ? stage : (gearNum ? (prog + gearNum) : prog);
+        drawTextOutline(cv, progTxt, leftX, 156, 26, pal.gearCol, { font: 'bold', align: 'left' });
+
+        // 8-gear horizontal ladder (1..8)
+        const ladX0 = leftX + 52;
+        const ladStep = 17;
+        for (let g = 1; g <= 8; g++) {
+            const gx = ladX0 + (g - 1) * ladStep;
+            const isCur = gearNum === g && stage === 'D';
+            const gCol = isCur ? pal.gearCol : '#58697f';
+            drawTextOutline(cv, String(g), gx, 153, isCur ? 18 : 13, gCol, { font: 'bold', align: 'center' });
+            if (isCur) {
+                cv.fillRect(gx - 6, 158, 12, 2, pal.accentRgba);
+            }
+        }
+
+        // Single semantic status pill: clutch lockup / shift / slip / sailing / park
+        const cState = gbx.clutchState || (stage === 'P' ? 'parked' : (gearNum ? 'locked' : 'idle'));
+        let clLabel = 'IDLE';
+        let clCol = '#cbd5e1';
+        let clBg = [22, 34, 50, 220];
+        let clRim = [100, 128, 160, 175];
+        if (cState === 'locked') {
+            clLabel = 'LOCKED';
+            clCol = COL.green;
+            clBg = [14, 52, 42, 225];
+            clRim = [52, 211, 153, 200];
+        } else if (cState === 'sailing') {
+            clLabel = 'SAILING';
+            clCol = COL.cyan;
+            clBg = [12, 42, 62, 225];
+            clRim = [56, 199, 255, 200];
+        } else if (cState === 'shifting') {
+            clLabel = 'SHIFTING';
+            clCol = COL.amber;
+            clBg = [64, 42, 12, 230];
+            clRim = [255, 179, 71, 215];
+        } else if (cState === 'slip') {
+            const sl = typeof gbx.slipRpm === 'number' ? Math.round(gbx.slipRpm) : 0;
+            clLabel = 'SLIP ' + (sl >= 0 ? ('+' + sl) : String(sl));
+            clCol = COL.amber;
+            clBg = [64, 42, 12, 230];
+            clRim = [255, 179, 71, 215];
+        } else if (cState === 'open') {
+            clLabel = 'OPEN';
+        } else if (cState === 'parked') {
+            clLabel = 'PARK';
+        }
+        const pillW = 84;
+        cv.roundRect(rightX - pillW, 136, pillW, 21, 10, clBg);
+        cv.strokeRoundRect(rightX - pillW, 136, pillW, 21, 10, 1, clRim);
+        const clFit = fitTextLine(cv, clLabel, pillW - 10, [11, 10], 'bold');
+        drawTextOutline(cv, clFit.text, rightX - Math.round(pillW / 2), 151, clFit.size, clCol, { font: 'bold', align: 'center' });
+
+        // Row 1B: 3 Frameless Transmission Readouts (Shaft RPM | Shift + Ratio | Torque / Boost)
+        const shaftRpm = (typeof gbx.shaftRpm === 'number' && isFinite(gbx.shaftRpm) && gbx.shaftRpm > 0)
+            ? Math.round(gbx.shaftRpm)
+            : (typeof tel.rpm === 'number' && tel.rpm > 0 ? Math.round(tel.rpm) : 0);
+        const shaftLbl = (gbx.shaftSource === 'emotor' || isEv) ? 'E-MOTOR' : 'IN SHAFT';
+        const shaftStr = shaftRpm > 0 ? formatCommaInt(shaftRpm) : '--';
+        drawTextOutline(cv, shaftLbl, leftX, 177, 11, pal.labelCol, { font: 'bold', align: 'left' });
+        const shW = drawTextOutline(cv, shaftStr, leftX, 199, 19, COL.white, { font: 'num', align: 'left' });
+        if (shaftRpm > 0) {
+            drawTextOutline(cv, 'rpm', leftX + shW + 3, 199, 12, COL.tagGray, { font: 'bold', align: 'left' });
+        }
+
+        const ratioTxt = gbx.ratioText || '';
+        const shiftHdr = ratioTxt ? ('SHIFT  ' + ratioTxt) : 'SHIFT';
+        const ls = gbx.lastShift;
+        let shiftVal = '--';
+        if (ls && ls.from && ls.to) {
+            shiftVal = ls.from + '->' + ls.to + (typeof ls.durationMs === 'number' ? (' ' + ls.durationMs + 'ms') : '');
+        }
+        drawTextOutline(cv, shiftHdr, midX + 6, 177, 11, pal.labelCol, { font: 'bold', align: 'center' });
+        const shFit = fitTextLine(cv, shiftVal, 102, [16, 14, 13], 'bold');
+        drawTextOutline(cv, shFit.text, midX + 6, 199, shFit.size, '#cbd5e1', { font: 'bold', align: 'center' });
+
+        // Output metric: show live Boost on heavy turbo boost, else combined input Torque (Nm / lb-ft)
+        const hasBoost = !isEv && typeof tel.boostBar === 'number' && isFinite(tel.boostBar) && tel.boostBar >= 0.35;
+        const hasTq = typeof gbx.inputTorqueNm === 'number' && isFinite(gbx.inputTorqueNm);
+        const isUs = units && units.system === 'us';
+        const isPsi = units && units.pressUnit === 'psi';
+        let outLbl = isEv ? 'E-TORQUE' : 'TORQUE';
+        let outVal = '--';
+        let outCol = COL.white;
+        let loadFrac = 0;
+        if (hasBoost) {
+            outLbl = 'BOOST';
+            outVal = isPsi ? ((tel.boostBar * 14.5037738).toFixed(1) + ' psi') : (tel.boostBar.toFixed(2) + ' bar');
+            outCol = tel.boostBar >= 1.1 ? COL.amber : pal.accent;
+            loadFrac = clamp(tel.boostBar / 1.5, 0.06, 1);
+        } else if (hasTq) {
+            const absTq = Math.abs(gbx.inputTorqueNm);
+            outVal = isUs ? (Math.round(gbx.inputTorqueNm * 0.737562) + ' lb-ft') : (Math.round(gbx.inputTorqueNm) + ' Nm');
+            outCol = absTq >= 425 ? COL.amber : (isEv ? pal.accent : COL.white);
+            loadFrac = clamp(absTq / 500, 0.04, 1);
+        }
+        drawTextOutline(cv, outLbl, rightX, 177, 11, pal.labelCol, { font: 'bold', align: 'right' });
+        const outFit = fitTextLine(cv, outVal, 94, [20, 18, 16], 'num');
+        drawTextOutline(cv, outFit.text, rightX, 199, outFit.size, outCol, { font: 'num', align: 'right' });
+
+        // Slim full-width Torque / Boost Load Bar
+        const barY = 208;
+        cv.roundRect(leftX, barY, spanW, 6, 3, [20, 34, 52, 225]);
+        if (loadFrac > 0) {
+            const barCol = loadFrac >= 0.85 ? [255, 118, 52, 255] : (isCold ? [96, 165, 250, 245] : pal.accentRgba);
+            cv.roundRect(leftX, barY, Math.max(8, Math.round(spanW * loadFrac)), 6, 3, barCol);
+        }
+
+        cv.fillRect(leftX, 224, spanW, 1, pal.divider);
+
+        // ---- SECTION 2: OPEN 2D G-FORCE RETICLE | BRAKES & xDRIVE / GRIP (y = 232..318) ----
+        const gLat = (typeof tel.gLat === 'number' && isFinite(tel.gLat)) ? tel.gLat : 0;
+        const gLong = (typeof tel.gLong === 'number' && isFinite(tel.gLong)) ? tel.gLong : 0;
+        const peakG = (typeof tel.peakG === 'number' && isFinite(tel.peakG))
+            ? tel.peakG : Math.sqrt(gLat * gLat + gLong * gLong);
+        const gCx = leftX + 44;
+        const gCy = 276;
+        const gR = 36;
+        cv.arc(gCx, gCy, gR - 1.2, gR, 0, 360, pal.reticleRing);
+        cv.arc(gCx, gCy, gR * 0.5 - 1, gR * 0.5, 0, 360, pal.reticleInner);
+        cv.fillRect(gCx - gR, gCy, gR * 2, 1, pal.reticleInner);
+        cv.fillRect(gCx, gCy - gR, 1, gR * 2, pal.reticleInner);
+
+        const gx = gCx + clamp(gLat, -1, 1) * gR;
+        const gy = gCy + clamp(-gLong, -1, 1) * gR; // braking (+decel) pushes dot forward/down cleanly
+        const gTrailCol = [pal.accentRgba[0], pal.accentRgba[1], pal.accentRgba[2], 145];
+        cv.line(gCx, gCy, gx, gy, 2, gTrailCol);
+        const gDotCol = peakG >= 0.75 ? [255, 179, 71, 255] : pal.accentRgba;
+        cv.circle(gx, gy, 6.5, [gDotCol[0], gDotCol[1], gDotCol[2], 90]);
+        cv.circle(gx, gy, 4.0, gDotCol);
+
+        const gSub = gLong <= -0.25 ? 'BRAKING'
+            : (gLong >= 0.25 ? 'ACCEL'
+                : (Math.abs(gLat) >= 0.25 ? 'CORNERING' : 'SMOOTH'));
+        drawTextOutline(cv, 'PEAK G', leftX + 138, 258, 11, pal.labelCol, { font: 'bold', align: 'right' });
+        drawTextOutline(cv, peakG.toFixed(2) + 'g', leftX + 138, 286, 22, peakG >= 0.75 ? COL.amber : COL.white, { font: 'num', align: 'right' });
+        drawTextOutline(cv, gSub, leftX + 138, 306, 11, COL.tagGray, { font: 'bold', align: 'right' });
+
+        // Vertical hairline
+        cv.fillRect(midX + 2, 236, 1, 80, pal.subDivider);
+
+        // Right column: Rotor Heat / Live Caliper Pressure + xDrive F/R Split or Road Grip
+        const rx0 = midX + 14;
+        const rW = rightX - rx0;
+        const hasBar = typeof tel.brakeBar === 'number' && isFinite(tel.brakeBar) && tel.brakeBar >= 4;
+        const hasHardFric = typeof tel.frictionG === 'number' && isFinite(tel.frictionG) && tel.frictionG >= 0.12;
+        const activeBrake = hasBar || hasHardFric;
+
+        if (activeBrake) {
+            const calVal = hasBar ? (Math.round(tel.brakeBar) + ' bar') : (tel.frictionG.toFixed(2) + 'g');
+            const calFrac = hasBar ? clamp(tel.brakeBar / 70, 0.08, 1) : clamp(tel.frictionG / 0.85, 0.08, 1);
+            drawTextOutline(cv, 'CALIPER', rx0, 250, 11, pal.labelCol, { font: 'bold', align: 'left' });
+            drawTextOutline(cv, calVal, rightX, 252, 18, COL.amber, { font: 'num', align: 'right' });
+            cv.roundRect(rx0, 260, rW, 6, 3, [20, 34, 52, 220]);
+            cv.roundRect(rx0, 260, Math.max(8, Math.round(rW * calFrac)), 6, 3, calFrac >= 0.8 ? [239, 68, 68, 255] : [255, 179, 71, 255]);
+
+            const rCol = bHeat >= 85 ? COL.red : (bHeat >= 55 ? COL.amber : COL.white);
+            const rBar = bHeat >= 85 ? [239, 68, 68, 255] : (bHeat >= 55 ? [255, 179, 71, 255] : [52, 211, 153, 240]);
+            drawTextOutline(cv, 'ROTOR HEAT', rx0, 290, 11, pal.labelCol, { font: 'bold', align: 'left' });
+            drawTextOutline(cv, bHeat + '%', rightX, 292, 18, rCol, { font: 'num', align: 'right' });
+            cv.roundRect(rx0, 301, rW, 5, 2, [20, 34, 52, 220]);
+            cv.roundRect(rx0, 301, Math.max(8, Math.round(rW * Math.max(0.06, bHeat / 100))), 5, 2, rBar);
+        } else {
+            const bStr = bHeat < 10 ? 'COOL' : (bHeat + '%');
+            const bValCol = bHeat >= 85 ? COL.red : (bHeat >= 55 ? COL.amber : COL.white);
+            const bBarCol = bHeat >= 85 ? [239, 68, 68, 255] : (bHeat >= 55 ? [255, 179, 71, 255] : [52, 211, 153, 240]);
+            drawTextOutline(cv, 'ROTOR HEAT', rx0, 250, 11, pal.labelCol, { font: 'bold', align: 'left' });
+            drawTextOutline(cv, bStr, rightX, 252, 18, bValCol, { font: 'num', align: 'right' });
+            cv.roundRect(rx0, 260, rW, 6, 3, [20, 34, 52, 220]);
+            cv.roundRect(rx0, 260, Math.max(8, Math.round(rW * Math.max(0.06, bHeat / 100))), 6, 3, bBarCol);
+
+            const hasXdrive = typeof tel.xdriveFrontPct === 'number' && isFinite(tel.xdriveFrontPct) && tel.xdriveFrontPct > 0 && tel.xdriveFrontPct <= 100;
+            const hasGrip = typeof tel.roadGripMu === 'number' && isFinite(tel.roadGripMu) && tel.roadGripMu > 0;
+            if (hasXdrive) {
+                const fPct = clamp(Math.round(tel.xdriveFrontPct), 0, 100);
+                const rPct = 100 - fPct;
+                drawTextOutline(cv, 'xDRIVE F/R', rx0, 290, 11, pal.labelCol, { font: 'bold', align: 'left' });
+                drawTextOutline(cv, fPct + ' / ' + rPct, rightX, 292, 18, pal.accent, { font: 'num', align: 'right' });
+                cv.roundRect(rx0, 301, rW, 5, 2, [20, 34, 52, 220]);
+                const fw = Math.max(6, Math.round(rW * (fPct / 100)));
+                cv.roundRect(rx0, 301, fw, 5, 2, [196, 212, 232, 210]);
+                if (rW - fw - 2 > 4) cv.roundRect(rx0 + fw + 2, 301, rW - fw - 2, 5, 2, pal.accentRgba);
+            } else if (hasGrip) {
+                const mu = tel.roadGripMu;
+                const gTxt = mu >= 0.80 ? 'HIGH' : (mu >= 0.55 ? 'MED' : 'LOW');
+                const gCol = mu < 0.55 ? COL.amber : pal.accent;
+                drawTextOutline(cv, 'ROAD GRIP', rx0, 290, 11, pal.labelCol, { font: 'bold', align: 'left' });
+                drawTextOutline(cv, gTxt + ' ' + mu.toFixed(2), rightX, 292, 16, gCol, { font: 'num', align: 'right' });
+                cv.roundRect(rx0, 301, rW, 5, 2, [20, 34, 52, 220]);
+                cv.roundRect(rx0, 301, Math.max(8, Math.round(rW * clamp(mu / 1.15, 0.08, 1))), 5, 2, mu < 0.55 ? [255, 179, 71, 245] : pal.accentRgba);
+            } else {
+                drawTextOutline(cv, 'DRIVE', rx0, 290, 11, pal.labelCol, { font: 'bold', align: 'left' });
+                drawTextOutline(cv, 'RWD 100%', rightX, 292, 16, pal.accent, { font: 'bold', align: 'right' });
+                cv.roundRect(rx0, 301, rW, 5, 2, pal.accentRgba);
+            }
+        }
+
+        cv.fillRect(leftX, 326, spanW, 1, pal.divider);
+
+        // ---- SECTION 3: FRAMELESS 4-LIMITER THERMAL HEADROOM STRIP (y = 338..404, ZERO BOXES) ----
+        const maxTyreC = maxTpmsTempC(tel.tpms);
+        const limSpecs = [
+            { lbl: 'ENG OIL', valC: tel.oilTempC, lo: 20, warn: 118, crit: 132, coldLo: coldOilC || 75 },
+            { lbl: 'GBX OIL', valC: tel.gearboxOilC, lo: 20, warn: 105, crit: 115, coldLo: 40 },
+            isPhev
+                ? { lbl: 'HV BATT', valC: tel.battTempC, lo: -10, warn: 42, crit: 48, coldLo: 5 }
+                : { lbl: 'INTAKE', valC: tel.iatC, lo: 0, warn: 55, crit: 70, coldLo: null },
+            { lbl: 'MAX TYR', valC: maxTyreC, lo: 10, warn: 75, crit: 85, coldLo: 15 },
+        ];
+        const stepX = Math.round(spanW / 4);
+        const bw = 54;
+        for (let i = 0; i < 4; i++) {
+            const lm = limSpecs[i];
+            const cx = leftX + Math.round(stepX * (i + 0.5));
+            const hasVal = typeof lm.valC === 'number' && isFinite(lm.valC);
+            let st = 'none';
+            if (hasVal) {
+                if (lm.valC >= lm.crit) st = 'red';
+                else if (lm.valC >= lm.warn) st = 'amber';
+                else if (typeof lm.coldLo === 'number' && lm.valC < lm.coldLo) st = 'cold';
+                else st = 'ok';
+            }
+            const lblCol = st === 'red' ? COL.red : (st === 'amber' ? COL.amber : pal.labelCol);
+            const valCol = st === 'red' ? COL.red : (st === 'amber' ? COL.amber : (st === 'cold' ? COL.icyBlue : (hasVal ? COL.white : COL.tagGray)));
+            const barCol = st === 'red' ? [239, 68, 68, 255]
+                : (st === 'amber' ? [255, 179, 71, 255]
+                    : (st === 'cold' ? [96, 165, 250, 255] : pal.nominalBar));
+            const valTxt = hasVal ? (String(formatTemp(lm.valC, units).value) + '\u00B0') : '--';
+            const frac = hasVal ? clamp((lm.valC - lm.lo) / Math.max(1, lm.crit - lm.lo), 0.08, 1) : 0;
+
+            drawTextOutline(cv, lm.lbl, cx, 350, 12, lblCol, { font: 'bold', align: 'center' });
+            drawTextOutline(cv, valTxt, cx, 382, 23, valCol, { font: 'num', align: 'center' });
+            cv.roundRect(cx - Math.round(bw / 2), 392, bw, 5, 2, [18, 30, 48, 225]);
+            if (frac > 0) {
+                cv.roundRect(cx - Math.round(bw / 2), 392, Math.max(6, Math.round(bw * frac)), 5, 2, barCol);
+            }
         }
     }
 
@@ -3069,6 +3393,101 @@ function formatEfficiencyStatus(t, eff, profile, units) {
     return { text: 'FUEL EFFICIENCY', color: '#cbd5e1', dotRgb: [148, 176, 206, 230] };
 }
 
+function formatCommaInt(n) {
+    const s = String(Math.round(n));
+    return s.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+}
+
+function maxTpmsTempC(tpms) {
+    if (!tpms || typeof tpms !== 'object') return null;
+    const keys = ['FL', 'FR', 'RL', 'RR'];
+    let best = null;
+    for (let i = 0; i < keys.length; i++) {
+        const it = tpms[keys[i]];
+        const tc = it && it.tempC;
+        if (typeof tc === 'number' && isFinite(tc) && tc > -45 && tc < 160) {
+            if (best === null || tc > best) best = tc;
+        }
+    }
+    return best;
+}
+
+/**
+ * BMW Drive Mode color palette for the frameless Performance widget:
+ *   - Sport   -> BMW Crimson Red-Orange accents (cool silver nominal thermal bars so amber/red warnings pop!)
+ *   - Eco Pro -> BMW Electric Cyan-Blue accents
+ *   - Comfort -> eDrive Cyan-Blue in EV mode, Warm Comfort Bronze-Amber accents in Gas mode
+ */
+function performanceDrivePalette(driveMode, isEv, isCold) {
+    const mode = String(driveMode || 'comfort').toLowerCase();
+    if (mode === 'sport') {
+        return {
+            mode: 'sport',
+            glowRgb: [235, 62, 48],
+            accent: '#ff5a3c',
+            accentRgba: [255, 90, 60, 245],
+            gearCol: '#ff6b4a',
+            labelCol: '#fca5a5',
+            headerCol: '#fda4af',
+            headerText: isEv ? 'PERFORMANCE  -  SPORT eDRIVE' : 'PERFORMANCE  -  SPORT',
+            divider: [180, 74, 66, 130],
+            subDivider: [148, 62, 58, 90],
+            reticleRing: [176, 84, 76, 170],
+            reticleInner: [128, 60, 56, 125],
+            nominalBar: [206, 218, 232, 225],
+        };
+    }
+    if (mode === 'eco') {
+        return {
+            mode: 'eco',
+            glowRgb: [44, 178, 255],
+            accent: '#38c7ff',
+            accentRgba: [56, 199, 255, 245],
+            gearCol: '#38c7ff',
+            labelCol: '#7dd3fc',
+            headerCol: '#7dd3fc',
+            headerText: isEv ? 'PERFORMANCE  -  ECO eDRIVE' : 'PERFORMANCE  -  ECO PRO',
+            divider: [64, 126, 178, 125],
+            subDivider: [54, 102, 146, 85],
+            reticleRing: [72, 134, 184, 175],
+            reticleInner: [52, 98, 138, 130],
+            nominalBar: [56, 199, 255, 240],
+        };
+    }
+    if (isEv && !isCold) {
+        return {
+            mode: 'comfort_ev',
+            glowRgb: [56, 188, 255],
+            accent: '#38c7ff',
+            accentRgba: [56, 199, 255, 245],
+            gearCol: '#38c7ff',
+            labelCol: '#7dd3fc',
+            headerCol: COL.tagGray,
+            headerText: 'PERFORMANCE  -  eDRIVE',
+            divider: [76, 114, 158, 120],
+            subDivider: [64, 96, 134, 85],
+            reticleRing: [82, 122, 168, 175],
+            reticleInner: [56, 88, 126, 130],
+            nominalBar: [56, 199, 255, 240],
+        };
+    }
+    return {
+        mode: 'comfort_gas',
+        glowRgb: [232, 132, 52],
+        accent: '#f59e42',
+        accentRgba: [245, 158, 66, 245],
+        gearCol: '#f8fafc',
+        labelCol: '#cbd5e1',
+        headerCol: COL.tagGray,
+        headerText: 'PERFORMANCE',
+        divider: [156, 112, 74, 125],
+        subDivider: [124, 92, 64, 88],
+        reticleRing: [152, 122, 94, 168],
+        reticleInner: [112, 90, 70, 122],
+        nominalBar: [198, 212, 228, 230],
+    };
+}
+
 module.exports = {
     OverlayRenderer,
     inspectClusterSlotConfig,
@@ -3076,6 +3495,7 @@ module.exports = {
     resolveCornerRightMode,
     formatLeadHeadwayParts,
     formatEfficiencyStatus,
+    performanceDrivePalette,
     cabinHvacPalette,
     BELOW_SPEED_BASE,
     GEAR_D_BASE,
