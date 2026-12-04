@@ -313,6 +313,7 @@ mgu.run({
                 'WIDGET_CHARGING',
                 'SET_CABINTEMPDISPLAY',
                 'SET_HVSOCGAUGE',
+                'SET_GAUGECALGRID',
             ];
             for (let i = 0; i < panelOnlyComps.length; i++) {
                 ui.visible(panelOnlyComps[i], isPanel);

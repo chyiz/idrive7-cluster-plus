@@ -37,7 +37,13 @@ const {
     drawHudNav, drawHudRoadBanner, drawHudAlertCard, drawHudAlertBanner,
     hudNavKey, hudRoadKey, hudAlertKey,
 } = require('./hud_nav_renderer');
-const { buildStockBackdrop } = require('./image_decode');
+const {
+    buildStockBackdrop,
+    WING_TOP_Y,
+    WING_OUTER_X,
+    WING_INNER_X,
+    WING_BOTTOM_Y,
+} = require('./image_decode');
 const { COVER_SIDE, paginateTitle, resolveRightWidgetPage } = require('./media_tracker');
 const { computeIceBatteryCharge } = require('./signals');
 const { metres: navMetres } = require('./nav_tracker');
@@ -847,8 +853,10 @@ class OverlayRenderer {
             this._bcBase = curBcStep;
         }
         const activeAlert = (rawAlert && !this._alertDismissed) ? rawAlert : null;
+        const gaugeCalGrid = Boolean(panelAllowed && s.gaugeCalGrid === true);
         const rightWidgetPage = !panelAllowed ? 'off'
-            : (activeAlert ? 'tpms' : resolveRightWidgetPage(s, media, isCharging, this._bcBase));
+            : (gaugeCalGrid ? 'cal_grid'
+                : (activeAlert ? 'tpms' : resolveRightWidgetPage(s, media, isCharging, this._bcBase)));
 
         let hero;
         let heroCol;
@@ -1103,7 +1111,13 @@ class OverlayRenderer {
                     h: RIGHT_WIDGET_BASE.h,
                 };
                 const lRw = this._ensureOrLocal('right_widget', Object.assign({ target: 'panel', visible: true, z: 11 }, rwRect));
-                if (rightWidgetPage === 'charging') {
+                if (rightWidgetPage === 'cal_grid') {
+                    const rwKey = 'G|' + rwRect.x + ',' + rwRect.y;
+                    if (rwKey !== this.lastRightWidgetKey || !lRw.prevBuf) {
+                        this._paintRightGaugeGrid(lRw.cv, rwRect.x, rwRect.y);
+                        this.lastRightWidgetKey = rwKey;
+                    }
+                } else if (rightWidgetPage === 'charging') {
                     const hvVKey = (typeof t.hvVolts === 'number' && isFinite(t.hvVolts)) ? Math.round(t.hvVolts) : -1;
                     const battTKey = (typeof t.battTempC === 'number' && isFinite(t.battTempC)) ? Math.round(t.battTempC) : -99;
                     const rwKey = 'C|' + [
@@ -1515,6 +1529,109 @@ class OverlayRenderer {
         const m = formatCornerRightMetric(t, units, mode);
         drawTextOutline(cv, m.tag, cv.w - 4, 21, 16, COL.tagGray, { font: 'bold', align: 'right' });
         drawTextOutline(cv, m.valText, cv.w - 4, 55, 28, m.col, { font: 'num', align: 'right' });
+    }
+
+    /**
+     * Right-Wing Gauge Border Calibration Grid Overlay (536x520 at world 1244..1780, 88..608):
+     *   - Transparent canvas showing ONLY world (x, y) coordinate grid lines (20px minor, 50px major)
+     *     and the current media backdrop mask curves (magenta = top/outer/bottom, yellow = inner-left seam)
+     *     so a single photo of the cluster reveals exact stock gauge border coordinates to +/-1 px.
+     */
+    _paintRightGaugeGrid(cv, ox, oy) {
+        cv.clear(COL.clear);
+        const x0 = typeof ox === 'number' ? ox : RIGHT_WIDGET_BASE.x;
+        const y0 = typeof oy === 'number' ? oy : RIGHT_WIDGET_BASE.y;
+        const minorCol = [120, 210, 255, 85];
+        const majorCol = [64, 225, 255, 185];
+        const tickCol = [240, 248, 255, 210];
+        const outerCol = [255, 70, 210, 255];
+        const innerCol = [255, 225, 60, 255];
+        const dotCol = [255, 255, 255, 255];
+
+        // 20px minor grid
+        for (let wx = Math.ceil(x0 / 20) * 20; wx < x0 + cv.w; wx += 20) {
+            if (wx % 50 === 0) continue;
+            const lx = wx - x0;
+            cv.fillRect(lx, 0, 1, cv.h, minorCol);
+        }
+        for (let wy = Math.ceil(y0 / 20) * 20; wy < y0 + cv.h; wy += 20) {
+            if (wy % 50 === 0) continue;
+            const ly = wy - y0;
+            cv.fillRect(0, ly, cv.w, 1, minorCol);
+        }
+
+        // 50px major grid
+        for (let wx = Math.ceil(x0 / 50) * 50; wx < x0 + cv.w; wx += 50) {
+            const lx = wx - x0;
+            cv.fillRect(lx, 0, 1, cv.h, majorCol);
+        }
+        for (let wy = Math.ceil(y0 / 50) * 50; wy < y0 + cv.h; wy += 50) {
+            const ly = wy - y0;
+            cv.fillRect(0, ly, cv.w, 1, majorCol);
+        }
+
+        // 10px fine tick marks along wx=1500 & wy=350 crosshairs
+        const axX = 1500 - x0;
+        if (axX >= 4 && axX < cv.w - 4) {
+            for (let wy = Math.ceil(y0 / 10) * 10; wy < y0 + cv.h; wy += 10) {
+                const ly = wy - y0;
+                const half = (wy % 50 === 0) ? 5 : 2;
+                cv.fillRect(axX - half, ly, half * 2 + 1, 1, tickCol);
+            }
+        }
+        const axY = 350 - y0;
+        if (axY >= 4 && axY < cv.h - 4) {
+            for (let wx = Math.ceil(x0 / 10) * 10; wx < x0 + cv.w; wx += 10) {
+                const lx = wx - x0;
+                const half = (wx % 50 === 0) ? 5 : 2;
+                cv.fillRect(lx, axY - half, 1, half * 2 + 1, tickCol);
+            }
+        }
+
+        // Trace current media backdrop curves directly over the grid
+        const tracePts = (pts, col) => {
+            if (!pts || pts.length < 2) return;
+            const local = pts.map((p) => [p[0] - x0, p[1] - y0]);
+            cv.polyline(local, 2, col);
+            for (let i = 0; i < local.length; i++) {
+                cv.circle(local[i][0], local[i][1], 2.5, dotCol);
+            }
+        };
+        tracePts(WING_TOP_Y, outerCol);
+        tracePts(WING_OUTER_X.map((p) => [p[1], p[0]]), outerCol);
+        const lastInner = WING_INNER_X[WING_INNER_X.length - 1];
+        const lastOuter = WING_OUTER_X[WING_OUTER_X.length - 1];
+        if (lastInner && lastOuter) {
+            tracePts([[lastInner[1], WING_BOTTOM_Y], [lastOuter[1], WING_BOTTOM_Y]], outerCol);
+        }
+        tracePts(WING_INNER_X.map((p) => [p[1], p[0]]), innerCol);
+
+        // Crisp world X coordinate labels (two bands so curved bezel never hides them)
+        const xLabelYs = [174, 524];
+        for (let wx = Math.ceil((x0 + 18) / 50) * 50; wx <= x0 + cv.w - 22; wx += 50) {
+            const lx = wx - x0;
+            for (let j = 0; j < xLabelYs.length; j++) {
+                const ly = xLabelYs[j] - y0;
+                if (ly >= 16 && ly <= cv.h - 6) {
+                    drawTextOutline(cv, String(wx), lx, ly, 13, COL.white, { font: 'bold', align: 'center' });
+                }
+            }
+        }
+
+        // Crisp world Y coordinate labels along center (wx=1506) and left (wx=1356)
+        const yLabelXs = [1356, 1506];
+        for (let wy = Math.ceil((y0 + 14) / 50) * 50; wy <= y0 + cv.h - 8; wy += 50) {
+            const ly = wy - y0;
+            for (let j = 0; j < yLabelXs.length; j++) {
+                const lx = yLabelXs[j] - x0;
+                if (lx >= 6 && lx <= cv.w - 36) {
+                    drawTextOutline(cv, String(wy), lx, ly - 3, 13, COL.cyan, { font: 'bold', align: 'left' });
+                }
+            }
+        }
+
+        // Compact legend at bottom-center clear of bezel curves
+        drawTextOutline(cv, 'MAG:OUTER  YEL:LEFT', 1500 - x0, 586 - y0, 12, '#ffd6f5', { font: 'bold', align: 'center' });
     }
 
     /**

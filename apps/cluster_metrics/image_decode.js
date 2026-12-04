@@ -415,6 +415,10 @@ function buildStockBackdrop(cover, cw, ch, opts) {
 module.exports = {
     MAX_BYTES,
     MAX_SIDE,
+    WING_TOP_Y,
+    WING_OUTER_X,
+    WING_INNER_X,
+    WING_BOTTOM_Y,
     imageSize,
     decodeImage,
     shrinkSquare,
