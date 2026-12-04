@@ -230,6 +230,61 @@ function drawHovDiamond(cv, cx, cy, s, col) {
     cv.polyline(pts, Math.max(2.0, 4.2 * s), col);
 }
 
+function windowLanes(L) {
+    if (!L || !Array.isArray(L.lanes)) {
+        return { lanes: [], rec: null, carPos: null, markers: [], cutL: false, cutR: false };
+    }
+    const n = L.lanes.length;
+    const validIdx = (idx) => (isNum(idx) && idx >= 0 && idx < n) ? Math.floor(idx) : null;
+    const carPos = validIdx(L.carPos);
+    const rec = validIdx(L.rec);
+    if (n <= LANES_MAX) {
+        return { lanes: L.lanes, rec, carPos, markers: L.markers || [], cutL: false, cutR: false };
+    }
+    const hi = [];
+    for (let i = 0; i < n; i++) if (L.lanes[i] && L.lanes[i].hi) hi.push(i);
+    let mid;
+    if (hi.length && hi[hi.length - 1] - hi[0] < LANES_MAX) {
+        if (carPos !== null) {
+            const lo = Math.min(hi[0], carPos);
+            const hiMax = Math.max(hi[hi.length - 1], carPos);
+            mid = (hiMax - lo < LANES_MAX) ? ((lo + hiMax) / 2) : ((hi[0] + hi[hi.length - 1]) / 2);
+        } else {
+            mid = (hi[0] + hi[hi.length - 1]) / 2;
+        }
+    } else if (carPos !== null) {
+        mid = carPos;
+    } else if (rec !== null) {
+        mid = hi.length ? hi.reduce((b, i) => (Math.abs(i - rec) < Math.abs(b - rec) ? i : b), hi[0]) : rec;
+    } else {
+        mid = hi.length ? hi[0] : (n - 1) / 2;
+    }
+    const from = Math.max(0, Math.min(n - LANES_MAX, Math.round(mid - (LANES_MAX - 1) / 2)));
+    const winCar = (carPos !== null && carPos >= from && carPos < from + LANES_MAX) ? (carPos - from) : null;
+    const winRec = (rec !== null && rec >= from && rec < from + LANES_MAX) ? (rec - from) : null;
+    return {
+        lanes: L.lanes.slice(from, from + LANES_MAX),
+        rec: winRec,
+        carPos: winCar,
+        markers: (L.markers || []).slice(from, from + LANES_MAX + 1),
+        cutL: from > 0,
+        cutR: from + LANES_MAX < n,
+    };
+}
+
+function drawEgoLaneChevron(cv, cx, topY, cellW, col, alpha) {
+    const hw = Math.max(5.5, Math.min(9.5, cellW * 0.27));
+    const h = 9;
+    const notchY = topY + h - 2.6;
+    const botY = topY + h;
+    const outCol = scaleAlpha(OUTLINE, alpha);
+    const fillCol = scaleAlpha(col, alpha);
+    cv.triangle([[cx, topY - 1.5], [cx + hw + 1.5, botY + 1], [cx, notchY + 1.2]], outCol);
+    cv.triangle([[cx, topY - 1.5], [cx, notchY + 1.2], [cx - hw - 1.5, botY + 1]], outCol);
+    cv.triangle([[cx, topY], [cx + hw, botY], [cx, notchY]], fillCol);
+    cv.triangle([[cx, topY], [cx, notchY], [cx - hw, botY]], fillCol);
+}
+
 /**
  * Flexible single-tier lane row renderer supporting both foreground primary rows,
  * compact tucked upper rows (`isBack`), and continuous promotion animation interpolation.
@@ -237,7 +292,7 @@ function drawHovDiamond(cv, cx, cy, s, col) {
 function drawLaneRow(cv, L, cx, cy, col, dim, accent, opts) {
     if (!L || !L.lanes || !L.lanes.length) return 0;
     const o = opts || {};
-    const win = laneWindow(L);
+    const win = windowLanes(L);
     const n = Math.min(win.lanes.length, LANES_MAX);
     const maxW = typeof o.maxW === 'number' ? o.maxW : (cv.w - 16);
     const cellMaxW = typeof o.cellMaxW === 'number' ? o.cellMaxW : LANE_W;
@@ -253,8 +308,7 @@ function drawLaneRow(cv, L, cx, cy, col, dim, accent, opts) {
 
     const cCol = scaleAlpha(col, alpha);
     const cDim = scaleAlpha(dim, alpha * (o.isBack ? 0.82 : 1));
-    const ulAlpha = typeof o.underlineAlpha === 'number' ? o.underlineAlpha : (o.isBack ? 0 : 1);
-    const cAcc = scaleAlpha(accent || col, alpha * ulAlpha);
+    const carAlpha = typeof o.underlineAlpha === 'number' ? o.underlineAlpha : (o.isBack ? 0 : 1);
 
     // Subtle top framing hairline on tucked upper tier (mirrors BMW's rear stacked lane card)
     if (o.isBack) {
@@ -286,9 +340,12 @@ function drawLaneRow(cv, L, cx, cy, col, dim, accent, opts) {
         } else {
             drawBoldLaneArrows(cv, ln, lcx, cy, w, h, cCol, cDim);
         }
-        if (ulAlpha > 0.05 && ln.hi && ln.info !== 'BLOCKED') {
-            cv.fillRect(Math.round(x + i * w + 4), Math.round(y0 + h + 3), Math.max(4, Math.round(w - 8)), 3, cAcc);
-        }
+    }
+
+    // Stock BMW ego-lane indicator: solid blue upward chevron beneath the lane currently occupied by the vehicle
+    if (!o.isBack && carAlpha > 0.05 && isNum(win.carPos) && win.carPos >= 0 && win.carPos < n) {
+        const egoCx = x + (win.carPos + 0.5) * w;
+        drawEgoLaneChevron(cv, egoCx, Math.round(y0 + h + 2), w, accent || ACCENT_BLUE, alpha * carAlpha);
     }
 
     const dotR = o.isBack ? 1.5 : 2;
@@ -600,8 +657,8 @@ function drawHudNav(cv, m, opts) {
             ? m.lanes.anim : null;
         const stackedLayout = Boolean(nextRow || anim);
 
-        const topLaneCy = coAlert ? 156 : 152;
-        const botLaneCy = stackedLayout ? (coAlert ? (cv.h - 32) : (cv.h - 34)) : (cv.h - 38);
+        const topLaneCy = coAlert ? 154 : 151;
+        const botLaneCy = stackedLayout ? (coAlert ? (cv.h - 34) : (cv.h - 35)) : (cv.h - 38);
         const animSingleBlend = (anim && !nextRow)
             ? (1 - Math.pow(1 - Math.max(0, Math.min(1, (anim.t - 0.15) / 0.85)), 3))
             : 0;
@@ -781,7 +838,7 @@ function hudRoadKey(m) {
 function laneKeyPart(row) {
     if (!row || !Array.isArray(row.lanes) || !row.lanes.length) return '';
     return row.lanes.map((l) => (l.hi ? '*' : '') + (l.follows || [l.follow]).join('+') + '/' + (l.others || []).join('+') + '/' + l.info).join(',') +
-        '|' + (row.markers || []).join(',') + '|' + row.rec;
+        '|' + (row.markers || []).join(',') + '|' + row.rec + '|c' + (isNum(row.carPos) ? row.carPos : '');
 }
 
 function hudNavKey(m) {
@@ -1216,6 +1273,7 @@ module.exports = {
     drawRoadShield,
     measureRoadShield,
     drawHudNav,
+    windowLanes,
     hudRoadKey,
     hudNavKey,
     hudAlertKey,

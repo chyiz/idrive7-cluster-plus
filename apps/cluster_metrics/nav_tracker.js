@@ -518,10 +518,16 @@ function decodeLanes(v) {
         primary = nextRow;
         nextRow = tmp;
     }
+    const rawCarPos = v.carPositionLaneIndex;
+    const cp = Number(rawCarPos);
+    const carPos = (rawCarPos !== undefined && rawCarPos !== null && isFinite(cp) && cp >= 0 && cp < primary.lanes.length)
+        ? Math.floor(cp)
+        : null;
     return {
         uid: primary.uid,
         lanes: primary.lanes,
         rec: primary.rec,
+        carPos,
         markers: primary.markers,
         dtd: primary.dtd,
         len: primary.len,
