@@ -1234,7 +1234,7 @@ class OverlayRenderer {
                         this._paintRightMedia(lRw.cv, media, titleInfo, rwRect.x, rwRect.y);
                         this.lastRightWidgetKey = rwKey;
                     }
-                } else if (rightWidgetPage === 'consumption') {
+                } else if (rightWidgetPage === 'consumption' || rightWidgetPage === 'efficiency') {
                     const isEvNow = Boolean(profile && profile.isEv);
                     const isRegenNow = isEvNow
                         ? Boolean((profile && profile.mode === 'ev_regen') || (typeof t.hvKw === 'number' && t.hvKw <= -0.5))
@@ -1242,12 +1242,19 @@ class OverlayRenderer {
                     const rwKey = 'K|' + [
                         isEvNow ? 'E' : 'F',
                         isRegenNow ? 1 : 0,
-                        units.evEffUnit, units.fuelEffUnit, units.distUnit,
+                        t.sailing ? 1 : 0,
+                        t.iceStartReason || '',
+                        typeof t.regenRecoveryPct === 'number' ? t.regenRecoveryPct : '-',
+                        units.evEffUnit, units.fuelEffUnit, units.distUnit, units.speedUnit,
                         hero.value, hero.unit,
                         typeof t.avgFuelL100 === 'number' ? t.avgFuelL100.toFixed(2) : '-',
                         typeof t.avgEvKmPerKwh === 'number' ? t.avgEvKmPerKwh.toFixed(2) : '-',
                         t.bcResetLabel || '',
                         typeof t.bcEdriveKm === 'number' ? t.bcEdriveKm.toFixed(1) : '-',
+                        typeof t.bcCoastingKm === 'number' ? t.bcCoastingKm.toFixed(1) : '-',
+                        typeof t.tripDistKm === 'number' ? t.tripDistKm.toFixed(1) : '-',
+                        typeof t.bcAvgSpeedKmh === 'number' ? Math.round(t.bcAvgSpeedKmh) : '-',
+                        typeof t.tripMinutes === 'number' ? t.tripMinutes : '-',
                         isRegenNow && typeof t.hvKw === 'number' ? Math.round(t.hvKw) : 0,
                     ].join('|');
                     if (rwKey !== this.lastRightWidgetKey || !lRw.prevBuf) {
@@ -1889,12 +1896,13 @@ class OverlayRenderer {
     }
 
     /**
-     * Right-Wing Powertrain-Aware Stock Consumption Gauge Widget (`'consumption'`):
-     *   - Models BMW iDrive 7's angular chevron-arc instantaneous consumption gauge with white average
-     *     reference pointer (`Ø`) driven by BMW Car Status range selection (Since Start / Charge / Refuel /
-     *     Individual / Factory) and blue charge/regen segment + battery icon below 0.
-     *   - Unlike BMW's drive-mode switching, dynamically switches between EV (mi/kWh, kWh/100km, Wh/mi)
-     *     and Fuel (MPG, L/100km, km/L) based on the active powertrain (`profile.isEv`).
+     * Right-Wing Frameless Efficiency Use-Case Widget (`'efficiency'` / `'consumption'`):
+     *   - Powertrain-aware BMW chevron-arc live efficiency gauge synced to BMW Car Status range
+     *     (Since Start / Charge / Refuel / Individual / Factory) with white `Ø` avg pointer and
+     *     below-zero blue recuperation pocket.
+     *   - Frameless hybrid/powertrain status line (Sailing, eDrive Regen Recovery %, or plain-English
+     *     combustion-engine-on reason) + 3 non-redundant Car Status trip columns (eDrive / Coast / Trip
+     *     on PHEV; Coast / Avg Speed / Trip on ICE — zero duplication of stock EV/Total range).
      */
     _paintRightConsumption(cv, t, eff, profile, units) {
         cv.clear(COL.clear);
@@ -1904,6 +1912,8 @@ class OverlayRenderer {
         const evMode = (units && units.evEffUnit) || 'mi_kwh';
         const fuelMode = (units && units.fuelEffUnit) || 'mpg_us';
         const isMiDist = units && units.distUnit === 'mi';
+        const dScale = isMiDist ? 0.6213711922 : 1;
+        const dUnit = isMiDist ? ' mi' : ' km';
         const isDfco = Boolean(!isEv && eff && eff.isDfco);
         const hvKw = (t && typeof t.hvKw === 'number' && isFinite(t.hvKw)) ? t.hvKw : null;
         const isRegen = isEv
@@ -1962,25 +1972,25 @@ class OverlayRenderer {
         }
 
         // Subtle ambient glow matching active powertrain
-        paintRadialGlow(cv, midX + 8, 250, 152, isEv ? [56, 199, 255] : [165, 190, 220], isEv ? 26 : 18);
+        paintRadialGlow(cv, midX + 8, 232, 156, isEv ? [56, 199, 255] : [165, 190, 220], isEv ? 24 : 16);
 
         // Header with Car Status range selection (Since Start / Charge / Refuel / Individual / Factory)
         const rangeLbl = (t && t.bcResetLabel) ? String(t.bcResetLabel) : '';
-        const hdrStr = rangeLbl ? ('CONSUMPTION  -  ' + rangeLbl) : 'CONSUMPTION';
-        const hdrFit = fitTextLine(cv, hdrStr, 296, [17, 15, 14], 'bold');
-        drawTextOutline(cv, hdrFit.text, midX, 114, hdrFit.size, COL.tagGray, { font: 'bold', align: 'center' });
-        cv.fillRect(58, 128, 280, 2, COL.divider);
+        const hdrStr = rangeLbl ? ('EFFICIENCY  -  ' + rangeLbl) : 'EFFICIENCY';
+        const hdrFit = fitTextLine(cv, hdrStr, 296, [16, 15, 14], 'bold');
+        drawTextOutline(cv, hdrFit.text, midX, 110, hdrFit.size, COL.tagGray, { font: 'bold', align: 'center' });
+        cv.fillRect(54, 122, 288, 1, COL.divider);
 
-        // 4. BMW Chevron-Arc Vertical Gauge (y = 152..344 main scale, y = 349..383 regen pocket)
-        const yTop = 152;
-        const yBot = 344;
-        const yMid = 248;
-        const yRegTop = 349;
-        const yRegBot = 383;
-        const bandW = 24;
+        // 4. BMW Chevron-Arc Vertical Gauge (y = 140..294 main scale, y = 299..323 regen pocket)
+        const yTop = 140;
+        const yBot = 294;
+        const yMid = 217;
+        const yRegTop = 299;
+        const yRegBot = 323;
+        const bandW = 23;
         const outerXAt = (py) => {
-            const u = (py - yMid) / 96;
-            return Math.round(264 - 44 * u * u);
+            const u = (py - yMid) / 77;
+            return Math.round(266 - 40 * u * u);
         };
 
         const fillFrac = (instNum !== null && isFinite(instNum)) ? clamp(instNum / scale.max, 0, 1) : 0;
@@ -1997,12 +2007,11 @@ class OverlayRenderer {
             d[o] = r; d[o + 1] = g; d[o + 2] = b; d[o + 3] = a;
         };
 
-        // Main scale chevron track + live fill + subtle 20% segment separators
         for (let py = yTop; py <= yBot; py++) {
             const ox = outerXAt(py);
             const ix = ox - bandW;
             const fRow = (yBot - py) / (yBot - yTop);
-            const isTick = (py > yTop + 2 && py < yBot - 2) && (Math.abs((fRow * 5) - Math.round(fRow * 5)) < 0.016);
+            const isTick = (py > yTop + 2 && py < yBot - 2) && (Math.abs((fRow * 5) - Math.round(fRow * 5)) < 0.018);
             const isLit = instNum !== null && py >= yFill;
             const isCap = instNum !== null && fillFrac > 0.01 && (py === yFill || py === yFill + 1);
 
@@ -2018,7 +2027,7 @@ class OverlayRenderer {
                 } else if (isTick) {
                     setPx(px, py, 10, 18, 28, 225);
                 } else if (isLit) {
-                    const depth = (px - ix) / bandW; // subtle inner-to-outer brushed sheen
+                    const depth = (px - ix) / bandW;
                     if (isEv) {
                         setPx(px, py, Math.round(32 + depth * 36), Math.round(162 + depth * 56), Math.round(230 + depth * 25), 232);
                     } else {
@@ -2029,13 +2038,12 @@ class OverlayRenderer {
                 }
             }
         }
-        // Top & bottom cap rules on main chevron
         const oxTop = outerXAt(yTop);
         cv.fillRect(oxTop - bandW - 6, yTop, bandW + 8, 2, [195, 212, 232, 220]);
         const oxBot = outerXAt(yBot);
         cv.fillRect(oxBot - bandW - 6, yBot, bandW + 8, 2, [195, 212, 232, 220]);
 
-        // Below-zero charge / recuperation pocket (matches BMW blue charge band + battery icon)
+        // Below-zero charge / recuperation pocket
         for (let py = yRegTop; py <= yRegBot; py++) {
             const ox = outerXAt(py);
             const ix = ox - bandW;
@@ -2056,16 +2064,16 @@ class OverlayRenderer {
         const oxRegBot = outerXAt(yRegBot);
         cv.fillRect(oxRegBot - bandW, yRegBot, bandW + 1, 1, [115, 138, 165, 175]);
 
-        // Crisp BMW vector battery icon [- +] right of the regen pocket
-        const batX = oxRegBot + 24;
-        const batY = 359;
+        // Vector battery icon [- +] cleanly clear of the regen chevron tip
+        const batX = oxRegBot + 36;
+        const batY = 304;
         const batCol = isRegen ? [56, 199, 255, 255] : [76, 112, 148, 185];
-        cv.strokeRoundRect(batX, batY + 3, 24, 15, 2, 1.5, batCol);
-        cv.fillRect(batX + 4, batY, 4, 3, batCol);
-        cv.fillRect(batX + 16, batY, 4, 3, batCol);
-        cv.fillRect(batX + 4, batY + 10, 5, 2, batCol); // minus
-        cv.fillRect(batX + 14, batY + 10, 6, 2, batCol); // plus horiz
-        cv.fillRect(batX + 16, batY + 8, 2, 6, batCol);  // plus vert
+        cv.strokeRoundRect(batX, batY + 3, 22, 13, 2, 1.5, batCol);
+        cv.fillRect(batX + 4, batY, 3, 3, batCol);
+        cv.fillRect(batX + 15, batY, 3, 3, batCol);
+        cv.fillRect(batX + 4, batY + 9, 4, 2, batCol);
+        cv.fillRect(batX + 13, batY + 9, 5, 2, batCol);
+        cv.fillRect(batX + 15, batY + 7, 2, 5, batCol);
 
         // 5. Average reference white pointer bar + vector Ø symbol + average number
         let yAvg = null;
@@ -2074,46 +2082,82 @@ class OverlayRenderer {
             yAvg = Math.round(yBot - avgFrac * (yBot - yTop));
             const oxA = outerXAt(yAvg);
             const ixA = oxA - bandW;
-            // Subtle dark shadow + bright 4px white BMW average needle bar
-            cv.fillRect(ixA - 7, yAvg + 2, bandW + 16, 2, [2, 6, 12, 220]);
-            cv.fillRect(ixA - 7, yAvg - 2, bandW + 16, 4, [246, 250, 255, 255]);
+            cv.fillRect(ixA - 6, yAvg + 2, bandW + 14, 2, [2, 6, 12, 220]);
+            cv.fillRect(ixA - 6, yAvg - 2, bandW + 14, 4, [246, 250, 255, 255]);
 
-            const avgLabelY = clamp(yAvg + 8, yTop + 16, yBot + 2);
-            const phiCx = oxA + 16;
-            const phiCy = avgLabelY - 8;
-            // Crisp vector Ø symbol (ring + diagonal slash)
-            cv.arc(phiCx, phiCy, 4.8, 6.5, 0, 360, [230, 238, 248, 245]);
-            cv.line(phiCx - 6, phiCy + 6, phiCx + 6, phiCy - 6, 1.6, [230, 238, 248, 245]);
-            drawTextOutline(cv, avgText, phiCx + 11, avgLabelY, 24, COL.white, { font: 'num', align: 'left' });
+            const avgLabelY = clamp(yAvg + 7, yTop + 16, yBot + 2);
+            const phiCx = oxA + 15;
+            const phiCy = avgLabelY - 7;
+            cv.arc(phiCx, phiCy, 4.4, 6.0, 0, 360, [230, 238, 248, 245]);
+            cv.line(phiCx - 5.5, phiCy + 5.5, phiCx + 5.5, phiCy - 5.5, 1.5, [230, 238, 248, 245]);
+            drawTextOutline(cv, avgText, phiCx + 10, avgLabelY, 22, COL.white, { font: 'num', align: 'left' });
         }
 
-        // Scale numeric tick labels (top, mid, 0 — mid shifts up slightly if Ø marker is right next to it)
-        drawTextOutline(cv, scale.top, oxTop - bandW - 11, yTop + 7, 16, '#b8c8dc', { font: 'bold', align: 'right' });
-        const midLabelY = (yAvg !== null && Math.abs(yAvg - yMid) < 26)
-            ? (yAvg >= yMid ? (yMid - 18) : (yMid + 26))
-            : (yMid + 6);
-        drawTextOutline(cv, scale.mid, outerXAt(yMid) + 12, midLabelY, 16, '#9cb0c8', { font: 'bold', align: 'left' });
-        drawTextOutline(cv, '0', oxBot + 12, yBot + 5, 16, '#b8c8dc', { font: 'bold', align: 'left' });
+        // Scale tick labels
+        drawTextOutline(cv, scale.top, oxTop - bandW - 10, yTop + 6, 15, '#b8c8dc', { font: 'bold', align: 'right' });
+        const midLabelY = (yAvg !== null && Math.abs(yAvg - yMid) < 24)
+            ? (yAvg >= yMid ? (yMid - 16) : (yMid + 24))
+            : (yMid + 5);
+        drawTextOutline(cv, scale.mid, outerXAt(yMid) + 11, midLabelY, 15, '#9cb0c8', { font: 'bold', align: 'left' });
+        drawTextOutline(cv, '0', oxBot + 11, yBot + 4, 15, '#b8c8dc', { font: 'bold', align: 'left' });
 
         // 6. Left instantaneous hero readout + unit + active powertrain tag
-        const heroX = 186;
+        const heroX = 190;
         const heroCol = isRegen ? COL.cyan : COL.white;
         const heroSz = instText.length >= 4 ? 42 : 46;
-        drawTextOutline(cv, instText, heroX, 248, heroSz, heroCol, { font: 'num', align: 'right' });
-        drawTextOutline(cv, scale.unit, heroX, 274, scale.unit.length > 6 ? 16 : 19, isEv ? COL.softBlue : '#cbd5e1', { font: 'label', align: 'right' });
+        drawTextOutline(cv, instText, heroX, 220, heroSz, heroCol, { font: 'num', align: 'right' });
+        drawTextOutline(cv, scale.unit, heroX, 245, scale.unit.length > 6 ? 16 : 18, isEv ? COL.softBlue : '#cbd5e1', { font: 'label', align: 'right' });
         const pwrTag = isEv ? (isRegen ? 'EV REGEN' : 'EV DRIVE') : (isDfco ? 'COASTING' : 'GAS ENGINE');
-        drawTextOutline(cv, pwrTag, heroX, 298, 13, isEv ? COL.cyan : '#a8b8cc', { font: 'bold', align: 'right' });
+        drawTextOutline(cv, pwrTag, heroX, 269, 13, isEv ? COL.cyan : '#a8b8cc', { font: 'bold', align: 'right' });
 
-        // 7. Bottom footer (strictly ry <= 410 < 428): PHEV eDrive trip distance or complementary avg
-        if (isPhev && t && typeof t.bcEdriveKm === 'number' && isFinite(t.bcEdriveKm) && t.bcEdriveKm >= 0) {
-            const edDist = isMiDist ? (t.bcEdriveKm * 0.6213711922).toFixed(1) + ' mi' : t.bcEdriveKm.toFixed(1) + ' km';
-            const txt = edDist + '  eDRIVE';
-            const tw = cv.textWidth(txt, 19, { font: 'bold' });
-            const bx = Math.round(midX - (tw + 14) / 2);
-            drawLightningBolt(cv, bx, 389, COL.cyan, 14);
-            drawTextOutline(cv, txt, bx + 14, 404, 18, COL.cyan, { font: 'bold', align: 'left' });
-        } else if (avgNum === null) {
-            drawTextOutline(cv, 'Syncing Car Status average...', midX, 404, 15, COL.tagGray, { font: 'label', align: 'center' });
+        // 7. Frameless Hybrid / Powertrain Context Status Line (dot + text, ZERO card border)
+        const stInfo = formatEfficiencyStatus(t, eff, profile, units);
+        const stFit = fitTextLine(cv, stInfo.text, 274, [14, 13, 12], 'bold');
+        const stW = cv.textWidth(stFit.text, stFit.size, { font: 'bold' });
+        const dotX = Math.max(54, Math.round(midX - (stW + 14) / 2) + 4);
+        cv.circle(dotX, 343, 3.8, stInfo.dotRgb);
+        drawTextOutline(cv, stFit.text, dotX + 10, 348, stFit.size, stInfo.color, { font: 'bold', align: 'left' });
+
+        // 8. Hairline + 3 Frameless Non-Redundant Car Status Trip Columns (strictly ry <= 406 < 428)
+        cv.fillRect(54, 360, 288, 1, COL.divider);
+        const fmtDist = (km) => (typeof km === 'number' && isFinite(km) && km >= 0)
+            ? ((km * dScale).toFixed(1) + dUnit) : '--';
+        const fmtTime = (mins) => {
+            if (typeof mins !== 'number' || !isFinite(mins) || mins < 0) return '--';
+            const m = Math.round(mins);
+            const h = Math.floor(m / 60);
+            return h > 0 ? (h + 'h ' + (m % 60) + 'm') : (m + 'm');
+        };
+        const avgSpdStr = (t && typeof t.bcAvgSpeedKmh === 'number' && isFinite(t.bcAvgSpeedKmh) && t.bcAvgSpeedKmh > 0.5)
+            ? (formatSpeed(t.bcAvgSpeedKmh, units).value + ' ' + formatSpeed(t.bcAvgSpeedKmh, units).unit) : '--';
+        const hasCoast = Boolean(t && typeof t.bcCoastingKm === 'number' && isFinite(t.bcCoastingKm) && t.bcCoastingKm >= 0);
+        const tripVal = (t && typeof t.tripDistKm === 'number' && isFinite(t.tripDistKm) && t.tripDistKm >= 0)
+            ? fmtDist(t.tripDistKm) : fmtTime(t && t.tripMinutes);
+
+        let cols;
+        if (isPhev) {
+            cols = [
+                { lbl: 'eDRIVE', val: fmtDist(t && t.bcEdriveKm), col: COL.cyan },
+                hasCoast
+                    ? { lbl: 'COAST', val: fmtDist(t.bcCoastingKm), col: COL.white }
+                    : { lbl: 'AVG SPD', val: avgSpdStr, col: COL.white },
+                { lbl: 'TRIP', val: tripVal, col: COL.white },
+            ];
+        } else {
+            cols = [
+                hasCoast
+                    ? { lbl: 'COAST', val: fmtDist(t.bcCoastingKm), col: COL.white }
+                    : { lbl: 'TIME', val: fmtTime(t && t.tripMinutes), col: COL.white },
+                { lbl: 'AVG SPD', val: avgSpdStr, col: COL.white },
+                { lbl: 'TRIP', val: tripVal, col: COL.white },
+            ];
+        }
+        const xs = [54, midX, 342];
+        const aligns = ['left', 'center', 'right'];
+        for (let i = 0; i < 3; i++) {
+            drawTextOutline(cv, cols[i].lbl, xs[i], 377, 12, COL.tagBlue, { font: 'bold', align: aligns[i] });
+            const vFit = fitTextLine(cv, cols[i].val, 92, [21, 19, 17], 'num');
+            drawTextOutline(cv, vFit.text, xs[i], 403, vFit.size, cols[i].col, { font: 'num', align: aligns[i] });
         }
     }
 
@@ -2964,12 +3008,74 @@ class OverlayRenderer {
     }
 }
 
+/**
+ * Plain-English hybrid/eco status line for the frameless Efficiency widget.
+ */
+function formatEfficiencyStatus(t, eff, profile, units) {
+    const tel = t || {};
+    const isEv = Boolean(profile && profile.isEv);
+    const isPhev = !profile || profile.vehicleType !== 'ice';
+    const isDfco = Boolean(!isEv && eff && eff.isDfco);
+    const hvKw = (typeof tel.hvKw === 'number' && isFinite(tel.hvKw)) ? tel.hvKw : null;
+    const isRegen = isEv
+        ? Boolean((profile && profile.mode === 'ev_regen') || (hvKw !== null && hvKw <= -0.5))
+        : Boolean(isDfco || (hvKw !== null && hvKw <= -1.0));
+
+    if (tel.sailing === true) {
+        return { text: 'SAILING  -  COASTING FREE', color: COL.cyan, dotRgb: [56, 199, 255, 255] };
+    }
+    if (isEv) {
+        if (typeof tel.regenRecoveryPct === 'number' && isFinite(tel.regenRecoveryPct)) {
+            return {
+                text: 'eDRIVE  -  ' + Math.round(tel.regenRecoveryPct) + '% REGEN RECOVERY',
+                color: COL.cyan,
+                dotRgb: [56, 199, 255, 255],
+            };
+        }
+        return {
+            text: isRegen ? 'eDRIVE  -  REGEN ACTIVE' : 'eDRIVE ACTIVE',
+            color: COL.cyan,
+            dotRgb: [56, 199, 255, 255],
+        };
+    }
+    if (isPhev) {
+        const r = String(tel.iceStartReason || '').toUpperCase();
+        const reasonMap = {
+            LOW_SOC: 'ENGINE ON  -  LOW BATTERY',
+            COLD_ENG: 'ENGINE ON  -  WARM-UP',
+            COLD_HV: 'ENGINE ON  -  COLD BATTERY',
+            HVAC: 'ENGINE ON  -  CLIMATE CONTROL',
+            DRIVER: 'ENGINE ON  -  POWER DEMAND',
+            SYSTEM: 'ENGINE ON  -  SYSTEM REQUEST',
+        };
+        if (reasonMap[r]) {
+            return { text: reasonMap[r], color: COL.amber, dotRgb: [255, 179, 71, 255] };
+        }
+        if (isDfco) {
+            return { text: 'COASTING  -  FUEL CUT', color: COL.cyan, dotRgb: [56, 199, 255, 255] };
+        }
+        if (hvKw !== null && hvKw <= -1.0) {
+            return { text: 'HYBRID  -  BATTERY CHARGING', color: COL.cyan, dotRgb: [56, 199, 255, 255] };
+        }
+        return { text: 'HYBRID DRIVE', color: '#cbd5e1', dotRgb: [165, 185, 210, 235] };
+    }
+    if (isDfco) {
+        return { text: 'COASTING  -  FUEL CUT', color: COL.cyan, dotRgb: [56, 199, 255, 255] };
+    }
+    if (typeof tel.bcAvgSpeedKmh === 'number' && isFinite(tel.bcAvgSpeedKmh) && tel.bcAvgSpeedKmh > 1) {
+        const sp = formatSpeed(tel.bcAvgSpeedKmh, units);
+        return { text: 'AVG SPEED  ' + sp.value + ' ' + sp.unit, color: '#cbd5e1', dotRgb: [148, 176, 206, 230] };
+    }
+    return { text: 'FUEL EFFICIENCY', color: '#cbd5e1', dotRgb: [148, 176, 206, 230] };
+}
+
 module.exports = {
     OverlayRenderer,
     inspectClusterSlotConfig,
     changes,
     resolveCornerRightMode,
     formatLeadHeadwayParts,
+    formatEfficiencyStatus,
     cabinHvacPalette,
     BELOW_SPEED_BASE,
     GEAR_D_BASE,
