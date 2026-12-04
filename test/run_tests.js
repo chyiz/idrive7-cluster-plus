@@ -850,6 +850,9 @@ function inBox(x, y, box) {
             await wait(120);
             assert.strictEqual(errors.length, 0, 'startup must produce zero errors: ' + errors.join('; '));
             assert(cellsUpdated.STATUS_SUMMARY, 'STATUS_SUMMARY native row must populate on MAIN');
+            const appVer = JSON.parse(fs.readFileSync(path.join(ROOT, 'apps', 'cluster_metrics', 'app.json'), 'utf8')).version;
+            assert(cellsUpdated.STATUS_SUMMARY.Text1stRow.indexOf('v' + appVer) >= 0,
+                'STATUS_SUMMARY must display running app version v' + appVer + ', got: ' + cellsUpdated.STATUS_SUMMARY.Text1stRow);
             assert(cellsUpdated.TAB_GENERAL && cellsUpdated.TAB_CLUSTER && cellsUpdated.TAB_HUD, 'MAIN 3 setting category tabs must populate');
 
             // Navigate across General, Cluster, and HUD screens and exercise switches/checkboxes/dropdowns
@@ -914,6 +917,8 @@ function inBox(x, y, box) {
             ['DIAG_RENDER', 'DIAG_NAV', 'DIAG_HEADWAY', 'DIAG_MEDIA', 'DIAG_CHARGING', 'DIAG_BRAKE_ECU', 'DIAG_POWERTRAIN', 'DIAG_BATTERY', 'DIAG_TEMPS', 'DIAG_CHASSIS', 'DIAG_UDS'].forEach((k) => {
                 assert(cellsUpdated[k] && cellsUpdated[k].Text2ndRow, 'DIAG must populate ' + k);
             });
+            assert(cellsUpdated.DIAG_RENDER.Text1stRow.indexOf('v' + appVer) >= 0,
+                'DIAG_RENDER must display running app version v' + appVer);
 
             // Trigger on-demand UDS read button & 30s brake+nav probe button
             const prevProbeLog = process.env.CLUSTER_METRICS_PROBE_LOG;

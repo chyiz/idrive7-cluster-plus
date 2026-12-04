@@ -277,6 +277,8 @@ mgu.run({
     },
     async start(ctx) {
         const { ui, settings, log } = ctx;
+        const appVersion = (ctx.spec && ctx.spec.version) ? String(ctx.spec.version) : '';
+        const verTag = appVersion ? ('v' + appVersion) : '';
         const runtime = ctx.background || createBackgroundRuntime(ctx);
         const { hub, renderer, computeModel, tick } = runtime;
 
@@ -366,10 +368,11 @@ mgu.run({
                         : (sum.wocHudOverlay ? '  |  HUD over Waze'
                             : (sum.showHudAlertCard ? ('  |  HUD Alert (' + (sum.hudNavAlert ? sum.hudNavAlert.title : 'Road') + ')')
                                 : (sum.showOwnHudNav ? '  |  HUD + Nav' : '')))));
-            const stateTag = !enabled ? 'Metrics Paused'
-                : (renderer.ready ? 'Metrics Active' : 'Waiting for cluster-render') +
+            const verPrefix = verTag ? ('Cluster+ ' + verTag + '  |  ') : '';
+            const stateTag = verPrefix + (!enabled ? 'Paused'
+                : (renderer.ready ? 'Active' : 'Waiting for cluster-render') +
                   '  |  ' + (t.demo ? 'Demo' : 'Live') + ' ' + model.profile.mode.toUpperCase().replace('_', ' ') +
-                  clusterNote;
+                  clusterNote);
 
             const socPart = (typeof t.soc === 'number' && isFinite(t.soc)) ? ('SOC ' + Math.round(t.soc) + '%')
                 : ('OIL ' + fmtTempAscii(t.oilTempC, units));
@@ -437,7 +440,7 @@ mgu.run({
             const refusedNote = renderer.refused.length ? (' | Refused: ' + renderer.refused[renderer.refused.length - 1]) : '';
             setTwoRow(
                 'DIAG_RENDER',
-                'Cluster & HUD Renderer (' + connState + ' - Font: ' + fontTag + ')',
+                'Cluster+ ' + (verTag ? (verTag + ' ') : '') + 'Renderer (' + connState + ' - Font: ' + fontTag + ')',
                 clusterModeNote + ' | ' + hudNote + ' | Layers: ' + renderer.layerCount() + '/64 (' +
                     (renderer.pixelBytesTotal() / 1048576).toFixed(2) + ' MiB)' + refusedNote
             );
