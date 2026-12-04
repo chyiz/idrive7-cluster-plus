@@ -164,11 +164,21 @@
       "statusBordcomputerAverage": "rs",
       "statusBordcomputerTravelData": "rs",
       "statusBordcomputerElectricData": "rs",
+      "statusConsumptionAverageElectricVehicle": "rs",
       "statusKombiSelection": "rs",
       "statusDisplayElectricalPowerDistribution": "rs",
       "statusShowTimeDate": "rs",
       "timeDateUTC": "rs",
       "statusActiveCCMessage": "rs"
+    },
+    "de.bmw.infotainment.resetlogic.ResetLogic3": {
+      "_optional": "Car Status trip range selection (start of trip, last charge, last refuel, individual, factory) and fuel/electric consumption averages",
+      "bcDataAll": "rs"
+    },
+    "de.bmw.infotainment.resetlogic.ResetLogic": {
+      "_optional": "Fallback onboard computer trip range selection and consumption averages",
+      "bcDataAll": "rs",
+      "averageConsumption": "rs"
     },
     "com.harman.infotainment.systeminfrastructure.autotime.autotime.AutoTime": {
       "_optional": "head-unit local clock and timezone offset for charging finish time",
@@ -421,6 +431,7 @@
       "settings": [
         "clusterSlotMode",
         "widgetMedia",
+        "widgetConsumption",
         "widgetTrip",
         "widgetTpms",
         "widgetThermals",
@@ -587,6 +598,12 @@
     {
       "key": "widgetMedia",
       "label": "Right widget: Media playback",
+      "type": "bool",
+      "default": true
+    },
+    {
+      "key": "widgetConsumption",
+      "label": "Right widget: Consumption gauge",
       "type": "bool",
       "default": true
     },

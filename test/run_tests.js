@@ -3732,6 +3732,130 @@ function inBox(x, y, box) {
         r.render(model, defaultSet, 12800); assert.strictEqual(r.lastSummary.rightWidgetPage, 'brakes'); checkSafeBottom('brakes alert');
     });
 
+    /* 30. Powertrain-Aware Stock Consumption Gauge Widget & ResetLogic3 Car Status Range Selection */
+    await test('Powertrain-aware consumption widget (ResetLogic3 Car Status ranges, EV/Fuel auto-switch & chevron gauge)', () => {
+        const { decodeResetLogicData, bcEvToKmPerKwh, decodeResetOption } = require(path.join(APP_DIR, 'signals'));
+        const { OverlayRenderer } = require(path.join(APP_DIR, 'overlay_renderer'));
+        const { resolveRightWidgetPage } = require(path.join(APP_DIR, 'media_tracker'));
+
+        // 1. app.json default & all 5 Car Status range options decode cleanly
+        const appJson = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'app.json'), 'utf8'));
+        const consSetting = appJson.settings.find((it) => it.key === 'widgetConsumption');
+        assert(consSetting && consSetting.default === true, 'widgetConsumption must default to true in app.json');
+
+        assert.strictEqual(decodeResetOption(4).label, 'SINCE START');
+        assert.strictEqual(decodeResetOption('CHARGE').label, 'SINCE CHARGE');
+        assert.strictEqual(decodeResetOption(2).label, 'SINCE REFUEL');
+        assert.strictEqual(decodeResetOption('INDIVIDUAL').label, 'INDIVIDUAL');
+        assert.strictEqual(decodeResetOption(5).label, 'SINCE FACTORY');
+
+        // 2. ResetLogic3 BCDataAll3 decoding selects the activeResetLogic entry accurately
+        const rl3Sample = {
+            activeResetLogic: 3, // CHARGE ("Since last charge")
+            bcUnits: {
+                tachoDigital: 'MILES',
+                averageConsumptionCombustion: 'CONSUMPTION_US', // MPG US
+                averageConsumptionElectric: 'MI',               // mi/kWh
+            },
+            bcData3: [
+                { resetOption: 'STARTOFDRIVING', consumptionCombustionAverageDigit: 310, consumptionElectricAverageDigit: 38, counterDistanceEDrive: 124 },
+                { resetOption: 'CHARGE', consumptionCombustionAverageDigit: 285, consumptionElectricAverageDigit: 34, counterDistanceEDrive: 191 },
+                { resetOption: 'REFUEL', consumptionCombustionAverageDigit: 262, consumptionElectricAverageDigit: 31, counterDistanceEDrive: 840 },
+                { resetOption: 'INDIVIDUAL', consumptionCombustionAverageDigit: 294, consumptionElectricAverageDigit: 35, counterDistanceEDrive: 410 },
+                { resetOption: 'LONGTERM', consumptionCombustionAverageDigit: 278, consumptionElectricAverageDigit: 33, counterDistanceEDrive: 2150 },
+            ],
+        };
+        const decCharge = decodeResetLogicData(rl3Sample, unitsMod.US_PRESET);
+        assert.strictEqual(decCharge.resetOption, 'charge');
+        assert.strictEqual(decCharge.resetLabel, 'SINCE CHARGE');
+        assert(Math.abs((235.214583 / decCharge.avgFuelL100) - 28.5) < 0.05, 'fuel avg must decode 28.5 MPG US');
+        assert(Math.abs((decCharge.avgEvKmPerKwh * 0.6213711922) - 3.4) < 0.05, 'electric avg must decode 3.4 mi/kWh');
+        assert(Math.abs(decCharge.edriveDistKm - (19.1 * 1.609344)) < 0.1, 'eDrive miles counter must convert cleanly to km');
+
+        // Switching Car Status selection to LONGTERM (5 = Since factory) updates average immediately
+        const decFactory = decodeResetLogicData(Object.assign({}, rl3Sample, { activeResetLogic: 5 }), unitsMod.US_PRESET);
+        assert.strictEqual(decFactory.resetOption, 'factory');
+        assert.strictEqual(decFactory.resetLabel, 'SINCE FACTORY');
+        assert(Math.abs((235.214583 / decFactory.avgFuelL100) - 27.8) < 0.05);
+
+        // Metric L/100km + kWh/100km + KombiIF commaPositionValueBC
+        const decMetric = decodeResetLogicData({
+            activeResetLogic: 4,
+            bcUnits: { tachoDigital: 'KILOMETERS', averageConsumptionCombustion: 1, averageConsumptionElectric: 1 },
+            bcData3: [{ resetOption: 4, consumptionCombustionAverageDigit: 78, consumptionElectricAverageDigit: 185, counterDistanceEDrive: 191 }],
+        }, unitsMod.METRIC_PRESET);
+        assert(Math.abs(decMetric.avgFuelL100 - 7.8) < 0.05);
+        assert(Math.abs((100 / decMetric.avgEvKmPerKwh) - 18.5) < 0.05);
+        assert(Math.abs(bcEvToKmPerKwh(340, 2, 2, false) - (3.4 * 1.609344)) < 0.05, 'KombiIF commaPos=2 must decode 340 -> 3.40 mi/kWh');
+
+        // 3. BC cycle placement & powertrain-aware rendering (switches EV <-> Fuel by profile.isEv, NOT driveMode!)
+        const cSet = { enabled: true, widgetMedia: true, widgetConsumption: true, widgetTrip: true };
+        assert.strictEqual(resolveRightWidgetPage(cSet, { active: true, bcStep: 1 }, false, 0, {}), 'consumption');
+
+        const r = new OverlayRenderer({ allowPanel: true });
+        const evModel = {
+            units: unitsMod.US_PRESET,
+            profile: { vehicleType: 'phev', engineOn: false, mode: 'ev_drive', isEv: true, isCold: false, coldCeilingRpm: null, alert: null },
+            efficiency: { evKmPerKwh: 6.76, fuelLPer100km: null, isDfco: false }, // 4.2 mi/kWh
+            telemetry: {
+                speedKmh: 72, rpm: 0, hvKw: 10.6, soc: 68, stage: 'D', program: 'D', gear: 5, driveMode: 'sport',
+                avgFuelL100: 8.25, avgEvKmPerKwh: 5.47, bcResetOption: 'charge', bcResetLabel: 'SINCE CHARGE', bcEdriveKm: 30.7,
+                media: { active: true, title: 'Song', artist: 'Art', bcStep: 1 },
+            },
+        };
+        r.render(evModel, cSet, 1000);
+        assert.strictEqual(r.lastSummary.rightWidgetPage, 'consumption');
+        const cv = r.layers.right_widget.cv;
+        let evCyan = 0, evBelow = 0;
+        for (let y = 0; y < cv.h; y++) {
+            for (let x = 0; x < cv.w; x++) {
+                const o = (y * cv.w + x) * 4;
+                if (cv.d[o + 3] > 0) {
+                    if (y >= 428) evBelow++;
+                    if (y >= 152 && y <= 344 && cv.d[o + 2] > 210 && cv.d[o + 2] > cv.d[o] + 90) evCyan++;
+                }
+            }
+        }
+        assert(evCyan > 800, 'EV mode (even in Sport driveMode!) must render cyan EV chevron fill, got ' + evCyan);
+        assert.strictEqual(evBelow, 0, 'consumption widget must keep ry >= 428 completely clear');
+
+        // Switch active powertrain to Gas (profile.isEv=false) in Comfort driveMode -> switches to silver-white Gas chevron!
+        const gasModel = Object.assign({}, evModel, {
+            profile: { vehicleType: 'phev', engineOn: true, mode: 'gas_warm', isEv: false, isCold: false, coldCeilingRpm: null, alert: null },
+            efficiency: { evKmPerKwh: null, fuelLPer100km: 7.4, isDfco: false },
+            telemetry: Object.assign({}, evModel.telemetry, { rpm: 1950, hvKw: 0.5, driveMode: 'comfort' }),
+        });
+        r.render(gasModel, cSet, 1500);
+        let gasCyanInBar = 0, gasSilverInBar = 0;
+        for (let y = 152; y <= 344; y++) {
+            for (let x = 190; x <= 268; x++) {
+                const o = (y * cv.w + x) * 4;
+                if (cv.d[o + 3] > 200) {
+                    if (cv.d[o + 2] > cv.d[o] + 80) gasCyanInBar++;
+                    else if (cv.d[o] > 150 && cv.d[o + 1] > 155 && cv.d[o + 2] > 165) gasSilverInBar++;
+                }
+            }
+        }
+        assert(gasSilverInBar > 800, 'Gas mode must render brushed silver-white fuel chevron fill, got ' + gasSilverInBar);
+        assert.strictEqual(gasCyanInBar, 0, 'Gas mode chevron bar must not use EV cyan fill');
+
+        // EV regen lights blue charge segment below 0 (y = 349..383)
+        const regenModel = Object.assign({}, evModel, {
+            profile: { vehicleType: 'phev', engineOn: false, mode: 'ev_regen', isEv: true, isCold: false, coldCeilingRpm: null, alert: null },
+            efficiency: { evKmPerKwh: 19.0, fuelLPer100km: null, isDfco: false },
+            telemetry: Object.assign({}, evModel.telemetry, { hvKw: -24.0 }),
+        });
+        r.render(regenModel, cSet, 2000);
+        let regenBlue = 0;
+        for (let y = 349; y <= 383; y++) {
+            for (let x = 150; x <= 250; x++) {
+                const o = (y * cv.w + x) * 4;
+                if (cv.d[o + 3] > 200 && cv.d[o + 2] > 220 && cv.d[o + 2] > cv.d[o] + 100) regenBlue++;
+            }
+        }
+        assert(regenBlue > 200, 'EV regen must light blue charge pocket below 0, got ' + regenBlue);
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {
