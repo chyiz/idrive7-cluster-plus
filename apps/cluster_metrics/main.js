@@ -17,6 +17,7 @@ const { EfficiencyTracker } = require('./efficiency');
 const { VehicleProfile } = require('./vehicle_profile');
 const { OverlayRenderer } = require('./overlay_renderer');
 const { formatTemp, formatSpeed } = require('./units');
+const { DEFAULT_WIDGET_ORDER, WIDGET_META, normalizeWidgetOrder, moveWidgetInOrder } = require('./media_tracker');
 
 function asciiOnly(str) {
     return String(str || '').replace(/\u00B0/g, ' ').replace(/[^\x20-\x7e]/g, '');
@@ -336,6 +337,8 @@ mgu.run({
 
         let mainVisible = true;
         let clusterVisible = false;
+        let widgetOrderVisible = false;
+        let widgetOrderSelected = -1;
         let alertsVisible = false;
         let diagVisible = false;
         let lastProbeActive = false;
@@ -367,12 +370,66 @@ mgu.run({
                 'SET_WIDGETELECTRICAL',
                 'SET_WIDGETBRAKES',
                 'WIDGET_CHARGING',
+                'BTN_WIDGET_ORDER',
                 'SET_CABINTEMPDISPLAY',
                 'SET_HVSOCGAUGE',
                 'SET_GAUGECALGRID',
             ];
             for (let i = 0; i < panelOnlyComps.length; i++) {
                 ui.visible(panelOnlyComps[i], isPanel);
+            }
+        }
+
+        function isWidgetSettingOn(id) {
+            const meta = WIDGET_META[id];
+            if (!meta) return false;
+            return settings.get(meta.setting) !== false;
+        }
+
+        function currentWidgetOrderSummary(includeCharging) {
+            const ord = normalizeWidgetOrder(settings.get('widgetOrder'));
+            const parts = [];
+            if (includeCharging) parts.push('Chg');
+            for (let i = 0; i < ord.length; i++) {
+                if (isWidgetSettingOn(ord[i])) parts.push(WIDGET_META[ord[i]].short);
+            }
+            return parts.length ? parts.join(' > ') : 'Off';
+        }
+
+        function syncWidgetOrderUi() {
+            const ord = normalizeWidgetOrder(settings.get('widgetOrder'));
+            setTwoRow('BTN_WIDGET_ORDER', 'Right widget order', currentWidgetOrderSummary(false));
+            if (widgetOrderSelected >= ord.length) widgetOrderSelected = -1;
+
+            const selId = widgetOrderSelected >= 0 ? ord[widgetOrderSelected] : null;
+            const selLabel = selId && WIDGET_META[selId] ? WIDGET_META[selId].label : '';
+            if (selId) {
+                setTwoRow(
+                    'WO_STATUS',
+                    'Moving #' + (widgetOrderSelected + 1) + ': ' + selLabel,
+                    'Tap Move Up / Move Down, or tap any position to place it there'
+                );
+            } else {
+                setTwoRow(
+                    'WO_STATUS',
+                    'Tap a widget below to reorder BC cycle',
+                    'Active: ' + currentWidgetOrderSummary(false)
+                );
+            }
+            ui.enabled('WO_MOVE_UP', widgetOrderSelected > 0);
+            ui.enabled('WO_MOVE_DOWN', widgetOrderSelected >= 0 && widgetOrderSelected < ord.length - 1);
+
+            for (let i = 0; i < DEFAULT_WIDGET_ORDER.length; i++) {
+                const id = ord[i];
+                const meta = WIDGET_META[id] || { label: id, short: id };
+                const on = isWidgetSettingOn(id);
+                const isSel = i === widgetOrderSelected;
+                const row1 = (isSel ? '>> ' : '') + (i + 1) + '. ' + meta.label + (isSel ? ' <<' : '');
+                let row2;
+                if (isSel) row2 = 'Selected - tap Move Up/Down or tap again to cancel';
+                else if (selId) row2 = 'Tap to move ' + selLabel + ' to position #' + (i + 1);
+                else row2 = on ? 'Enabled in BC cycle - tap to select' : 'Disabled in Cluster - tap to select';
+                setTwoRow('WO_SLOT_' + i, row1, row2);
             }
         }
 
@@ -447,20 +504,11 @@ mgu.run({
                 '  |  Units: ' + units.system.toUpperCase();
             setTwoRow('TAB_GENERAL', 'General', genLine);
 
-            const rwParts = [];
-            if (settings.get('widgetMedia') !== false) rwParts.push('Media');
-            if (settings.get('widgetConsumption') !== false) rwParts.push('Cons');
-            if (settings.get('widgetTrip') !== false) rwParts.push('Trip');
-            if (settings.get('widgetTpms') !== false) rwParts.push('Tires');
-            if (settings.get('widgetThermals') !== false) rwParts.push('Therm');
-            if (settings.get('widgetElectrical') !== false) rwParts.push('12V');
-            if (settings.get('widgetBrakes') !== false) rwParts.push('Brk');
-            if (sum.isCharging) rwParts.push('Chg');
             const clusExtras = [];
             if (settings.get('cabinTempDisplay') !== false) clusExtras.push('Cabin');
             if (settings.get('hvSocGauge') !== false && model.profile.vehicleType === 'phev') clusExtras.push('HV%');
             const clusLine = (settings.get('clusterSlotMode') === 'map_only' ? 'Map 0x100' : 'Full Panel') +
-                '  |  Widgets: ' + (rwParts.length ? rwParts.join('+') : 'Off') +
+                '  |  Widgets: ' + currentWidgetOrderSummary(Boolean(sum.isCharging)) +
                 (clusExtras.length ? ('  |  +' + clusExtras.join('/')) : '');
             setTwoRow('TAB_CLUSTER', 'Cluster', clusLine);
 
@@ -716,6 +764,7 @@ mgu.run({
 
             syncChargingWidgetCheckbox(model, clusterVisible || forceUi);
             syncClusterModeVisibility(clusterVisible || forceUi);
+            if (clusterVisible || widgetOrderVisible || forceUi) syncWidgetOrderUi();
             if (alertsVisible || forceUi) syncAlertPreviewStatus(model);
 
             if ((mainVisible || forceUi) && (forceUi || now - lastMainUpdate >= 1000)) {
@@ -762,8 +811,57 @@ mgu.run({
             clusterVisible = true;
             syncClusterModeVisibility(true);
             syncChargingWidgetCheckbox(computeModel(Date.now()), true);
+            syncWidgetOrderUi();
             ui.open('CLUSTER');
         });
+
+        ui.onClick('BTN_WIDGET_ORDER', () => {
+            widgetOrderVisible = true;
+            widgetOrderSelected = -1;
+            syncWidgetOrderUi();
+            ui.open('WIDGET_ORDER');
+        });
+
+        ui.onClick('WO_MOVE_UP', () => {
+            if (widgetOrderSelected <= 0) return;
+            const next = moveWidgetInOrder(settings.get('widgetOrder'), widgetOrderSelected, widgetOrderSelected - 1);
+            widgetOrderSelected -= 1;
+            settings.set('widgetOrder', next.join(','), 'user');
+            syncWidgetOrderUi();
+        });
+
+        ui.onClick('WO_MOVE_DOWN', () => {
+            const cur = normalizeWidgetOrder(settings.get('widgetOrder'));
+            if (widgetOrderSelected < 0 || widgetOrderSelected >= cur.length - 1) return;
+            const next = moveWidgetInOrder(cur, widgetOrderSelected, widgetOrderSelected + 1);
+            widgetOrderSelected += 1;
+            settings.set('widgetOrder', next.join(','), 'user');
+            syncWidgetOrderUi();
+        });
+
+        ui.onClick('WO_RESET', () => {
+            widgetOrderSelected = -1;
+            settings.set('widgetOrder', DEFAULT_WIDGET_ORDER.join(','), 'user');
+            syncWidgetOrderUi();
+        });
+
+        for (let slotIdx = 0; slotIdx < DEFAULT_WIDGET_ORDER.length; slotIdx++) {
+            const idxCopy = slotIdx;
+            ui.onClick('WO_SLOT_' + idxCopy, () => {
+                if (widgetOrderSelected < 0) {
+                    widgetOrderSelected = idxCopy;
+                    syncWidgetOrderUi();
+                } else if (widgetOrderSelected === idxCopy) {
+                    widgetOrderSelected = -1;
+                    syncWidgetOrderUi();
+                } else {
+                    const next = moveWidgetInOrder(settings.get('widgetOrder'), widgetOrderSelected, idxCopy);
+                    widgetOrderSelected = -1;
+                    settings.set('widgetOrder', next.join(','), 'user');
+                    syncWidgetOrderUi();
+                }
+            });
+        }
 
         ui.onClick('TAB_HUD', () => {
             ui.open('HUD');
@@ -810,6 +908,13 @@ mgu.run({
                 if (shown) {
                     syncClusterModeVisibility(true);
                     syncChargingWidgetCheckbox(computeModel(Date.now()), true);
+                    syncWidgetOrderUi();
+                }
+            } else if (name === 'WIDGET_ORDER') {
+                widgetOrderVisible = shown;
+                if (shown) {
+                    widgetOrderSelected = -1;
+                    syncWidgetOrderUi();
                 }
             } else if (name === 'ALERTS') {
                 alertsVisible = shown;

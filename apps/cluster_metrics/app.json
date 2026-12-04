@@ -442,6 +442,11 @@
           "WIDGET_CHARGING",
           "Right widget: Charging finish time (auto)"
         ],
+        [
+          "tworow",
+          "BTN_WIDGET_ORDER",
+          "Right widget order"
+        ],
         "belowSpeedLine1",
         "belowSpeedLine2",
         "gearDisplay",
@@ -454,6 +459,69 @@
         "clusterNudgeX",
         "clusterNudgeY",
         "gaugeCalGrid"
+      ]
+    },
+    {
+      "name": "WIDGET_ORDER",
+      "kind": "menu",
+      "title": "Right Widget Order",
+      "repoLink": false,
+      "items": [
+        [
+          "tworow",
+          "WO_STATUS",
+          "Widget Order"
+        ],
+        [
+          "button",
+          "WO_MOVE_UP",
+          "Move Selected Up"
+        ],
+        [
+          "button",
+          "WO_MOVE_DOWN",
+          "Move Selected Down"
+        ],
+        [
+          "tworow",
+          "WO_SLOT_0",
+          "Position 1"
+        ],
+        [
+          "tworow",
+          "WO_SLOT_1",
+          "Position 2"
+        ],
+        [
+          "tworow",
+          "WO_SLOT_2",
+          "Position 3"
+        ],
+        [
+          "tworow",
+          "WO_SLOT_3",
+          "Position 4"
+        ],
+        [
+          "tworow",
+          "WO_SLOT_4",
+          "Position 5"
+        ],
+        [
+          "tworow",
+          "WO_SLOT_5",
+          "Position 6"
+        ],
+        [
+          "tworow",
+          "WO_SLOT_6",
+          "Position 7"
+        ],
+        [
+          "button",
+          "WO_RESET",
+          "Reset to Default Order"
+        ]
       ]
     },
     {

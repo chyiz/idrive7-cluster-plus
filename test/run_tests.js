@@ -3925,6 +3925,109 @@ function inBox(x, y, box) {
         assert(r.layers.right_dots.rect.y > nonMediaY + 35, 'media page dots must sit cleanly below progress bar');
     });
 
+    /* 32. Customizable Right-Wing Widget Order (Cycle Logic + WIDGET_ORDER RHMI Screen Persistence) */
+    await test('Customizable right-wing widget order in Cluster settings (normalize, move, BC cycle & RHMI UI)', async () => {
+        const {
+            DEFAULT_WIDGET_ORDER, normalizeWidgetOrder, moveWidgetInOrder, buildRightWidgetCycle, resolveRightWidgetPage,
+        } = require(path.join(APP_DIR, 'media_tracker'));
+
+        // 1. normalizeWidgetOrder & moveWidgetInOrder edge cases
+        assert.deepStrictEqual(normalizeWidgetOrder(undefined), DEFAULT_WIDGET_ORDER);
+        assert.deepStrictEqual(normalizeWidgetOrder('tpms,bogus,tpms,consumption'), [
+            'tpms', 'consumption', 'media', 'trip', 'thermals', 'electrical', 'brakes',
+        ], 'must deduplicate, drop unknown entries, and append remaining widgets in default order');
+        assert.deepStrictEqual(moveWidgetInOrder(DEFAULT_WIDGET_ORDER, 3, 0), [
+            'tpms', 'media', 'consumption', 'trip', 'thermals', 'electrical', 'brakes',
+        ]);
+        assert.deepStrictEqual(moveWidgetInOrder(DEFAULT_WIDGET_ORDER, 0, 2), [
+            'consumption', 'trip', 'media', 'tpms', 'thermals', 'electrical', 'brakes',
+        ]);
+
+        // 2. buildRightWidgetCycle & resolveRightWidgetPage honor custom widgetOrder
+        const customSet = {
+            enabled: true,
+            widgetMedia: true, widgetConsumption: true, widgetTrip: true,
+            widgetTpms: true, widgetThermals: false, widgetElectrical: true, widgetBrakes: false,
+            widgetOrder: 'consumption,tpms,media,thermals,trip,electrical,brakes',
+        };
+        assert.deepStrictEqual(buildRightWidgetCycle(customSet, false, {}), ['consumption', 'tpms', 'media', 'trip', 'electrical']);
+        // Force-enabled alert page joins at its configured position
+        assert.deepStrictEqual(buildRightWidgetCycle(customSet, false, { thermals: true }), ['consumption', 'tpms', 'media', 'thermals', 'trip', 'electrical']);
+        // Charging still auto-focuses first while plugged in
+        assert.deepStrictEqual(buildRightWidgetCycle(customSet, true, {})[0], 'charging');
+        // BC step 0 -> 'consumption', step 1 -> 'tpms', step 2 -> 'media'
+        assert.strictEqual(resolveRightWidgetPage(customSet, { active: true, bcStep: 0 }, false, 0, {}), 'consumption');
+        assert.strictEqual(resolveRightWidgetPage(customSet, { active: true, bcStep: 1 }, false, 0, {}), 'tpms');
+        assert.strictEqual(resolveRightWidgetPage(customSet, { active: true, bcStep: 2 }, false, 0, {}), 'media');
+
+        // Inactive media at #1 falls back to the user's #2 widget ('consumption')
+        const noMediaFallbackSet = Object.assign({}, customSet, { widgetOrder: 'media,consumption,trip,tpms,thermals,electrical,brakes' });
+        assert.strictEqual(resolveRightWidgetPage(noMediaFallbackSet, { active: false, bcStep: 0 }, false, 0, {}), 'consumption');
+
+        // 3. End-to-end WIDGET_ORDER RHMI screen in hu-stub.js
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-worder-'));
+        const dataDir = path.join(tmpDir, 'data');
+        fs.mkdirSync(dataDir);
+        const builtRoot = path.join(ROOT, 'dist', 'cluster_metrics');
+        Object.keys(require.cache).forEach((k) => {
+            if (k.indexOf(builtRoot) === 0) delete require.cache[k];
+        });
+        const prevIpc = process.env.CLUSTER_INFO_DIR;
+        const prevSock = process.env.CLUSTER_METRICS_SOCKET;
+        const prevBench = process.env.CLUSTER_METRICS_BENCH;
+        process.env.CLUSTER_INFO_DIR = path.join(tmpDir, 'no-ipc');
+        process.env.CLUSTER_METRICS_SOCKET = path.join(tmpDir, 'unused.sock');
+        process.env.CLUSTER_METRICS_BENCH = '1';
+        const wait = (ms) => new Promise((res) => setTimeout(res, ms));
+        const hu = headUnit(builtRoot, {
+            live: true, dataDir, log: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} },
+        });
+        try {
+            hu.start();
+            await wait(120);
+
+            hu.ui.comp('TAB_CLUSTER').emit('action', {});
+            await wait(30);
+            hu.ui.comp('BTN_WIDGET_ORDER').emit('action', {});
+            await wait(30);
+            assert(hu.stack.includes('WIDGET_ORDER'), 'BTN_WIDGET_ORDER must open WIDGET_ORDER screen');
+
+            // Select slot 1 ('consumption') and tap Move Selected Up -> becomes slot 0!
+            hu.ui.comp('WO_SLOT_1').emit('action', {});
+            await wait(20);
+            hu.ui.comp('WO_MOVE_UP').emit('action', {});
+            await wait(20);
+            assert.strictEqual(hu.settings.get('widgetOrder').split(',')[0], 'consumption', 'Move Up must place consumption at #1');
+            assert.strictEqual(hu.settings.get('widgetOrder').split(',')[1], 'media');
+            let saved = JSON.parse(fs.readFileSync(hu.settings.file, 'utf8'));
+            assert.strictEqual(saved.widgetOrder, hu.settings.get('widgetOrder'), 'widgetOrder must persist to settings.json');
+
+            // Tap slot 0 again to deselect, then tap slot 3 ('tpms') and tap slot 1 -> direct move to #2!
+            hu.ui.comp('WO_SLOT_0').emit('action', {});
+            await wait(20);
+            hu.ui.comp('WO_SLOT_3').emit('action', {});
+            await wait(20);
+            hu.ui.comp('WO_SLOT_1').emit('action', {});
+            await wait(20);
+            saved = JSON.parse(fs.readFileSync(hu.settings.file, 'utf8'));
+            assert.strictEqual(saved.widgetOrder.split(',')[0], 'consumption');
+            assert.strictEqual(saved.widgetOrder.split(',')[1], 'tpms', 'Direct slot tap must move tpms to #2');
+            assert.strictEqual(saved.widgetOrder.split(',')[2], 'media');
+
+            // Reset to default order
+            hu.ui.comp('WO_RESET').emit('action', {});
+            await wait(20);
+            saved = JSON.parse(fs.readFileSync(hu.settings.file, 'utf8'));
+            assert.strictEqual(saved.widgetOrder, DEFAULT_WIDGET_ORDER.join(','), 'WO_RESET must restore default order');
+        } finally {
+            if (hu.ctx && typeof hu.ctx.stop === 'function') hu.ctx.stop();
+            if (prevIpc !== undefined) process.env.CLUSTER_INFO_DIR = prevIpc; else delete process.env.CLUSTER_INFO_DIR;
+            if (prevSock !== undefined) process.env.CLUSTER_METRICS_SOCKET = prevSock; else delete process.env.CLUSTER_METRICS_SOCKET;
+            if (prevBench !== undefined) process.env.CLUSTER_METRICS_BENCH = prevBench; else delete process.env.CLUSTER_METRICS_BENCH;
+            fs.rmSync(tmpDir, { recursive: true, force: true });
+        }
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {
