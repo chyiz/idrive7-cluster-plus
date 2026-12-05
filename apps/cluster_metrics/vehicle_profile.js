@@ -436,8 +436,8 @@ function detectAnomalies(telemetry, settings, units, state, nowMs, ctxInfo) {
                 label: 'BRK ' + hp + '%',
                 hudText: bCrit ? 'Brakes Hot - Downshift' : 'Brake Heat Rising',
                 title: bCrit ? 'BRAKES HOT' : 'BRAKE HEAT HIGH',
-                heroVal: bCrit ? 'HIGH HEAT' : (hp + '%'),
-                detail: 'Sustained downhill hydraulic braking',
+                heroVal: hp + '%',
+                detail: 'Estimated rotor heat > ' + (bCrit ? '85%' : '65%'),
                 advice: 'Use lower gear / coast to cool',
             };
         }

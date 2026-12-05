@@ -166,8 +166,8 @@ function buildPreviewAlertByKey(key, units, seq, liveTpms) {
             label: 'BRK 90%',
             hudText: 'Brakes Hot - Downshift',
             title: 'BRAKES HOT',
-            heroVal: 'HIGH HEAT',
-            detail: 'Sustained downhill hydraulic braking',
+            heroVal: '90%',
+            detail: 'Estimated rotor heat > 85%',
             advice: 'Use lower gear / coast to cool',
             desc: 'Downhill Brakes Hot (Red)',
         };

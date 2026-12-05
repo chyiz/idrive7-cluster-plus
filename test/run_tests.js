@@ -3670,6 +3670,13 @@ function inBox(x, y, box) {
         }
         assert(lastProf.brakeHeatPct >= 65, 'sustained downhill braking must raise brakeHeatPct >= 65, got ' + lastProf.brakeHeatPct);
         assert(lastProf.alertsByPage.brakes && lastProf.alertsByPage.brakes.id === 'brake_heat', 'must trigger brake_heat alert on brakes domain');
+        assert(/^\d+%$/.test(lastProf.alertsByPage.brakes.heroVal), 'brake_heat alert must always show exact numeric % heroVal, got ' + lastProf.alertsByPage.brakes.heroVal);
+        assert(lastProf.alertsByPage.brakes.detail.indexOf('%') >= 0, 'brake_heat detail must include exact threshold %');
+        // Verify critical >=85% also keeps exact numeric % heroVal (never hiding behind text-only label)
+        const critBrk = detectAnomalies(tBase, {}, unitsUs, createAlertState(), 2000, { vehicleType: 'phev', mode: 'gas_warm', brakeHeatPct: 91 });
+        assert.strictEqual(critBrk.alertsByPage.brakes.severity, 'red');
+        assert.strictEqual(critBrk.alertsByPage.brakes.heroVal, '91%');
+        assert(critBrk.alertsByPage.brakes.detail.indexOf('85%') >= 0);
 
         // Per-category muting (alertBrakes=false silences brakes while keeping other categories active)
         const mutedProf = vp.evaluate(Object.assign({}, tBase, { frictionKw: 95, oilTempC: 128 }), { alertBrakes: false, alertThermals: true }, unitsUs, 61000);
@@ -3736,7 +3743,7 @@ function inBox(x, y, box) {
         model.profile.alerts = [{ id: 'v12', page: 'electrical', severity: 'red', title: '12V VOLTAGE CRITICAL', heroVal: '11.5 V', detail: '12V Aux Voltage < 11.7 V', advice: 'Check charging system' }];
         model.profile.alertsByPage = { electrical: model.profile.alerts[0] };
         r.render(model, defaultSet, 12600); assert.strictEqual(r.lastSummary.rightWidgetPage, 'alert:electrical'); checkSafeBottom('electrical alert pin');
-        model.profile.alerts = [{ id: 'brake_heat', page: 'brakes', severity: 'red', title: 'BRAKES HOT', heroVal: 'HIGH HEAT', detail: 'Sustained downhill hydraulic braking', advice: 'Use lower gear / coast to cool' }];
+        model.profile.alerts = [{ id: 'brake_heat', page: 'brakes', severity: 'red', title: 'BRAKES HOT', heroVal: '88%', detail: 'Estimated rotor heat > 85%', advice: 'Use lower gear / coast to cool' }];
         model.profile.alertsByPage = { brakes: model.profile.alerts[0] };
         r.render(model, defaultSet, 12800); assert.strictEqual(r.lastSummary.rightWidgetPage, 'alert:brakes'); checkSafeBottom('brakes alert pin');
         let redDotPx = 0;
