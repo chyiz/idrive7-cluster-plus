@@ -2733,7 +2733,7 @@ class OverlayRenderer {
         const rightCol = {
             lbl: 'GBX OIL',
             main: gTxt,
-            sub: typeof tel.gearboxOilC === 'number' ? (gCrit ? 'HOT!' : (gbxHot ? 'WARM' : (gCold ? 'COLD' : 'OPTIMAL'))) : '--',
+            sub: typeof tel.gearboxOilC === 'number' ? (gCrit ? 'HOT' : (gbxHot ? 'WARM' : (gCold ? 'COLD' : 'OPTIMAL'))) : '--',
             col: gCrit ? COL.red : (gbxHot ? COL.amber : (gCold ? COL.icyBlue : COL.white)),
             subCol: gCrit ? COL.red : (gbxHot ? COL.amber : (gCold ? COL.icyBlue : COL.tagGray)),
         };
@@ -2828,6 +2828,7 @@ class OverlayRenderer {
     /**
      * Shared compact amber/red top alert pill for right-wing domain alert views
      * (288px wide at x=54..342, y=92..132 — cleanly inset from BMW's curved right bezel & '40' numeral).
+     * Draws a crisp vector warning triangle icon inline left of the clean alert title (no stray ASCII '!').
      */
     _paintRightAlertBanner(cv, alertObj, opts) {
         const o = opts || {};
@@ -2838,15 +2839,40 @@ class OverlayRenderer {
         const glowRgb = isRed ? [239, 68, 68] : [255, 179, 71];
         const bannerFill = isRed ? [88, 16, 22, 232] : [78, 48, 10, 232];
         const bannerRim = isRed ? [239, 68, 68, 245] : [255, 179, 71, 245];
+        const triStroke = isRed ? [255, 110, 110, 255] : [255, 198, 92, 255];
+        const triFill = isRed ? [145, 24, 32, 245] : [132, 82, 14, 245];
+        const textCol = isRed ? '#ffd6d6' : '#fff0c7';
 
         paintRadialGlow(cv, midX, 242, 168, glowRgb, 42);
         cv.roundRect(bannerX0, 92, bannerW, 40, 8, bannerFill);
         cv.strokeRoundRect(bannerX0, 92, bannerW, 40, 8, 2, bannerRim);
 
         const badge = o.badgeTxt ? ('  [' + o.badgeTxt + ']') : '';
-        const bannerTitle = '!  ' + String((alertObj && (alertObj.title || alertObj.hudText || alertObj.label)) || 'VEHICLE ALERT').toUpperCase() + badge;
-        const bFit = fitTextLine(cv, bannerTitle, bannerW - 18, [19, 17, 15], 'bold');
-        drawTextOutline(cv, bFit.text, midX, 119, bFit.size, isRed ? '#ffd6d6' : '#fff0c7', { font: 'bold', align: 'center' });
+        const cleanTitle = String((alertObj && (alertObj.title || alertObj.hudText || alertObj.label)) || 'VEHICLE ALERT')
+            .replace(/^!\s*/, '').toUpperCase() + badge;
+        const iconW = 22;
+        const iconGap = 8;
+        const bFit = fitTextLine(cv, cleanTitle, bannerW - 22 - iconW - iconGap, [19, 17, 15, 14], 'bold');
+        const tw = cv.textWidth(bFit.text, bFit.size, { font: 'bold' });
+        const totalW = iconW + iconGap + tw;
+        const startX = Math.max(bannerX0 + 10, Math.round(midX - totalW / 2));
+
+        // Crisp BMW-style inline warning triangle icon centered vertically at y = 112
+        const triCx = startX + Math.round(iconW / 2);
+        const triTop = 102;
+        const triBot = 121;
+        const triHalf = 10;
+        const triPts = [
+            [triCx, triTop],
+            [triCx + triHalf, triBot],
+            [triCx - triHalf, triBot],
+        ];
+        cv.convex(triPts, triFill);
+        cv.polyline([triPts[0], triPts[1], triPts[2], triPts[0]], 1.8, triStroke);
+        cv.fillRect(triCx - 1, triTop + 6, 2, 7, textCol);
+        cv.fillRect(triCx - 1, triBot - 4, 2, 2, textCol);
+
+        drawTextOutline(cv, bFit.text, startX + iconW + iconGap, 119, bFit.size, textCol, { font: 'bold', align: 'left' });
     }
 
     /**
