@@ -2963,14 +2963,20 @@ class OverlayRenderer {
                 }
                 cv.roundRect(ws.wx, ws.wy, 11, 28, 3, wCol);
 
-                const pCol = sev === 'red' ? COL.red : (sev === 'amber' ? COL.amber : COL.white);
-                const tCol = (sev === 'red' && isTireAlert && alertObj.id === 'tpms_temp') ? COL.red
-                    : ((sev === 'amber' && isTireAlert && alertObj.id === 'tpms_temp') ? COL.amber : COL.softBlue);
-                const lblCol = (sev === 'red' || sev === 'amber') ? pCol : COL.tagBlue;
+                const isTempOnlyAlert = Boolean(isTireAlert && alertObj.id === 'tpms_temp' && alertObj.corner === ws.key);
+                const pLow = it && typeof it.pressureBar === 'number' && isFinite(it.pressureBar) && it.pressureBar > 0.2 &&
+                    ((typeof it.targetBar === 'number' && it.targetBar > 0.5 && (it.targetBar - it.pressureBar) >= 0.28) || it.pressureBar < 1.72);
+                const pCol = (isTempOnlyAlert && !pLow)
+                    ? COL.white
+                    : (sev === 'red' ? COL.red : (sev === 'amber' ? COL.amber : COL.white));
+                const tCol = isTempOnlyAlert
+                    ? (sev === 'red' ? COL.red : COL.amber)
+                    : COL.softBlue;
+                const lblCol = (sev === 'red' || sev === 'amber') ? (sev === 'red' ? COL.red : COL.amber) : COL.tagBlue;
 
                 drawTextOutline(cv, ws.key, ws.tx, ws.ty, 14, lblCol, { font: 'bold', align: ws.align });
                 drawTextOutline(cv, fmtCornerPress(it && it.pressureBar), ws.tx, ws.ty + 31, 30, pCol, { font: 'num', align: ws.align });
-                drawTextOutline(cv, fmtCornerTemp(it && it.tempC), ws.tx, ws.ty + 56, 20, tCol, { font: 'bold', align: ws.align });
+                drawTextOutline(cv, fmtCornerTemp(it && it.tempC), ws.tx, ws.ty + 56, isTempOnlyAlert ? 22 : 20, tCol, { font: 'bold', align: ws.align });
             }
             return anyLive;
         };
@@ -3163,12 +3169,26 @@ class OverlayRenderer {
         }
 
         cv.fillRect(leftX + 6, 318, rightX - leftX - 12, 1, COL.divider);
-        const vTxt = hasV12 ? (t.v12.toFixed(1) + ' V') : (alertObj.id === 'v12' && alertObj.heroVal ? alertObj.heroVal : '-- V');
-        const sTxt = hasSoc12 ? (Math.round(t.soc12) + '%') : (alertObj.id === 'soc12' && alertObj.heroVal ? alertObj.heroVal : '--%');
-        drawTextOutline(cv, '12V VOLTS', leftX + 6, 342, 14, COL.tagBlue, { font: 'bold', align: 'left' });
-        drawTextOutline(cv, vTxt, leftX + 6, 372, 25, COL.white, { font: 'num', align: 'left' });
-        drawTextOutline(cv, '12V CHARGE', rightX - 6, 342, 14, COL.tagBlue, { font: 'bold', align: 'right' });
-        drawTextOutline(cv, sTxt, rightX - 6, 372, 25, COL.white, { font: 'num', align: 'right' });
+        if (alertObj.id === 'chg_fault') {
+            const hvTxt = hasHvV ? (Math.round(t.hvVolts) + ' V') : '-- V';
+            const amps = t && t.charging && typeof t.charging.maxAmps === 'number' ? (Math.round(t.charging.maxAmps) + ' A') : 'Fault';
+            drawTextOutline(cv, 'HV PACK', leftX + 6, 342, 14, COL.tagBlue, { font: 'bold', align: 'left' });
+            drawTextOutline(cv, hvTxt, leftX + 6, 372, 25, COL.white, { font: 'num', align: 'left' });
+            drawTextOutline(cv, 'CHARGER', rightX - 6, 342, 14, COL.tagBlue, { font: 'bold', align: 'right' });
+            drawTextOutline(cv, amps, rightX - 6, 372, 25, aCol, { font: 'bold', align: 'right' });
+        } else {
+            const isPreview = alertObj.seq !== undefined;
+            const vFromHero = (alertObj.id === 'v12' || alertObj.id === 'v12_chg') && alertObj.heroVal && (isPreview || !hasV12);
+            const sFromHero = alertObj.id === 'soc12' && alertObj.heroVal && (isPreview || !hasSoc12);
+            const vTxt = vFromHero ? alertObj.heroVal : (hasV12 ? (t.v12.toFixed(1) + ' V') : '-- V');
+            const sTxt = sFromHero ? alertObj.heroVal : (hasSoc12 ? (Math.round(t.soc12) + '%') : '--%');
+            const vValCol = (alertObj.id === 'v12' || alertObj.id === 'v12_chg') ? aCol : COL.white;
+            const sValCol = alertObj.id === 'soc12' ? aCol : COL.white;
+            drawTextOutline(cv, '12V VOLTS', leftX + 6, 342, 14, COL.tagBlue, { font: 'bold', align: 'left' });
+            drawTextOutline(cv, vTxt, leftX + 6, 372, 25, vValCol, { font: 'num', align: 'left' });
+            drawTextOutline(cv, '12V CHARGE', rightX - 6, 342, 14, COL.tagBlue, { font: 'bold', align: 'right' });
+            drawTextOutline(cv, sTxt, rightX - 6, 372, 25, sValCol, { font: 'num', align: 'right' });
+        }
         drawTextOutline(cv, o.dismissed ? 'Monitoring - HUD dismissed' : 'Press BC to dismiss', midX, 404, 16, COL.tagGray, { font: 'label', align: 'center' });
     }
 
@@ -3225,17 +3245,29 @@ class OverlayRenderer {
         const aCol = isRed ? COL.red : COL.amber;
         this._paintRightAlertBanner(cv, alertObj, o);
 
-        const heroTxt = alertObj.heroVal || (heatPct + '%');
-        const hFit = fitTextLine(cv, heroTxt, 296, [54, 44, 36], 'bold');
-        drawTextOutline(cv, hFit.text, midX, 222, hFit.size, aCol, { font: 'bold', align: 'center' });
+        const rawHero = alertObj.heroVal && /\d/.test(String(alertObj.heroVal)) ? String(alertObj.heroVal) : (heatPct + '%');
+        const parsedPctMatch = rawHero.match(/(\d+(?:\.\d+)?)\s*%/);
+        const barPct = parsedPctMatch ? clamp(Math.round(Number(parsedPctMatch[1])), 0, 100) : heatPct;
+        const hFit = fitTextLine(cv, rawHero, 296, [68, 56, 44], 'num');
+        drawTextOutline(cv, hFit.text, midX, 218, hFit.size, aCol, { font: 'num', align: 'center' });
+
+        // Visual rotor heat scale bar directly beneath the exact triggering %
+        const hbW = 240;
+        const hbX = midX - Math.round(hbW / 2);
+        const hbY = 232;
+        cv.roundRect(hbX, hbY, hbW, 7, 3, [20, 32, 48, 225]);
+        if (barPct > 0) {
+            const hbCol = barPct >= 85 ? [239, 68, 68, 255] : [255, 179, 71, 255];
+            cv.roundRect(hbX, hbY, Math.max(10, Math.round(hbW * (barPct / 100))), 7, 3, hbCol);
+        }
 
         if (alertObj.detail) {
             const dFit = fitTextLine(cv, alertObj.detail, 318, [20, 18, 16], 'bold');
-            drawTextOutline(cv, dFit.text, midX, 268, dFit.size, COL.white, { font: 'bold', align: 'center' });
+            drawTextOutline(cv, dFit.text, midX, 270, dFit.size, COL.white, { font: 'bold', align: 'center' });
         }
         if (alertObj.advice) {
             const advFit = fitTextLine(cv, alertObj.advice, 318, [18, 16, 15], 'label');
-            drawTextOutline(cv, advFit.text, midX, 298, advFit.size, COL.softBlue, { font: 'label', align: 'center' });
+            drawTextOutline(cv, advFit.text, midX, 299, advFit.size, COL.softBlue, { font: 'label', align: 'center' });
         }
 
         cv.fillRect(leftX + 6, 318, rightX - leftX - 12, 1, COL.divider);
