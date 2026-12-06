@@ -4206,43 +4206,66 @@ function inBox(x, y, box) {
                     const a = cv.d[(y * cv.w + x) * 4 + 3];
                     if (a > 0) {
                         lit++;
-                        if (y >= 428) below++;
+                        if (y >= 456) below++;
                     }
                 }
             }
             assert(lit > 6000, label + ' must draw rich non-empty content, got ' + lit);
-            assert.strictEqual(below, 0, label + ' must keep ry >= 428 completely clear, got ' + below);
+            assert.strictEqual(below, 0, label + ' must keep ry >= 456 completely clear above locked page dots, got ' + below);
         };
 
-        // Sport Red (torque bar y=208..214 must render crimson-red pixels!)
+        // Sport Red (torque bar y=224..233 must render crimson-red pixels!)
         r._paintRightPerformance(cv, baseT, { vehicleType: 'phev', isEv: false, isCold: false, brakeHeatPct: 28 }, unitsMod.US_PRESET, 75);
         checkClear('Performance Sport');
         let sportRedBar = 0;
-        for (let y = 208; y <= 214; y++) {
-            for (let x = 48; x <= 260; x++) {
+        for (let y = 224; y <= 233; y++) {
+            for (let x = 26; x <= 280; x++) {
                 const o = (y * cv.w + x) * 4;
                 if (cv.d[o + 3] > 200 && cv.d[o] > 220 && cv.d[o + 2] < 100) sportRedBar++;
             }
         }
-        assert(sportRedBar > 400, 'Sport mode torque bar must render crimson-red fill, got ' + sportRedBar);
+        assert(sportRedBar > 600, 'Sport mode torque bar must render crimson-red fill, got ' + sportRedBar);
 
-        // Eco / Pure EV (torque bar y=208..214 must render electric cyan pixels!)
+        // Eco / Pure EV (torque bar y=224..233 must render electric cyan pixels!)
         const evT = Object.assign({}, baseT, {
-            driveMode: 'eco', program: 'D', gear: 6, rpm: 0,
+            driveMode: 'eco', program: 'D', gear: 6, rpm: 0, xdriveFrontPct: 0, roadGripMu: 0.94,
             gearbox: Object.assign({}, baseT.gearbox, { gear: 6, ratioText: '1.00:1', shaftRpm: 1920, shaftSource: 'emotor', inputTorqueNm: 245 }),
         });
         r._paintRightPerformance(cv, evT, { vehicleType: 'phev', isEv: true, isCold: false, brakeHeatPct: 12 }, unitsMod.METRIC_PRESET, 75);
-        checkClear('Performance EV/Eco');
+        checkClear('Performance EV/Eco (RWD Grip)');
         let ecoCyanBar = 0;
-        for (let y = 208; y <= 214; y++) {
-            for (let x = 48; x <= 220; x++) {
+        for (let y = 224; y <= 233; y++) {
+            for (let x = 26; x <= 220; x++) {
                 const o = (y * cv.w + x) * 4;
                 if (cv.d[o + 3] > 200 && cv.d[o + 2] > 220 && cv.d[o] < 100) ecoCyanBar++;
             }
         }
-        assert(ecoCyanBar > 400, 'Eco/EV mode torque bar must render cyan fill, got ' + ecoCyanBar);
+        assert(ecoCyanBar > 600, 'Eco/EV mode torque bar must render cyan fill, got ' + ecoCyanBar);
 
-        // Cold Start Warm-Up (icy-blue underline at y=121..122) + ICE turbo pushing hard (Boost + Caliper + Slip)
+        // Non-xDrive without roadGripMu falls back to live Throttle % bar (0% = empty track, 68% = active crimson bar)
+        const rwdNoGrip = Object.assign({}, baseT, { xdriveFrontPct: 0, roadGripMu: null, pedalPct: 0 });
+        r._paintRightPerformance(cv, rwdNoGrip, { vehicleType: 'phev', isEv: false, isCold: false, brakeHeatPct: 14 }, unitsMod.US_PRESET, 75);
+        checkClear('Performance RWD Throttle 0%');
+        let pedLit0 = 0;
+        for (let y = 342; y <= 350; y++) {
+            for (let x = 232; x <= 394; x++) {
+                const o = (y * cv.w + x) * 4;
+                if (cv.d[o + 3] > 200 && cv.d[o] > 200 && cv.d[o + 2] < 100) pedLit0++;
+            }
+        }
+        assert.strictEqual(pedLit0, 0, 'RWD fallback must show empty throttle track at 0% pedal (never static RWD 100% bar), got ' + pedLit0);
+
+        r._paintRightPerformance(cv, Object.assign({}, rwdNoGrip, { pedalPct: 68 }), { vehicleType: 'phev', isEv: false, isCold: false, brakeHeatPct: 14 }, unitsMod.US_PRESET, 75);
+        let pedLit68 = 0;
+        for (let y = 342; y <= 350; y++) {
+            for (let x = 232; x <= 394; x++) {
+                const o = (y * cv.w + x) * 4;
+                if (cv.d[o + 3] > 200 && cv.d[o] > 200 && cv.d[o + 2] < 100) pedLit68++;
+            }
+        }
+        assert(pedLit68 > 400, 'RWD fallback must illuminate live throttle bar at 68% pedal, got ' + pedLit68);
+
+        // Cold Start Warm-Up (icy-blue ceiling in top pocket) + ICE turbo pushing hard (Boost + Caliper + Slip)
         r._paintRightPerformance(cv, Object.assign({}, baseT, { driveMode: 'comfort', oilTempC: 44, gearboxOilC: 36 }),
             { vehicleType: 'ice', isEv: false, isCold: true, coldCeilingRpm: 3500, brakeHeatPct: 4 }, unitsMod.US_PRESET, 75);
         checkClear('Performance Cold Warm-Up');
