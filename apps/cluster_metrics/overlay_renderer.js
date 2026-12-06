@@ -2642,17 +2642,21 @@ class OverlayRenderer {
     }
 
     /**
-     * Right-Wing Frameless Vehicle Health & Tires Use-Case Widget (`'health'`):
-     *   - Combines 4-wheel tire pressure/temperature diagram with frameless pure mechanical vitals
-     *     (12V Aux, HV Pack / Engine Oil, Gearbox Oil) — zero card borders, zero overlap with Efficiency.
+     * Right-Wing Title-Free Full-Scale Vehicle Health & Tires Use-Case Widget (`'health'`):
+     *   - Drops redundant page title to tuck compact `ALL OK` / `CHECK` status into BMW's open top-left
+     *     wing pocket (`x=26, y=93`), expanding the 4-wheel car diagram to `76x192` with `40px` tire
+     *     pressures (`FR` cleanly clear below `40` at `y=148`), `24px` temps, and `36px` bottom vitals.
      */
     _paintRightHealth(cv, t, profile, units) {
         cv.clear(COL.clear);
         const tel = t || {};
         const isPhev = !profile || profile.vehicleType !== 'ice';
-        const midX = 198;
-        const leftX = 44;
-        const rightX = 352;
+        const leftX = 26;
+        const tpRight = 394;
+        const midX = 212;
+        const botLeft = 30;
+        const botRight = 396;
+        const botCx = 213;
         const isBar = units && units.pressUnit === 'bar';
         const pUnit = isBar ? ' bar' : ' psi';
 
@@ -2701,34 +2705,33 @@ class OverlayRenderer {
         }
         const anyCheck = anyTireWarn || v12Crit || v12Warn || gbxHot || oilHot || hvHot;
 
-        paintRadialGlow(cv, midX, 238, 156, anyCheck ? [255, 179, 71] : [56, 178, 246], anyCheck ? 24 : 20);
+        paintWingContrastBackdrop(cv, midX, 260, anyCheck ? [255, 179, 71] : [56, 178, 246], anyCheck ? 24 : 22);
 
-        // Frameless header + status dot (ALL OK / CHECK)
-        drawTextOutline(cv, 'VEHICLE HEALTH', midX - 24, 110, 16, COL.tagGray, { font: 'bold', align: 'center' });
-        cv.circle(midX + 58, 105, 3.8, anyCheck ? [255, 179, 71, 255] : [52, 211, 153, 255]);
-        drawTextOutline(cv, anyCheck ? 'CHECK' : 'ALL OK', midX + 67, 110, 12, anyCheck ? COL.amber : COL.green, { font: 'bold', align: 'left' });
-        cv.fillRect(54, 122, 288, 1, COL.divider);
+        // Compact status badge tucked cleanly into BMW's open top-left pocket under '100'
+        cv.circle(leftX + 6, 86, 5.2, anyCheck ? [255, 179, 71, 255] : [52, 211, 153, 255]);
+        drawTextOutline(cv, anyCheck ? 'CHECK' : 'ALL OK', leftX + 18, 93, 18, anyCheck ? COL.amber : COL.green, { font: 'bold', align: 'left' });
 
-        // 4-Wheel Car Silhouette Diagram (y = 146..288)
-        const carW = 56;
-        const carH = 142;
+        // Enlarged 4-Wheel Car Silhouette Diagram (y = 114..306 = 192px tall, FR strictly clear below '40'!)
+        const carW = 76;
+        const carH = 192;
         const carX = midX - Math.round(carW / 2);
-        const topCarY = 146;
-        cv.roundRect(carX, topCarY, carW, carH, 17, [16, 28, 46, 225]);
-        cv.strokeRoundRect(carX, topCarY, carW, carH, 17, 2, [92, 142, 198, 205]);
-        cv.roundRect(carX + 8, topCarY + 34, carW - 16, 68, 8, [9, 16, 28, 225]);
-        cv.strokeRoundRect(carX + 8, topCarY + 34, carW - 16, 68, 8, 1.5, [76, 122, 174, 160]);
-        cv.fillRect(carX - 8, topCarY + 26, 8, 3, [92, 142, 198, 180]);
-        cv.fillRect(carX + carW, topCarY + 26, 8, 3, [92, 142, 198, 180]);
-        cv.fillRect(carX - 8, topCarY + 110, 8, 3, [92, 142, 198, 180]);
-        cv.fillRect(carX + carW, topCarY + 110, 8, 3, [92, 142, 198, 180]);
+        const topCarY = 114;
+        cv.roundRect(carX, topCarY, carW, carH, 23, [16, 28, 46, 232]);
+        cv.strokeRoundRect(carX, topCarY, carW, carH, 23, 2.2, [96, 148, 206, 215]);
+        cv.roundRect(carX + 11, topCarY + 46, carW - 22, 92, 11, [9, 16, 28, 232]);
+        cv.strokeRoundRect(carX + 11, topCarY + 46, carW - 22, 92, 11, 1.6, [78, 126, 180, 170]);
+        cv.fillRect(carX - 10, topCarY + 36, 10, 4, [96, 148, 206, 190]);
+        cv.fillRect(carX + carW, topCarY + 36, 10, 4, [96, 148, 206, 190]);
+        cv.fillRect(carX - 10, topCarY + 148, 10, 4, [96, 148, 206, 190]);
+        cv.fillRect(carX + carW, topCarY + 148, 10, 4, [96, 148, 206, 190]);
 
         const wheelSpecs = [
-            { key: 'FL', wx: carX - 13, wy: topCarY + 12, tx: leftX, ty: 152, align: 'left' },
-            { key: 'FR', wx: carX + carW + 2, wy: topCarY + 12, tx: rightX, ty: 152, align: 'right' },
-            { key: 'RL', wx: carX - 13, wy: topCarY + 98, tx: leftX, ty: 244, align: 'left' },
-            { key: 'RR', wx: carX + carW + 2, wy: topCarY + 98, tx: rightX, ty: 244, align: 'right' },
+            { key: 'FL', wx: carX - 18, wy: topCarY + 16, tx: leftX, ty: 148, align: 'left' },
+            { key: 'FR', wx: carX + carW + 2, wy: topCarY + 16, tx: tpRight, ty: 148, align: 'right' },
+            { key: 'RL', wx: carX - 18, wy: topCarY + 130, tx: leftX, ty: 252, align: 'left' },
+            { key: 'RR', wx: carX + carW + 2, wy: topCarY + 130, tx: tpRight, ty: 252, align: 'right' },
         ];
+        const maxPressW = (carX - 24) - leftX;
         let anyLive = false;
         for (let i = 0; i < wheelSpecs.length; i++) {
             const ws = wheelSpecs[i];
@@ -2737,25 +2740,26 @@ class OverlayRenderer {
             if (sev !== 'none') anyLive = true;
             const wCol = sev === 'red' ? [239, 68, 68, 255]
                 : (sev === 'amber' ? [255, 179, 71, 255]
-                    : (sev === 'ok' ? [56, 199, 255, 240] : [86, 104, 128, 185]));
+                    : (sev === 'ok' ? [56, 199, 255, 245] : [86, 104, 128, 185]));
             if (sev === 'red' || sev === 'amber') {
-                cv.roundRect(ws.wx - 3, ws.wy - 3, 17, 34, 5, sev === 'red' ? [239, 68, 68, 95] : [255, 179, 71, 95]);
+                cv.roundRect(ws.wx - 4, ws.wy - 4, 24, 52, 6, sev === 'red' ? [239, 68, 68, 95] : [255, 179, 71, 95]);
             }
-            cv.roundRect(ws.wx, ws.wy, 11, 28, 3, wCol);
+            cv.roundRect(ws.wx, ws.wy, 16, 44, 4, wCol);
             const pCol = sev === 'red' ? COL.red : (sev === 'amber' ? COL.amber : COL.white);
             const lblCol = (sev === 'red' || sev === 'amber') ? pCol : COL.tagBlue;
-            drawTextOutline(cv, ws.key, ws.tx, ws.ty, 13, lblCol, { font: 'bold', align: ws.align });
-            drawTextOutline(cv, fmtCornerPress(it && it.pressureBar), ws.tx, ws.ty + 29, 27, pCol, { font: 'num', align: ws.align });
-            drawTextOutline(cv, fmtCornerTemp(it && it.tempC), ws.tx, ws.ty + 52, 18, COL.softBlue, { font: 'bold', align: ws.align });
+            drawTextOutline(cv, ws.key, ws.tx, ws.ty, 18, lblCol, { font: 'bold', align: ws.align });
+            const pFit = fitTextLine(cv, fmtCornerPress(it && it.pressureBar), maxPressW, [40, 36, 32], 'num');
+            drawTextOutline(cv, pFit.text, ws.tx, ws.ty + 40, pFit.size, pCol, { font: 'num', align: ws.align });
+            drawTextOutline(cv, fmtCornerTemp(it && it.tempC), ws.tx, ws.ty + 70, 24, COL.softBlue, { font: 'bold', align: ws.align });
         }
         if (!anyLive) {
-            drawTextOutline(cv, 'Updates once rolling', midX, 308, 13, COL.tagGray, { font: 'label', align: 'center' });
+            drawTextOutline(cv, 'Updates once rolling', midX, 322, 15, COL.tagGray, { font: 'label', align: 'center' });
         }
 
-        // Hairline divider + 3 Frameless Pure Mechanical Vitals Columns (ZERO card borders, ry <= 406 < 428)
-        cv.fillRect(54, 318, 288, 1, COL.divider);
-        cv.fillRect(146, 336, 1, 56, [64, 96, 134, 85]);
-        cv.fillRect(252, 336, 1, 56, [64, 96, 134, 85]);
+        // Hairline divider + 3 Full-Scale Mechanical Vitals Columns matching Media bottom (y <= 450)
+        cv.fillRect(botLeft, 332, botRight - botLeft, 1, COL.divider);
+        cv.fillRect(150, 350, 1, 94, [68, 102, 142, 95]);
+        cv.fillRect(276, 350, 1, 94, [68, 102, 142, 95]);
 
         const v12Main = hasV12 ? (tel.v12.toFixed(1) + ' V') : (hasSoc12 ? (Math.round(tel.soc12) + '%') : '--');
         const v12Sub = hasV12 && hasSoc12
@@ -2807,15 +2811,15 @@ class OverlayRenderer {
             midCol,
             rightCol,
         ];
-        const xs = [54, midX, 342];
+        const xs = [botLeft, botCx, botRight];
         const aligns = ['left', 'center', 'right'];
         for (let i = 0; i < 3; i++) {
             const v = vitals[i];
-            drawTextOutline(cv, v.lbl, xs[i], 342, 12, COL.tagBlue, { font: 'bold', align: aligns[i] });
-            const mFit = fitTextLine(cv, v.main, 86, [23, 20, 18], 'num');
-            drawTextOutline(cv, mFit.text, xs[i], 373, mFit.size, v.col, { font: 'num', align: aligns[i] });
-            const sFit = fitTextLine(cv, v.sub, 86, [14, 13, 12], 'bold');
-            drawTextOutline(cv, sFit.text, xs[i], 396, sFit.size, v.subCol, { font: 'bold', align: aligns[i] });
+            drawTextOutline(cv, v.lbl, xs[i], 362, 17, COL.tagBlue, { font: 'bold', align: aligns[i] });
+            const mFit = fitTextLine(cv, v.main, 116, [36, 32, 28], 'num');
+            drawTextOutline(cv, mFit.text, xs[i], 410, mFit.size, v.col, { font: 'num', align: aligns[i] });
+            const sFit = fitTextLine(cv, v.sub, 116, [20, 18, 16], 'bold');
+            drawTextOutline(cv, sFit.text, xs[i], 445, sFit.size, v.subCol, { font: 'bold', align: aligns[i] });
         }
     }
 
@@ -3346,25 +3350,25 @@ class OverlayRenderer {
     }
 
     /**
-     * Right-Wing Plug-In Charging Widget (auto-opens on charge, BC-cyclable to Media/Trip):
-     *   - Drops all redundant items (progress bar, kW/A speed, current SoC/range, charging target, partial session kWh)
-     *   - Ultra-legible enlarged EST. FINISH clock (`92px` / `104px`) + remaining duration (`32px` / `36px`)
-     *   - Keeps only live non-redundant HV sensors (`HV PACK` V + `BATT TEMP`) below a subtle divider (`ry <= 402`,
-     *     world `y <= 490`, leaving 60px clearance above BMW's stock `19 mi  21 mi` range text at `world y = 550`).
+     * Right-Wing Plug-In Charging Widget (auto-opens on charge, BC-cyclable across widgets):
+     *   - Drops redundant items (progress bar, kW/A speed, current SoC/range, charging target, partial kWh)
+     *   - Compact top-left status tag (`PRECOND` / `LOCKED` / `CHARGING`) + ultra-legible `102px`/`112px`
+     *     EST. FINISH clock + `36px` remaining duration across the full wing width (`x=34..394`).
+     *   - Keeps live non-redundant HV sensors (`HV PACK` V + `BATT TEMP`) strictly `ry <= 416 < 428`
+     *     (leaving full clearance above BMW's charging-screen `20 mi / 100 %` range text at `world y = 550`).
      */
     _paintRightCharging(cv, chg, t, units) {
         cv.clear(COL.clear);
         const c = chg || {};
-        const midX = 206;
-        const leftX = 52;
-        const rightX = 360;
+        const midX = 212;
+        const leftX = 34;
+        const rightX = 394;
 
-        paintRadialGlow(cv, midX, 232, 172, [56, 178, 246], 38);
+        paintWingContrastBackdrop(cv, midX, 232, [56, 178, 246], 38, { maxY: 424 });
         const hdr = c.preconActive
-            ? 'CHARGING  -  PRECOND'
+            ? 'PRECOND'
             : (c.plugLocked ? 'CHARGING  -  LOCKED' : 'CHARGING');
-        drawTextOutline(cv, hdr, midX, 108, 20, COL.cyan, { font: 'bold', align: 'center' });
-        cv.fillRect(62, 122, 288, 2, COL.divider);
+        drawTextOutline(cv, hdr, 26, 94, 18, COL.cyan, { font: 'bold', align: 'left' });
 
         const cards = [];
         if (t && typeof t.hvVolts === 'number' && isFinite(t.hvVolts)) {
@@ -3387,26 +3391,26 @@ class OverlayRenderer {
         const remLabel = c.remainText ? (c.remainText + ' remaining') : 'Plugged in';
 
         if (!cards.length) {
-            drawTextOutline(cv, 'EST. FINISH', midX, 178, 20, COL.tagGray, { font: 'bold', align: 'center' });
-            drawTextOutline(cv, finStr, midX, 280, 104, COL.white, { font: 'num', align: 'center' });
-            drawTextOutline(cv, remLabel, midX, 334, 36, COL.icyBlue, { font: 'bold', align: 'center' });
+            drawTextOutline(cv, 'EST. FINISH', midX, 168, 20, COL.tagGray, { font: 'bold', align: 'center' });
+            drawTextOutline(cv, finStr, midX, 276, 112, COL.white, { font: 'num', align: 'center' });
+            drawTextOutline(cv, remLabel, midX, 332, 38, COL.icyBlue, { font: 'bold', align: 'center' });
             return;
         }
 
-        drawTextOutline(cv, 'EST. FINISH', midX, 156, 18, COL.tagGray, { font: 'bold', align: 'center' });
-        drawTextOutline(cv, finStr, midX, 248, 92, COL.white, { font: 'num', align: 'center' });
-        drawTextOutline(cv, remLabel, midX, 294, 32, COL.icyBlue, { font: 'bold', align: 'center' });
+        drawTextOutline(cv, 'EST. FINISH', midX, 146, 20, COL.tagGray, { font: 'bold', align: 'center' });
+        drawTextOutline(cv, finStr, midX, 244, 102, COL.white, { font: 'num', align: 'center' });
+        drawTextOutline(cv, remLabel, midX, 294, 36, COL.icyBlue, { font: 'bold', align: 'center' });
 
-        cv.fillRect(leftX + 12, 318, rightX - leftX - 24, 1, COL.divider);
+        cv.fillRect(leftX, 322, rightX - leftX, 1, COL.divider);
 
         if (cards.length === 1) {
-            drawTextOutline(cv, cards[0].label, midX, 356, 17, COL.tagBlue, { font: 'bold', align: 'center' });
-            drawTextOutline(cv, cards[0].val, midX, 398, 36, cards[0].col, { font: 'num', align: 'center' });
+            drawTextOutline(cv, cards[0].label, midX, 362, 18, COL.tagBlue, { font: 'bold', align: 'center' });
+            drawTextOutline(cv, cards[0].val, midX, 410, 38, cards[0].col, { font: 'num', align: 'center' });
         } else {
-            drawTextOutline(cv, cards[0].label, leftX, 356, 17, COL.tagBlue, { font: 'bold', align: 'left' });
-            drawTextOutline(cv, cards[0].val, leftX, 398, 34, cards[0].col, { font: 'num', align: 'left' });
-            drawTextOutline(cv, cards[1].label, rightX, 356, 17, COL.tagBlue, { font: 'bold', align: 'right' });
-            drawTextOutline(cv, cards[1].val, rightX, 398, 34, cards[1].col, { font: 'num', align: 'right' });
+            drawTextOutline(cv, cards[0].label, leftX, 362, 18, COL.tagBlue, { font: 'bold', align: 'left' });
+            drawTextOutline(cv, cards[0].val, leftX, 410, 38, cards[0].col, { font: 'num', align: 'left' });
+            drawTextOutline(cv, cards[1].label, rightX, 362, 18, COL.tagBlue, { font: 'bold', align: 'right' });
+            drawTextOutline(cv, cards[1].val, rightX, 410, 38, cards[1].col, { font: 'num', align: 'right' });
         }
     }
 
