@@ -3915,7 +3915,8 @@ function inBox(x, y, box) {
         assert.strictEqual(r.lastSummary.pageDotsIdx, 1);
         assert.strictEqual(r.lastSummary.pageDotsAlpha, 1);
         assert.strictEqual(r.layers.right_dots.visible, true);
-        const nonMediaY = r.layers.right_dots.rect.y;
+        const effDotsX = r.layers.right_dots.rect.x;
+        const effDotsY = r.layers.right_dots.rect.y;
         const maxAlpha = (cv) => {
             let m = 0;
             for (let i = 3; i < cv.d.length; i += 4) if (cv.d[i] > m) m = cv.d[i];
@@ -3948,11 +3949,12 @@ function inBox(x, y, box) {
         r.render(makeModel(4), pSet, 18200);
         assert.strictEqual(r.layers.right_dots.visible, false, 'page indicator must hide after fading on off page');
 
-        // 6. Cycle back to 'media' (bcStep = 5): dots shift down below Media progress bar (strictly > nonMediaY)
+        // 6. Cycle back to 'media' (bcStep = 5): dots MUST stay locked at the exact same (x, y) across every page!
         r.render(makeModel(5), pSet, 19000);
         assert.strictEqual(r.lastSummary.rightWidgetPage, 'media');
         assert.strictEqual(r.layers.right_dots.visible, true);
-        assert(r.layers.right_dots.rect.y > nonMediaY + 35, 'media page dots must sit cleanly below progress bar');
+        assert.strictEqual(r.layers.right_dots.rect.x, effDotsX, 'page dots X must stay locked across media & non-media pages');
+        assert.strictEqual(r.layers.right_dots.rect.y, effDotsY, 'page dots Y must stay locked across media & non-media pages');
     });
 
     /* 32. Customizable Right-Wing Widget Order (Cycle Logic + WIDGET_ORDER RHMI Screen Persistence) */

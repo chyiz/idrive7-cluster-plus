@@ -1419,13 +1419,13 @@ class OverlayRenderer {
             }
 
             // 1f2. Auto-fading iOS-style widget page indicator dots (200x20, z: 16; shown briefly on BC switch)
+            // Locked permanently at Media's anchor (220, 468) so the dots never shift horizontally or vertically when cycling.
             if (pageDotsAlpha > 0 && dotCycle.length > 1) {
-                const isMediaDots = rightWidgetPage === 'media';
                 const rwBaseX = clamp(RIGHT_WIDGET_BASE.x + cx, 1232, 1256);
                 const rwBaseY = clamp(RIGHT_WIDGET_BASE.y + cy, 86, 96);
                 const dotsRect = {
-                    x: rwBaseX + (isMediaDots ? 220 : 198) - Math.round(RIGHT_DOTS_W / 2),
-                    y: rwBaseY + (isMediaDots ? 468 : 419) - Math.round(RIGHT_DOTS_H / 2),
+                    x: rwBaseX + 220 - Math.round(RIGHT_DOTS_W / 2),
+                    y: rwBaseY + 468 - Math.round(RIGHT_DOTS_H / 2),
                     w: RIGHT_DOTS_W,
                     h: RIGHT_DOTS_H,
                 };
