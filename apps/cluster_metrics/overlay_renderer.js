@@ -2894,68 +2894,67 @@ class OverlayRenderer {
     }
 
     /**
-     * Shared compact amber/red top alert pill for right-wing domain alert views
-     * (288px wide at x=54..342, y=92..132 — cleanly inset from BMW's curved right bezel & '40' numeral).
-     * Draws a crisp vector warning triangle icon inline left of the clean alert title (no stray ASCII '!').
+     * Full-width amber/red warning band rendered across the widest belly of the right-wing pocket
+     * (`x=26..398`, `372px` wide, dead-centered on `midX=212`) so long 20+ character alert titles
+     * render large (`25px` -> `19px`) without fighting BMW's narrow upper-right `40` curve.
+     * Draws a crisp inline vector warning triangle icon left of the clean alert title.
      */
     _paintRightAlertBanner(cv, alertObj, opts) {
         const o = opts || {};
-        const midX = 198;
-        const bannerX0 = 54;
-        const bannerW = 288;
+        const midX = 212;
+        const bannerX0 = 26;
+        const bannerW = 372;
+        const baselineY = typeof o.baselineY === 'number' ? o.baselineY : 242;
         const isRed = alertObj && alertObj.severity === 'red';
-        const glowRgb = isRed ? [239, 68, 68] : [255, 179, 71];
-        const bannerFill = isRed ? [88, 16, 22, 232] : [78, 48, 10, 232];
+        const bannerFill = isRed ? [92, 16, 22, 232] : [80, 48, 10, 232];
         const bannerRim = isRed ? [239, 68, 68, 245] : [255, 179, 71, 245];
-        const triStroke = isRed ? [255, 110, 110, 255] : [255, 198, 92, 255];
-        const triFill = isRed ? [145, 24, 32, 245] : [132, 82, 14, 245];
-        const textCol = isRed ? '#ffd6d6' : '#fff0c7';
+        const triStroke = isRed ? [255, 118, 118, 255] : [255, 206, 98, 255];
+        const triFill = isRed ? [168, 24, 34, 250] : [148, 88, 12, 250];
+        const textCol = isRed ? '#ffd6d6' : '#ffefbf';
 
-        paintRadialGlow(cv, midX, 242, 168, glowRgb, 42);
-        cv.roundRect(bannerX0, 92, bannerW, 40, 8, bannerFill);
-        cv.strokeRoundRect(bannerX0, 92, bannerW, 40, 8, 2, bannerRim);
+        const boxY = baselineY - 31;
+        cv.roundRect(bannerX0, boxY, bannerW, 42, 9, bannerFill);
+        cv.strokeRoundRect(bannerX0, boxY, bannerW, 42, 9, 1.8, bannerRim);
 
         const badge = o.badgeTxt ? ('  [' + o.badgeTxt + ']') : '';
         const cleanTitle = String((alertObj && (alertObj.title || alertObj.hudText || alertObj.label)) || 'VEHICLE ALERT')
             .replace(/^!\s*/, '').toUpperCase() + badge;
-        const iconW = 22;
-        const iconGap = 8;
-        const bFit = fitTextLine(cv, cleanTitle, bannerW - 22 - iconW - iconGap, [19, 17, 15, 14], 'bold');
+        const iconW = 26;
+        const iconGap = 10;
+        const bFit = fitTextLine(cv, cleanTitle, bannerW - 24 - iconW - iconGap, [25, 23, 21, 19], 'bold');
         const tw = cv.textWidth(bFit.text, bFit.size, { font: 'bold' });
         const totalW = iconW + iconGap + tw;
-        const startX = Math.max(bannerX0 + 10, Math.round(midX - totalW / 2));
+        const startX = Math.max(bannerX0 + 12, Math.round(midX - totalW / 2));
 
-        // Crisp BMW-style inline warning triangle icon centered vertically at y = 112
+        // Crisp BMW-style inline warning triangle icon centered inside the wide band
         const triCx = startX + Math.round(iconW / 2);
-        const triTop = 102;
-        const triBot = 121;
-        const triHalf = 10;
+        const triTop = baselineY - 22;
+        const triBot = baselineY + 2;
+        const triHalf = 12;
         const triPts = [
             [triCx, triTop],
             [triCx + triHalf, triBot],
             [triCx - triHalf, triBot],
         ];
         cv.convex(triPts, triFill);
-        cv.polyline([triPts[0], triPts[1], triPts[2], triPts[0]], 1.8, triStroke);
-        cv.fillRect(triCx - 1, triTop + 6, 2, 7, textCol);
-        cv.fillRect(triCx - 1, triBot - 4, 2, 2, textCol);
+        cv.polyline([triPts[0], triPts[1], triPts[2], triPts[0]], 2.1, triStroke);
+        cv.fillRect(triCx - 1, triTop + 7, 2, 9, '#fff5e6');
+        cv.fillRect(triCx - 1, triBot - 5, 2, 2, '#fff5e6');
 
-        drawTextOutline(cv, bFit.text, startX + iconW + iconGap, 119, bFit.size, textCol, { font: 'bold', align: 'left' });
+        drawTextOutline(cv, bFit.text, startX + iconW + iconGap, baselineY - 2, bFit.size, textCol, { font: 'bold', align: 'left' });
     }
 
     /**
-     * Right-Wing Tire Pressure & Temperature Widget (`'tpms'`):
-     *   - Dedicated exclusively to 4-wheel tire pressure, temperature, slow-leak & axle imbalance alerts.
-     *   - Never hijacked by Gearbox, Engine Oil, Coolant, HV Battery, 12V, or Brake alerts.
+     * Right-Wing Tire Pressure & Temperature Alert Widget (`'alert:tpms'` / `'tpms'`):
+     *   - Car-on-Top layout matching Vehicle Health's exact car position (`y=104..302`, `40px` PSI)
+     *     so long tire alert titles span the full `372px` lower wing belly (`y=335..377`) centered.
      */
     _paintRightTpmsAlerts(cv, t, alertObj, units, opts) {
         cv.clear(COL.clear);
         const o = opts || {};
-        const midX = 198;
-        const leftX = 42;
-        const rightX = 354;
-        const bannerX0 = 54;
-        const bannerW = 288;
+        const midX = 212;
+        const leftX = 26;
+        const tpRight = 394;
         const isBar = units && units.pressUnit === 'bar';
         const pUnit = isBar ? ' bar' : ' psi';
 
@@ -2996,25 +2995,26 @@ class OverlayRenderer {
         };
 
         const drawTpmsFourWheelBlock = (topCarY, frontRowY, rearRowY, tpMap) => {
-            const carW = 58;
-            const carH = 148;
+            const carW = 76;
+            const carH = 198;
             const carX = midX - Math.round(carW / 2);
 
-            cv.roundRect(carX, topCarY, carW, carH, 18, [16, 28, 46, 225]);
-            cv.strokeRoundRect(carX, topCarY, carW, carH, 18, 2, [92, 142, 198, 205]);
-            cv.roundRect(carX + 9, topCarY + 36, carW - 18, 72, 9, [9, 16, 28, 225]);
-            cv.strokeRoundRect(carX + 9, topCarY + 36, carW - 18, 72, 9, 1.5, [76, 122, 174, 160]);
-            cv.fillRect(carX - 8, topCarY + 27, 8, 3, [92, 142, 198, 180]);
-            cv.fillRect(carX + carW, topCarY + 27, 8, 3, [92, 142, 198, 180]);
-            cv.fillRect(carX - 8, topCarY + 115, 8, 3, [92, 142, 198, 180]);
-            cv.fillRect(carX + carW, topCarY + 115, 8, 3, [92, 142, 198, 180]);
+            cv.roundRect(carX, topCarY, carW, carH, 23, [16, 28, 46, 232]);
+            cv.strokeRoundRect(carX, topCarY, carW, carH, 23, 2.2, [96, 148, 206, 215]);
+            cv.roundRect(carX + 11, topCarY + 47, carW - 22, 95, 11, [9, 16, 28, 232]);
+            cv.strokeRoundRect(carX + 11, topCarY + 47, carW - 22, 95, 11, 1.6, [78, 126, 180, 170]);
+            cv.fillRect(carX - 10, topCarY + 37, 10, 4, [96, 148, 206, 190]);
+            cv.fillRect(carX + carW, topCarY + 37, 10, 4, [96, 148, 206, 190]);
+            cv.fillRect(carX - 10, topCarY + 152, 10, 4, [96, 148, 206, 190]);
+            cv.fillRect(carX + carW, topCarY + 152, 10, 4, [96, 148, 206, 190]);
 
             const wheelSpecs = [
-                { key: 'FL', wx: carX - 13, wy: topCarY + 14, tx: leftX, ty: frontRowY, align: 'left' },
-                { key: 'FR', wx: carX + carW + 2, wy: topCarY + 14, tx: rightX, ty: frontRowY, align: 'right' },
-                { key: 'RL', wx: carX - 13, wy: topCarY + 102, tx: leftX, ty: rearRowY, align: 'left' },
-                { key: 'RR', wx: carX + carW + 2, wy: topCarY + 102, tx: rightX, ty: rearRowY, align: 'right' },
+                { key: 'FL', wx: carX - 18, wy: topCarY + 16, tx: leftX, ty: frontRowY, align: 'left' },
+                { key: 'FR', wx: carX + carW + 2, wy: topCarY + 16, tx: tpRight, ty: frontRowY, align: 'right' },
+                { key: 'RL', wx: carX - 18, wy: topCarY + 134, tx: leftX, ty: rearRowY, align: 'left' },
+                { key: 'RR', wx: carX + carW + 2, wy: topCarY + 134, tx: tpRight, ty: rearRowY, align: 'right' },
             ];
+            const maxPressW = (carX - 24) - leftX;
 
             let anyLive = false;
             for (let i = 0; i < wheelSpecs.length; i++) {
@@ -3025,11 +3025,11 @@ class OverlayRenderer {
 
                 const wCol = sev === 'red' ? [239, 68, 68, 255]
                     : (sev === 'amber' ? [255, 179, 71, 255]
-                        : (sev === 'ok' ? [56, 199, 255, 240] : [86, 104, 128, 185]));
+                        : (sev === 'ok' ? [56, 199, 255, 245] : [86, 104, 128, 185]));
                 if (sev === 'red' || sev === 'amber') {
-                    cv.roundRect(ws.wx - 3, ws.wy - 3, 17, 34, 5, sev === 'red' ? [239, 68, 68, 95] : [255, 179, 71, 95]);
+                    cv.roundRect(ws.wx - 4, ws.wy - 4, 24, 52, 6, sev === 'red' ? [239, 68, 68, 95] : [255, 179, 71, 95]);
                 }
-                cv.roundRect(ws.wx, ws.wy, 11, 28, 3, wCol);
+                cv.roundRect(ws.wx, ws.wy, 16, 44, 4, wCol);
 
                 const isTempOnlyAlert = Boolean(isTireAlert && alertObj.id === 'tpms_temp' && alertObj.corner === ws.key);
                 const pLow = it && typeof it.pressureBar === 'number' && isFinite(it.pressureBar) && it.pressureBar > 0.2 &&
@@ -3042,52 +3042,49 @@ class OverlayRenderer {
                     : COL.softBlue;
                 const lblCol = (sev === 'red' || sev === 'amber') ? (sev === 'red' ? COL.red : COL.amber) : COL.tagBlue;
 
-                drawTextOutline(cv, ws.key, ws.tx, ws.ty, 14, lblCol, { font: 'bold', align: ws.align });
-                drawTextOutline(cv, fmtCornerPress(it && it.pressureBar), ws.tx, ws.ty + 31, 30, pCol, { font: 'num', align: ws.align });
-                drawTextOutline(cv, fmtCornerTemp(it && it.tempC), ws.tx, ws.ty + 56, isTempOnlyAlert ? 22 : 20, tCol, { font: 'bold', align: ws.align });
+                drawTextOutline(cv, ws.key, ws.tx, ws.ty, 18, lblCol, { font: 'bold', align: ws.align });
+                const pFit = fitTextLine(cv, fmtCornerPress(it && it.pressureBar), maxPressW, [40, 36, 32], 'num');
+                drawTextOutline(cv, pFit.text, ws.tx, ws.ty + 40, pFit.size, pCol, { font: 'num', align: ws.align });
+                drawTextOutline(cv, fmtCornerTemp(it && it.tempC), ws.tx, ws.ty + 70, isTempOnlyAlert ? 27 : 24, tCol, { font: 'bold', align: ws.align });
             }
             return anyLive;
         };
 
-        // 1. NORMAL 4-WHEEL TPMS VIEW (no active tire alert)
+        // 1. NORMAL 4-WHEEL TPMS VIEW (fallback if invoked without alert)
         if (!isTireAlert) {
-            paintRadialGlow(cv, midX, 244, 156, [56, 178, 246], 24);
-            drawTextOutline(cv, 'TIRE PRESSURE & TEMP', midX, 114, 18, COL.tagGray, { font: 'bold', align: 'center' });
-            cv.fillRect(bannerX0 + 8, 128, bannerW - 16, 2, COL.divider);
-
+            paintWingContrastBackdrop(cv, midX, 250, [56, 178, 246], 24);
             const tpMap = (t && t.tpms) || {};
-            const anyLive = drawTpmsFourWheelBlock(166, 168, 276, tpMap);
+            const anyLive = drawTpmsFourWheelBlock(114, 148, 252, tpMap);
             if (!anyLive) {
-                drawTextOutline(cv, 'Updates once rolling', midX, 396, 17, COL.tagGray, { font: 'label', align: 'center' });
+                drawTextOutline(cv, 'Updates once rolling', midX, 376, 19, COL.tagGray, { font: 'label', align: 'center' });
             }
             return;
         }
 
-        // 2. TIRE ALERT VIEW (4-wheel diagram + highlighted corner)
-        const aCol = alertObj.severity === 'red' ? COL.red : COL.amber;
-        this._paintRightAlertBanner(cv, alertObj, o);
+        // 2. CAR-ON-TOP TIRE ALERT VIEW (matches Vehicle Health car spot -> full-width 372px warning band below)
+        const isRed = alertObj.severity === 'red';
+        paintWingContrastBackdrop(cv, midX, 250, isRed ? [239, 68, 68] : [255, 179, 71], 42);
         const tpMap = alertObj.previewTpms || (t && t.tpms) || {};
-        drawTpmsFourWheelBlock(154, 156, 260, tpMap);
+        drawTpmsFourWheelBlock(104, 146, 252, tpMap);
+        this._paintRightAlertBanner(cv, alertObj, Object.assign({}, o, { baselineY: 366 }));
         if (alertObj.detail) {
-            const dFit = fitTextLine(cv, alertObj.detail, 326, [20, 18, 16], 'bold');
-            drawTextOutline(cv, dFit.text, midX, 366, dFit.size, aCol, { font: 'bold', align: 'center' });
+            const dFit = fitTextLine(cv, alertObj.detail, 372, [22, 20, 18], 'bold');
+            drawTextOutline(cv, dFit.text, midX, 412, dFit.size, COL.white, { font: 'bold', align: 'center' });
         }
-        drawTextOutline(cv, o.dismissed ? 'Monitoring - HUD dismissed' : 'Press BC to dismiss', midX, 398, 16, COL.tagGray, { font: 'label', align: 'center' });
+        drawTextOutline(cv, o.dismissed ? 'Monitoring - HUD dismissed' : 'Press BC to dismiss', midX, 447, 18, COL.tagGray, { font: 'label', align: 'center' });
     }
 
     /**
-     * Right-Wing Powertrain Thermals Widget (`'thermals'`):
-     *   - Normal view: 2x2 thermal grid (Gearbox, Engine Oil, Coolant, HV Battery / Intake) with live zone bars.
-     *   - Alert view: Dedicated Gearbox / Engine Oil / Coolant / HV Battery / Cold-RPM hero warning + context strip.
+     * Right-Wing Powertrain Thermals Alert Widget (`'alert:thermals'` / `'thermals'`):
+     *   - Alert view: Giant `94px` Hero-on-Top (clear of `60/40`) -> full-width `372px` belly banner
+     *     -> `23px` threshold + `20px` advice -> `32px` 3-column thermal context strip.
      */
     _paintRightThermals(cv, t, profile, alertObj, units, opts) {
         cv.clear(COL.clear);
         const o = opts || {};
-        const midX = 198;
-        const leftX = 48;
-        const rightX = 348;
-        const bannerX0 = 54;
-        const bannerW = 288;
+        const midX = 212;
+        const botLeft = 30;
+        const botRight = 396;
         const isPhev = !profile || profile.vehicleType !== 'ice';
 
         const zoneBar = (x, y, w, val, lo, warn, crit, coldLo) => {
@@ -3098,152 +3095,154 @@ class OverlayRenderer {
                 : (val >= crit ? [239, 68, 68, 255]
                     : (val >= warn ? [255, 179, 71, 255]
                         : (typeof coldLo === 'number' && val <= coldLo ? [96, 165, 250, 255] : [56, 199, 255, 245])));
-            cv.roundRect(x, y, w, 7, 3, [18, 30, 48, 220]);
-            if (frac > 0) cv.roundRect(x, y, Math.max(8, Math.round(w * frac)), 7, 3, barCol);
+            cv.roundRect(x, y, w, 8, 4, [18, 30, 48, 225]);
+            if (frac > 0) cv.roundRect(x, y, Math.max(8, Math.round(w * frac)), 8, 4, barCol);
         };
 
         if (!alertObj) {
-            paintRadialGlow(cv, midX, 244, 152, [56, 178, 246], 22);
-            drawTextOutline(cv, 'POWERTRAIN THERMALS', midX, 114, 18, COL.tagGray, { font: 'bold', align: 'center' });
-            cv.fillRect(bannerX0 + 8, 128, bannerW - 16, 2, COL.divider);
-
+            paintWingContrastBackdrop(cv, midX, 250, [56, 178, 246], 22);
             const drawTile = (tx, ty, tw, th, label, tempC, lo, warn, crit, coldLo) => {
-                cv.roundRect(tx, ty, tw, th, 8, [12, 22, 36, 215]);
-                cv.strokeRoundRect(tx, ty, tw, th, 8, 1.5, [62, 114, 168, 155]);
+                cv.roundRect(tx, ty, tw, th, 9, [12, 22, 36, 220]);
+                cv.strokeRoundRect(tx, ty, tw, th, 9, 1.5, [62, 114, 168, 160]);
                 const valTxt = formatTemp(tempC, units).text;
                 const valCol = (typeof tempC === 'number' && isFinite(tempC))
                     ? (tempC >= crit ? COL.red : (tempC >= warn ? COL.amber : COL.white))
                     : COL.tagGray;
-                drawTextOutline(cv, label, tx + 10, ty + 22, 13, COL.tagBlue, { font: 'bold', align: 'left' });
-                drawTextOutline(cv, valTxt, tx + 10, ty + 54, 27, valCol, { font: 'num', align: 'left' });
-                zoneBar(tx + 10, ty + th - 16, tw - 20, tempC, lo, warn, crit, coldLo);
+                drawTextOutline(cv, label, tx + 12, ty + 26, 16, COL.tagBlue, { font: 'bold', align: 'left' });
+                drawTextOutline(cv, valTxt, tx + 12, ty + 68, 34, valCol, { font: 'num', align: 'left' });
+                zoneBar(tx + 12, ty + th - 18, tw - 24, tempC, lo, warn, crit, coldLo);
             };
 
-            const tw = 142, th = 84, gap = 14;
+            const tw = 174, th = 104, gap = 16;
             const c0 = midX - tw - Math.round(gap / 2);
             const c1 = midX + Math.round(gap / 2);
-            drawTile(c0, 152, tw, th, 'GEARBOX', t && t.gearboxOilC, 20, 105, 115);
-            drawTile(c1, 152, tw, th, 'ENGINE OIL', t && t.oilTempC, 20, 125, 132);
-            drawTile(c0, 250, tw, th, 'COOLANT', t && t.coolantTempC, 20, 108, 114);
+            drawTile(c0, 140, tw, th, 'GEARBOX', t && t.gearboxOilC, 20, 105, 115);
+            drawTile(c1, 140, tw, th, 'ENGINE OIL', t && t.oilTempC, 20, 125, 132);
+            drawTile(c0, 260, tw, th, 'COOLANT', t && t.coolantTempC, 20, 108, 114);
             if (isPhev) {
-                drawTile(c1, 250, tw, th, 'HV BATT', t && t.battTempC, -10, 42, 48, 0);
+                drawTile(c1, 260, tw, th, 'HV BATT', t && t.battTempC, -10, 42, 48, 0);
             } else {
-                drawTile(c1, 250, tw, th, 'INTAKE', t && t.iatC, 0, 55, 70);
+                drawTile(c1, 260, tw, th, 'INTAKE', t && t.iatC, 0, 55, 70);
             }
-            drawTextOutline(cv, 'All temperatures nominal', midX, 386, 17, COL.tagGray, { font: 'label', align: 'center' });
+            drawTextOutline(cv, 'All temperatures nominal', midX, 412, 19, COL.tagGray, { font: 'label', align: 'center' });
             return;
         }
 
         const isRed = alertObj.severity === 'red';
         const aCol = isRed ? COL.red : COL.amber;
-        this._paintRightAlertBanner(cv, alertObj, o);
+        paintWingContrastBackdrop(cv, midX, 240, isRed ? [239, 68, 68] : [255, 179, 71], 46);
 
+        // Hero-on-Top inside narrow upper pocket (auto-clear of '40' at x >= 352)
         const heroTxt = alertObj.heroVal || alertObj.label || '--';
-        const hFit = fitTextLine(cv, heroTxt, 296, [68, 56, 44], 'num');
-        drawTextOutline(cv, hFit.text, midX, 224, hFit.size, aCol, { font: 'num', align: 'center' });
+        const hFit = fitTextLine(cv, heroTxt, 308, [94, 82, 70, 58], 'num');
+        const hw = cv.textWidth(hFit.text, hFit.size, { font: 'num' });
+        const heroCx = Math.min(midX, Math.max(182, Math.round(338 - hw / 2)));
+        drawTextOutline(cv, hFit.text, heroCx, 182, hFit.size, aCol, { font: 'num', align: 'center' });
+
+        // Full-width warning band in the widest middle wing belly
+        this._paintRightAlertBanner(cv, alertObj, Object.assign({}, o, { baselineY: 242 }));
 
         if (alertObj.detail) {
-            const dFit = fitTextLine(cv, alertObj.detail, 318, [20, 18, 16], 'bold');
-            drawTextOutline(cv, dFit.text, midX, 268, dFit.size, COL.white, { font: 'bold', align: 'center' });
+            const dFit = fitTextLine(cv, alertObj.detail, 372, [23, 21, 19], 'bold');
+            drawTextOutline(cv, dFit.text, midX, 286, dFit.size, COL.white, { font: 'bold', align: 'center' });
         }
         if (alertObj.advice) {
-            const advFit = fitTextLine(cv, alertObj.advice, 318, [18, 16, 15], 'label');
-            drawTextOutline(cv, advFit.text, midX, 298, advFit.size, COL.softBlue, { font: 'label', align: 'center' });
+            const advFit = fitTextLine(cv, alertObj.advice, 372, [20, 18, 17], 'label');
+            drawTextOutline(cv, advFit.text, midX, 318, advFit.size, COL.softBlue, { font: 'label', align: 'center' });
         }
 
-        cv.fillRect(leftX + 8, 318, rightX - leftX - 16, 1, COL.divider);
+        cv.fillRect(botLeft, 336, botRight - botLeft, 1, COL.divider);
         const c3 = [
-            { lbl: alertObj.id === 'oil_temp' ? 'GEARBOX' : 'ENG OIL', val: formatTemp(alertObj.id === 'oil_temp' ? (t && t.gearboxOilC) : (t && t.oilTempC), units).text, x: leftX + 6, align: 'left' },
+            { lbl: alertObj.id === 'oil_temp' ? 'GEARBOX' : 'ENG OIL', val: formatTemp(alertObj.id === 'oil_temp' ? (t && t.gearboxOilC) : (t && t.oilTempC), units).text, x: botLeft, align: 'left' },
             { lbl: alertObj.id === 'coolant_temp' ? 'GEARBOX' : 'COOLANT', val: formatTemp(alertObj.id === 'coolant_temp' ? (t && t.gearboxOilC) : (t && t.coolantTempC), units).text, x: midX, align: 'center' },
-            { lbl: isPhev ? (alertObj.id === 'hv_temp' ? 'GEARBOX' : 'HV BATT') : 'INTAKE', val: formatTemp(isPhev ? (alertObj.id === 'hv_temp' ? (t && t.gearboxOilC) : (t && t.battTempC)) : (t && t.iatC), units).text, x: rightX - 6, align: 'right' },
+            { lbl: isPhev ? (alertObj.id === 'hv_temp' ? 'GEARBOX' : 'HV BATT') : 'INTAKE', val: formatTemp(isPhev ? (alertObj.id === 'hv_temp' ? (t && t.gearboxOilC) : (t && t.battTempC)) : (t && t.iatC), units).text, x: botRight, align: 'right' },
         ];
         for (let i = 0; i < c3.length; i++) {
-            drawTextOutline(cv, c3[i].lbl, c3[i].x, 342, 13, COL.tagBlue, { font: 'bold', align: c3[i].align });
-            drawTextOutline(cv, c3[i].val, c3[i].x, 372, 23, COL.white, { font: 'num', align: c3[i].align });
+            drawTextOutline(cv, c3[i].lbl, c3[i].x, 366, 17, COL.tagBlue, { font: 'bold', align: c3[i].align });
+            drawTextOutline(cv, c3[i].val, c3[i].x, 412, 32, COL.white, { font: 'num', align: c3[i].align });
         }
-        drawTextOutline(cv, o.dismissed ? 'Monitoring - HUD dismissed' : 'Press BC to dismiss', midX, 404, 16, COL.tagGray, { font: 'label', align: 'center' });
+        drawTextOutline(cv, o.dismissed ? 'Monitoring - HUD dismissed' : 'Press BC to dismiss', midX, 447, 18, COL.tagGray, { font: 'label', align: 'center' });
     }
 
     /**
-     * Right-Wing Electrical & 12V System Widget (`'electrical'`):
-     *   - Normal view: 12V battery charge bar + voltage, HV Pack voltage (PHEV), and charging status.
-     *   - Alert view: Dedicated 12V low/critical, charging-system drop, or plug-in charging fault hero card.
+     * Right-Wing Electrical & 12V System Alert Widget (`'alert:electrical'` / `'electrical'`):
+     *   - Alert view: Giant `94px` Hero-on-Top -> full-width `372px` belly banner -> `23px` threshold
+     *     + `20px` advice -> synced `36px` 12V / HV diagnostic strip.
      */
     _paintRightElectrical(cv, t, profile, alertObj, units, opts) {
         cv.clear(COL.clear);
         const o = opts || {};
-        const midX = 198;
-        const leftX = 52;
-        const rightX = 344;
-        const bannerX0 = 54;
-        const bannerW = 288;
+        const midX = 212;
+        const botLeft = 30;
+        const botRight = 396;
         const isPhev = !profile || profile.vehicleType !== 'ice';
         const hasV12 = t && typeof t.v12 === 'number' && isFinite(t.v12);
         const hasSoc12 = t && typeof t.soc12 === 'number' && isFinite(t.soc12);
         const hasHvV = t && typeof t.hvVolts === 'number' && isFinite(t.hvVolts);
 
         if (!alertObj) {
-            paintRadialGlow(cv, midX, 244, 152, [56, 178, 246], 22);
-            drawTextOutline(cv, 'ELECTRICAL & 12V', midX, 114, 18, COL.tagGray, { font: 'bold', align: 'center' });
-            cv.fillRect(bannerX0 + 8, 128, bannerW - 16, 2, COL.divider);
-
-            // Primary 12V card with bar
-            const cardX = leftX, cardW = rightX - leftX;
-            cv.roundRect(cardX, 152, cardW, 96, 10, [12, 22, 36, 220]);
-            cv.strokeRoundRect(cardX, 152, cardW, 96, 10, 1.5, [62, 114, 168, 165]);
-            drawTextOutline(cv, '12V BATTERY', cardX + 14, 178, 14, COL.tagBlue, { font: 'bold', align: 'left' });
+            paintWingContrastBackdrop(cv, midX, 250, [56, 178, 246], 22);
+            const cardX = botLeft, cardW = botRight - botLeft;
+            cv.roundRect(cardX, 148, cardW, 114, 10, [12, 22, 36, 225]);
+            cv.strokeRoundRect(cardX, 148, cardW, 114, 10, 1.5, [62, 114, 168, 170]);
+            drawTextOutline(cv, '12V BATTERY', cardX + 16, 178, 17, COL.tagBlue, { font: 'bold', align: 'left' });
             const socStr = hasSoc12 ? (Math.round(t.soc12) + '%') : '--%';
             const vStr = hasV12 ? (t.v12.toFixed(1) + ' V') : '-- V';
             const vCol = (hasV12 && t.v12 < 11.7) || (hasSoc12 && t.soc12 < 40) ? COL.red
                 : ((hasV12 && t.v12 < 12.1) || (hasSoc12 && t.soc12 < 55) ? COL.amber : COL.white);
-            drawTextOutline(cv, socStr, cardX + 14, 218, 34, vCol, { font: 'num', align: 'left' });
-            drawTextOutline(cv, vStr, cardX + cardW - 14, 216, 26, COL.softBlue, { font: 'num', align: 'right' });
+            drawTextOutline(cv, socStr, cardX + 16, 228, 42, vCol, { font: 'num', align: 'left' });
+            drawTextOutline(cv, vStr, cardX + cardW - 16, 226, 32, COL.softBlue, { font: 'num', align: 'right' });
 
             const pct = hasSoc12 ? clamp(t.soc12 / 100, 0.04, 1) : (hasV12 ? clamp((t.v12 - 11.4) / 3.0, 0.04, 1) : 0);
             const barCol = vCol === COL.red ? [239, 68, 68, 255] : (vCol === COL.amber ? [255, 179, 71, 255] : [56, 199, 255, 245]);
-            cv.roundRect(cardX + 14, 231, cardW - 28, 8, 4, [18, 30, 48, 220]);
-            if (pct > 0) cv.roundRect(cardX + 14, 231, Math.max(8, Math.round((cardW - 28) * pct)), 8, 4, barCol);
+            cv.roundRect(cardX + 16, 242, cardW - 32, 9, 4, [18, 30, 48, 225]);
+            if (pct > 0) cv.roundRect(cardX + 16, 242, Math.max(10, Math.round((cardW - 32) * pct)), 9, 4, barCol);
 
-            // Secondary pair below card
             const lLabel = isPhev ? 'HV PACK' : 'ALTERNATOR';
             const lVal = isPhev ? (hasHvV ? (Math.round(t.hvVolts) + ' V') : '-- V') : (hasV12 && t.v12 >= 13.0 ? 'Charging' : (hasV12 ? 'Standby' : '--'));
             const rLabel = '12V SYSTEM';
             const rVal = hasV12 ? (t.v12 >= 13.0 ? 'Charging' : (t.v12 >= 12.2 ? 'Nominal' : 'Low')) : (hasSoc12 ? 'OK' : '--');
             const rCol = rVal === 'Low' ? COL.amber : (rVal === 'Charging' ? COL.cyan : COL.white);
-            drawTextOutline(cv, lLabel, leftX + 6, 290, 14, COL.tagBlue, { font: 'bold', align: 'left' });
-            drawTextOutline(cv, lVal, leftX + 6, 326, 28, COL.white, { font: 'num', align: 'left' });
-            drawTextOutline(cv, rLabel, rightX - 6, 290, 14, COL.tagBlue, { font: 'bold', align: 'right' });
-            drawTextOutline(cv, rVal, rightX - 6, 326, 26, rCol, { font: 'bold', align: 'right' });
+            drawTextOutline(cv, lLabel, botLeft, 314, 17, COL.tagBlue, { font: 'bold', align: 'left' });
+            drawTextOutline(cv, lVal, botLeft, 358, 34, COL.white, { font: 'num', align: 'left' });
+            drawTextOutline(cv, rLabel, botRight, 314, 17, COL.tagBlue, { font: 'bold', align: 'right' });
+            drawTextOutline(cv, rVal, botRight, 358, 32, rCol, { font: 'bold', align: 'right' });
 
-            drawTextOutline(cv, 'Electrical system normal', midX, 386, 17, COL.tagGray, { font: 'label', align: 'center' });
+            drawTextOutline(cv, 'Electrical system normal', midX, 422, 19, COL.tagGray, { font: 'label', align: 'center' });
             return;
         }
 
         const isRed = alertObj.severity === 'red';
         const aCol = isRed ? COL.red : COL.amber;
-        this._paintRightAlertBanner(cv, alertObj, o);
+        paintWingContrastBackdrop(cv, midX, 240, isRed ? [239, 68, 68] : [255, 179, 71], 46);
 
+        // Hero-on-Top inside narrow upper pocket (auto-clear of '40')
         const heroTxt = alertObj.heroVal || alertObj.label || '--';
-        const hFit = fitTextLine(cv, heroTxt, 296, [68, 54, 42], 'num');
-        drawTextOutline(cv, hFit.text, midX, 224, hFit.size, aCol, { font: 'num', align: 'center' });
+        const hFit = fitTextLine(cv, heroTxt, 308, [94, 82, 70, 58], 'num');
+        const hw = cv.textWidth(hFit.text, hFit.size, { font: 'num' });
+        const heroCx = Math.min(midX, Math.max(182, Math.round(338 - hw / 2)));
+        drawTextOutline(cv, hFit.text, heroCx, 182, hFit.size, aCol, { font: 'num', align: 'center' });
+
+        // Full-width warning band in widest middle wing belly
+        this._paintRightAlertBanner(cv, alertObj, Object.assign({}, o, { baselineY: 242 }));
 
         if (alertObj.detail) {
-            const dFit = fitTextLine(cv, alertObj.detail, 318, [20, 18, 16], 'bold');
-            drawTextOutline(cv, dFit.text, midX, 268, dFit.size, COL.white, { font: 'bold', align: 'center' });
+            const dFit = fitTextLine(cv, alertObj.detail, 372, [23, 21, 19], 'bold');
+            drawTextOutline(cv, dFit.text, midX, 286, dFit.size, COL.white, { font: 'bold', align: 'center' });
         }
         if (alertObj.advice) {
-            const advFit = fitTextLine(cv, alertObj.advice, 318, [18, 16, 15], 'label');
-            drawTextOutline(cv, advFit.text, midX, 298, advFit.size, COL.softBlue, { font: 'label', align: 'center' });
+            const advFit = fitTextLine(cv, alertObj.advice, 372, [20, 18, 17], 'label');
+            drawTextOutline(cv, advFit.text, midX, 318, advFit.size, COL.softBlue, { font: 'label', align: 'center' });
         }
 
-        cv.fillRect(leftX + 6, 318, rightX - leftX - 12, 1, COL.divider);
+        cv.fillRect(botLeft, 336, botRight - botLeft, 1, COL.divider);
         if (alertObj.id === 'chg_fault') {
             const hvTxt = hasHvV ? (Math.round(t.hvVolts) + ' V') : '-- V';
             const amps = t && t.charging && typeof t.charging.maxAmps === 'number' ? (Math.round(t.charging.maxAmps) + ' A') : 'Fault';
-            drawTextOutline(cv, 'HV PACK', leftX + 6, 342, 14, COL.tagBlue, { font: 'bold', align: 'left' });
-            drawTextOutline(cv, hvTxt, leftX + 6, 372, 25, COL.white, { font: 'num', align: 'left' });
-            drawTextOutline(cv, 'CHARGER', rightX - 6, 342, 14, COL.tagBlue, { font: 'bold', align: 'right' });
-            drawTextOutline(cv, amps, rightX - 6, 372, 25, aCol, { font: 'bold', align: 'right' });
+            drawTextOutline(cv, 'HV PACK', botLeft, 366, 18, COL.tagBlue, { font: 'bold', align: 'left' });
+            drawTextOutline(cv, hvTxt, botLeft, 412, 36, COL.white, { font: 'num', align: 'left' });
+            drawTextOutline(cv, 'CHARGER', botRight, 366, 18, COL.tagBlue, { font: 'bold', align: 'right' });
+            drawTextOutline(cv, amps, botRight, 412, 36, aCol, { font: 'bold', align: 'right' });
         } else {
             const isPreview = alertObj.seq !== undefined;
             const vFromHero = (alertObj.id === 'v12' || alertObj.id === 'v12_chg') && alertObj.heroVal && (isPreview || !hasV12);
@@ -3252,101 +3251,101 @@ class OverlayRenderer {
             const sTxt = sFromHero ? alertObj.heroVal : (hasSoc12 ? (Math.round(t.soc12) + '%') : '--%');
             const vValCol = (alertObj.id === 'v12' || alertObj.id === 'v12_chg') ? aCol : COL.white;
             const sValCol = alertObj.id === 'soc12' ? aCol : COL.white;
-            drawTextOutline(cv, '12V VOLTS', leftX + 6, 342, 14, COL.tagBlue, { font: 'bold', align: 'left' });
-            drawTextOutline(cv, vTxt, leftX + 6, 372, 25, vValCol, { font: 'num', align: 'left' });
-            drawTextOutline(cv, '12V CHARGE', rightX - 6, 342, 14, COL.tagBlue, { font: 'bold', align: 'right' });
-            drawTextOutline(cv, sTxt, rightX - 6, 372, 25, sValCol, { font: 'num', align: 'right' });
+            drawTextOutline(cv, '12V VOLTS', botLeft, 366, 18, COL.tagBlue, { font: 'bold', align: 'left' });
+            drawTextOutline(cv, vTxt, botLeft, 412, 36, vValCol, { font: 'num', align: 'left' });
+            drawTextOutline(cv, '12V CHARGE', botRight, 366, 18, COL.tagBlue, { font: 'bold', align: 'right' });
+            drawTextOutline(cv, sTxt, botRight, 412, 36, sValCol, { font: 'num', align: 'right' });
         }
-        drawTextOutline(cv, o.dismissed ? 'Monitoring - HUD dismissed' : 'Press BC to dismiss', midX, 404, 16, COL.tagGray, { font: 'label', align: 'center' });
+        drawTextOutline(cv, o.dismissed ? 'Monitoring - HUD dismissed' : 'Press BC to dismiss', midX, 447, 18, COL.tagGray, { font: 'label', align: 'center' });
     }
 
     /**
-     * Right-Wing Downhill Brake Thermal Load Widget (`'brakes'`):
+     * Right-Wing Downhill Brake Thermal Load Alert Widget (`'alert:brakes'` / `'brakes'`):
      *   - 100% locally derived from hydraulic friction braking dissipation (`frictionKw`) + airflow cooling.
-     *   - Normal view: Thermal load bar (`COOL` / `WARM` / `HOT`) + live caliper pressure / decel + outside temp.
-     *   - Alert view: High-visibility downhill brake heat warning with speed & hydraulic brake context.
+     *   - Alert view: Giant `96px` rotor-heat % + scale bar on top -> full-width `372px` belly banner
+     *     -> `23px` threshold + `20px` advice -> `36px` Speed & Brake Force strip.
      */
     _paintRightBrakes(cv, t, profile, alertObj, units, opts) {
         cv.clear(COL.clear);
         const o = opts || {};
-        const midX = 198;
-        const leftX = 52;
-        const rightX = 344;
-        const bannerX0 = 54;
-        const bannerW = 288;
+        const midX = 212;
+        const botLeft = 30;
+        const botRight = 396;
         const heatPct = (profile && typeof profile.brakeHeatPct === 'number' && isFinite(profile.brakeHeatPct))
             ? clamp(Math.round(profile.brakeHeatPct), 0, 100) : 0;
         const hasBar = t && typeof t.brakeBar === 'number' && isFinite(t.brakeBar);
         const hasFg = t && typeof t.frictionG === 'number' && isFinite(t.frictionG);
 
         if (!alertObj) {
-            paintRadialGlow(cv, midX, 244, 152, [56, 178, 246], 22);
-            drawTextOutline(cv, 'BRAKE THERMAL LOAD', midX, 114, 18, COL.tagGray, { font: 'bold', align: 'center' });
-            cv.fillRect(bannerX0 + 8, 128, bannerW - 16, 2, COL.divider);
-
-            const cardX = leftX, cardW = rightX - leftX;
-            cv.roundRect(cardX, 152, cardW, 96, 10, [12, 22, 36, 220]);
-            cv.strokeRoundRect(cardX, 152, cardW, 96, 10, 1.5, [62, 114, 168, 165]);
-            drawTextOutline(cv, 'ROTOR HEAT EST.', cardX + 14, 178, 14, COL.tagBlue, { font: 'bold', align: 'left' });
+            paintWingContrastBackdrop(cv, midX, 250, [56, 178, 246], 22);
+            const cardX = botLeft, cardW = botRight - botLeft;
+            cv.roundRect(cardX, 148, cardW, 114, 10, [12, 22, 36, 225]);
+            cv.strokeRoundRect(cardX, 148, cardW, 114, 10, 1.5, [62, 114, 168, 170]);
+            drawTextOutline(cv, 'ROTOR HEAT EST.', cardX + 16, 178, 17, COL.tagBlue, { font: 'bold', align: 'left' });
             const stateTxt = heatPct >= 85 ? 'HOT' : (heatPct >= 55 ? 'WARM' : 'COOL');
             const stateCol = heatPct >= 85 ? COL.red : (heatPct >= 55 ? COL.amber : COL.green);
-            drawTextOutline(cv, stateTxt, cardX + 14, 218, 32, stateCol, { font: 'bold', align: 'left' });
-            drawTextOutline(cv, heatPct + '%', cardX + cardW - 14, 218, 28, COL.white, { font: 'num', align: 'right' });
+            drawTextOutline(cv, stateTxt, cardX + 16, 228, 38, stateCol, { font: 'bold', align: 'left' });
+            drawTextOutline(cv, heatPct + '%', cardX + cardW - 16, 228, 34, COL.white, { font: 'num', align: 'right' });
 
             const barCol = heatPct >= 85 ? [239, 68, 68, 255] : (heatPct >= 55 ? [255, 179, 71, 255] : [52, 211, 153, 245]);
-            cv.roundRect(cardX + 14, 231, cardW - 28, 8, 4, [18, 30, 48, 220]);
-            if (heatPct > 0) cv.roundRect(cardX + 14, 231, Math.max(8, Math.round((cardW - 28) * (heatPct / 100))), 8, 4, barCol);
+            cv.roundRect(cardX + 16, 242, cardW - 32, 9, 4, [18, 30, 48, 225]);
+            if (heatPct > 0) cv.roundRect(cardX + 16, 242, Math.max(10, Math.round((cardW - 32) * (heatPct / 100))), 9, 4, barCol);
 
             const brkLbl = hasBar ? 'CALIPER' : 'FRICTION';
             const brkVal = hasBar ? (t.brakeBar.toFixed(0) + ' bar') : (hasFg ? (t.frictionG.toFixed(2) + ' g') : '0 bar');
             const ambVal = formatTemp(t && t.ambientC, units).text;
-            drawTextOutline(cv, brkLbl, leftX + 6, 290, 14, COL.tagBlue, { font: 'bold', align: 'left' });
-            drawTextOutline(cv, brkVal, leftX + 6, 326, 28, COL.white, { font: 'num', align: 'left' });
-            drawTextOutline(cv, 'OUTSIDE', rightX - 6, 290, 14, COL.tagBlue, { font: 'bold', align: 'right' });
-            drawTextOutline(cv, ambVal, rightX - 6, 326, 28, COL.white, { font: 'num', align: 'right' });
+            drawTextOutline(cv, brkLbl, botLeft, 314, 17, COL.tagBlue, { font: 'bold', align: 'left' });
+            drawTextOutline(cv, brkVal, botLeft, 358, 34, COL.white, { font: 'num', align: 'left' });
+            drawTextOutline(cv, 'OUTSIDE', botRight, 314, 17, COL.tagBlue, { font: 'bold', align: 'right' });
+            drawTextOutline(cv, ambVal, botRight, 358, 34, COL.white, { font: 'num', align: 'right' });
 
-            drawTextOutline(cv, 'Hydraulic brake heat nominal', midX, 386, 17, COL.tagGray, { font: 'label', align: 'center' });
+            drawTextOutline(cv, 'Hydraulic brake heat nominal', midX, 422, 19, COL.tagGray, { font: 'label', align: 'center' });
             return;
         }
 
         const isRed = alertObj.severity === 'red';
         const aCol = isRed ? COL.red : COL.amber;
-        this._paintRightAlertBanner(cv, alertObj, o);
+        paintWingContrastBackdrop(cv, midX, 240, isRed ? [239, 68, 68] : [255, 179, 71], 46);
 
+        // Giant triggering % + rotor-heat bar in the narrow-safe top pocket
         const rawHero = alertObj.heroVal && /\d/.test(String(alertObj.heroVal)) ? String(alertObj.heroVal) : (heatPct + '%');
         const parsedPctMatch = rawHero.match(/(\d+(?:\.\d+)?)\s*%/);
         const barPct = parsedPctMatch ? clamp(Math.round(Number(parsedPctMatch[1])), 0, 100) : heatPct;
-        const hFit = fitTextLine(cv, rawHero, 296, [68, 56, 44], 'num');
-        drawTextOutline(cv, hFit.text, midX, 218, hFit.size, aCol, { font: 'num', align: 'center' });
+        const hFit = fitTextLine(cv, rawHero, 308, [96, 84, 72, 60], 'num');
+        const hw = cv.textWidth(hFit.text, hFit.size, { font: 'num' });
+        const heroCx = Math.min(midX, Math.max(182, Math.round(338 - hw / 2)));
+        drawTextOutline(cv, hFit.text, heroCx, 170, hFit.size, aCol, { font: 'num', align: 'center' });
 
-        // Visual rotor heat scale bar directly beneath the exact triggering %
-        const hbW = 240;
+        const hbW = 336;
         const hbX = midX - Math.round(hbW / 2);
-        const hbY = 232;
-        cv.roundRect(hbX, hbY, hbW, 7, 3, [20, 32, 48, 225]);
+        const hbY = 186;
+        cv.roundRect(hbX, hbY, hbW, 11, 5, [20, 32, 48, 235]);
         if (barPct > 0) {
             const hbCol = barPct >= 85 ? [239, 68, 68, 255] : [255, 179, 71, 255];
-            cv.roundRect(hbX, hbY, Math.max(10, Math.round(hbW * (barPct / 100))), 7, 3, hbCol);
+            cv.roundRect(hbX, hbY, Math.max(12, Math.round(hbW * (barPct / 100))), 11, 5, hbCol);
         }
+
+        // Full-width warning band across the widest middle wing belly
+        this._paintRightAlertBanner(cv, alertObj, Object.assign({}, o, { baselineY: 246 }));
 
         if (alertObj.detail) {
-            const dFit = fitTextLine(cv, alertObj.detail, 318, [20, 18, 16], 'bold');
-            drawTextOutline(cv, dFit.text, midX, 270, dFit.size, COL.white, { font: 'bold', align: 'center' });
+            const dFit = fitTextLine(cv, alertObj.detail, 372, [23, 21, 19], 'bold');
+            drawTextOutline(cv, dFit.text, midX, 288, dFit.size, COL.white, { font: 'bold', align: 'center' });
         }
         if (alertObj.advice) {
-            const advFit = fitTextLine(cv, alertObj.advice, 318, [18, 16, 15], 'label');
-            drawTextOutline(cv, advFit.text, midX, 299, advFit.size, COL.softBlue, { font: 'label', align: 'center' });
+            const advFit = fitTextLine(cv, alertObj.advice, 372, [20, 18, 17], 'label');
+            drawTextOutline(cv, advFit.text, midX, 318, advFit.size, COL.softBlue, { font: 'label', align: 'center' });
         }
 
-        cv.fillRect(leftX + 6, 318, rightX - leftX - 12, 1, COL.divider);
+        cv.fillRect(botLeft, 336, botRight - botLeft, 1, COL.divider);
         const spd = formatSpeed(t && t.speedKmh, units);
         const spdTxt = spd.value + ' ' + spd.unit;
         const brkTxt = hasBar ? (Math.round(t.brakeBar) + ' bar') : (hasFg && t.frictionG > 0.02 ? (t.frictionG.toFixed(2) + ' g') : 'Heavy');
-        drawTextOutline(cv, 'SPEED', leftX + 6, 342, 14, COL.tagBlue, { font: 'bold', align: 'left' });
-        drawTextOutline(cv, spdTxt, leftX + 6, 372, 24, COL.white, { font: 'num', align: 'left' });
-        drawTextOutline(cv, 'BRAKE FORCE', rightX - 6, 342, 14, COL.tagBlue, { font: 'bold', align: 'right' });
-        drawTextOutline(cv, brkTxt, rightX - 6, 372, 24, aCol, { font: 'bold', align: 'right' });
-        drawTextOutline(cv, o.dismissed ? 'Monitoring - HUD dismissed' : 'Press BC to dismiss', midX, 404, 16, COL.tagGray, { font: 'label', align: 'center' });
+        drawTextOutline(cv, 'SPEED', botLeft, 366, 18, COL.tagBlue, { font: 'bold', align: 'left' });
+        drawTextOutline(cv, spdTxt, botLeft, 412, 36, COL.white, { font: 'num', align: 'left' });
+        drawTextOutline(cv, 'BRAKE FORCE', botRight, 366, 18, COL.tagBlue, { font: 'bold', align: 'right' });
+        drawTextOutline(cv, brkTxt, botRight, 412, 36, aCol, { font: 'num', align: 'right' });
+        drawTextOutline(cv, o.dismissed ? 'Monitoring - HUD dismissed' : 'Press BC to dismiss', midX, 447, 18, COL.tagGray, { font: 'label', align: 'center' });
     }
 
     /**
