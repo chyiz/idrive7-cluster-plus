@@ -4277,6 +4277,78 @@ function inBox(x, y, box) {
         checkClear('Performance ICE At-The-Limit');
     });
 
+    await test('MGU Store on-unit build contract (mgu-repo.json, scripts/mgu_build.py, vendor/deps.lock.json sync & Node 8 kit guard)', () => {
+        const crypto = require('crypto');
+        const cp = require('child_process');
+        const sha256 = (fp) => crypto.createHash('sha256').update(fs.readFileSync(fp)).digest('hex');
+
+        // 1. mgu-repo.json must point to a root-tracked bootstrap script (never inside a git submodule)
+        const repoCfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'mgu-repo.json'), 'utf8'));
+        assert.strictEqual(repoCfg.schema, 1);
+        const buildCfg = repoCfg.apps && repoCfg.apps.build;
+        assert(buildCfg && buildCfg.python === 'scripts/mgu_build.py', 'mgu-repo.json must use scripts/mgu_build.py');
+        assert(fs.existsSync(path.join(ROOT, buildCfg.python)), 'scripts/mgu_build.py must exist in repo');
+        assert.strictEqual(buildCfg.network, true, 'mgu-repo.json must enable network proxy for dep bootstrap');
+        assert(Array.isArray(buildCfg.args) && buildCfg.args.includes('--omit-sdk') && buildCfg.args.includes('{id}'),
+            'mgu-repo.json args must pass --omit-sdk and {id}');
+        assert(Array.isArray(buildCfg.shared) && buildCfg.shared.includes('vendor/deps.lock.json') && buildCfg.shared.includes('LICENSE'),
+            'mgu-repo.json shared must include vendor/deps.lock.json and LICENSE');
+
+        // 2. vendor/deps.lock.json must match submodule HEAD, all locked vendor file hashes, app.json deps, and package-lock.json
+        const lock = JSON.parse(fs.readFileSync(path.join(ROOT, 'vendor', 'deps.lock.json'), 'utf8'));
+        assert.strictEqual(lock.schema, 1);
+        const subHead = cp.execFileSync('git', ['-C', VENDOR, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+        assert.strictEqual(lock.vendor.commit, subHead,
+            'vendor/deps.lock.json commit is stale — run: npm run update-lock');
+        const gitmodules = fs.readFileSync(path.join(ROOT, '.gitmodules'), 'utf8');
+        assert(gitmodules.includes(lock.vendor.repo), 'vendor/deps.lock.json repo must match .gitmodules');
+
+        const lockedVendorFiles = lock.vendor.files || {};
+        assert(Object.keys(lockedVendorFiles).includes('kit/tools/build.py'), 'lock must include kit/tools/build.py');
+        Object.keys(lockedVendorFiles).forEach((rel) => {
+            const abs = path.join(VENDOR, ...rel.split('/'));
+            assert(fs.existsSync(abs), 'locked vendor file missing locally: ' + rel);
+            assert.strictEqual(sha256(abs), lockedVendorFiles[rel],
+                'vendor/deps.lock.json hash mismatch for ' + rel + ' — run: npm run update-lock');
+        });
+
+        const appSpec = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'app.json'), 'utf8'));
+        Object.values(appSpec.vendorFiles || {}).forEach((rel) => {
+            assert(Object.prototype.hasOwnProperty.call(lockedVendorFiles, rel),
+                'app.json vendorFile missing from vendor/deps.lock.json: ' + rel);
+        });
+
+        const pkgLock = JSON.parse(fs.readFileSync(path.join(ROOT, 'package-lock.json'), 'utf8'));
+        Object.values(appSpec.npmFiles || {}).forEach((relMod) => {
+            const parts = relMod.split('/');
+            const pkgName = parts[0].startsWith('@') ? parts[0] + '/' + parts[1] : parts[0];
+            const inner = parts.slice(parts[0].startsWith('@') ? 2 : 1).join('/');
+            const lEntry = lock.npm && lock.npm[pkgName];
+            const pEntry = pkgLock.packages && pkgLock.packages['node_modules/' + pkgName];
+            assert(lEntry && pEntry, 'missing npm lock entry for ' + pkgName);
+            assert.strictEqual(lEntry.version, pEntry.version);
+            assert.strictEqual(lEntry.tarball, pEntry.resolved);
+            assert.strictEqual(lEntry.integrity, pEntry.integrity);
+            const absNpm = path.join(ROOT, 'node_modules', ...pkgName.split('/'), ...inner.split('/'));
+            assert.strictEqual(sha256(absNpm), lEntry.files[inner],
+                'vendor/deps.lock.json npm file hash mismatch for ' + relMod);
+        });
+
+        // 3. Node 8.16.2 regex guard on packaged kit/*.js (no ES2018 \p{...} Unicode property escapes)
+        const kitStage = path.join(ROOT, 'dist', 'cluster_metrics', 'source', 'javascript', 'kit');
+        if (fs.existsSync(kitStage)) {
+            fs.readdirSync(kitStage).filter((f) => f.endsWith('.js')).forEach((f) => {
+                const lines = fs.readFileSync(path.join(kitStage, f), 'utf8').split('\n');
+                lines.forEach((line, idx) => {
+                    const s = line.trim();
+                    if (s.startsWith('//') || s.startsWith('*')) return;
+                    const code = line.split('//')[0];
+                    assert(!/\\[pP]\{/.test(code), 'kit/' + f + ':' + (idx + 1) + ' uses Node 10+ Unicode property escape');
+                });
+            });
+        }
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {
