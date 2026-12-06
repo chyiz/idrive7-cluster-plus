@@ -2563,12 +2563,12 @@ function inBox(x, y, box) {
         r.render(m, settingsObj, 3000);
         assert.strictEqual(r.lastSummary.rightWidgetPage, 'health');
         let belowSafe = 0;
-        for (let y = 428; y < r.layers.right_widget.cv.h; y++) {
+        for (let y = 456; y < r.layers.right_widget.cv.h; y++) {
             for (let x = 0; x < r.layers.right_widget.cv.w; x++) {
                 if (r.layers.right_widget.cv.d[(y * r.layers.right_widget.cv.w + x) * 4 + 3] > 0) belowSafe++;
             }
         }
-        assert.strictEqual(belowSafe, 0, 'frameless Vehicle Health widget must keep ry >= 428 clear');
+        assert.strictEqual(belowSafe, 0, 'frameless Vehicle Health widget must keep ry >= 456 clear above locked page dots');
 
         // Driver is on 'efficiency' (bcStep = 1), then TPMS Low Alert fires -> auto-switches to 'alert:tpms' pin + shows HUD alert!
         m.telemetry.media.bcStep = 1;
