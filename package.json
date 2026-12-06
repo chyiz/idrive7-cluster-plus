@@ -4,7 +4,8 @@
   "private": true,
   "license": "GPL-3.0-only",
   "scripts": {
-    "build": "python3 vendor/cauliflowermossgrape-idrive7-apps/kit/tools/build.py --stub-sdk cluster_metrics",
+    "build": "python3 scripts/mgu_build.py --stub-sdk cluster_metrics",
+    "update-lock": "python3 scripts/mgu_build.py --update-lock",
     "test": "node test/run_tests.js"
   },
   "devDependencies": {

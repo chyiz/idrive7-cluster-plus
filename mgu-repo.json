@@ -9,10 +9,14 @@
       "cluster-render": "0.4.0"
     },
     "build": {
-      "python": "vendor/cauliflowermossgrape-idrive7-apps/kit/tools/build.py",
-      "args": ["{id}"],
-      "sdk": "oap-sdk",
-      "output": "dist/{id}@{version}.tgz"
+      "python": "scripts/mgu_build.py",
+      "args": ["--omit-sdk", "{id}"],
+      "output": "dist/{id}@{version}.tgz",
+      "network": true,
+      "shared": [
+        "vendor/deps.lock.json",
+        "LICENSE"
+      ]
     }
   }
 }

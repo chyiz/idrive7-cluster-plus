@@ -136,7 +136,13 @@ node bench/server.js
 To build a head-unit package without the stub SDK:
 
 ```sh
-python3 vendor/cauliflowermossgrape-idrive7-apps/kit/tools/build.py --omit-sdk cluster_metrics
+python3 scripts/mgu_build.py --omit-sdk cluster_metrics
+```
+
+After updating the `vendor/cauliflowermossgrape-idrive7-apps` submodule or `package-lock.json`, refresh the pinned on-unit build manifest:
+
+```sh
+npm run update-lock
 ```
 
 </details>
