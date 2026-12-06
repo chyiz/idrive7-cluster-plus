@@ -3715,7 +3715,7 @@ function inBox(x, y, box) {
         r.render(model, userDisabled, 11500);
         assert.strictEqual(r.lastSummary.rightWidgetPage, 'alert:thermals', 'temporary alert pin stays reachable via BC while alert is active');
 
-        // 4. Pixel safety check on all 4 core pages + all 4 alert cards: ry >= 428 MUST stay 100% clear!
+        // 4. Pixel safety check on all 4 core pages + all 4 alert cards: ry >= 456 MUST stay 100% clear (above locked dots & Power %)
         const checkSafeBottom = (label) => {
             const cv = r.layers.right_widget.cv;
             let below = 0, lit = 0;
@@ -3723,12 +3723,12 @@ function inBox(x, y, box) {
                 for (let x = 0; x < cv.w; x++) {
                     if (cv.d[(y * cv.w + x) * 4 + 3] > 0) {
                         lit++;
-                        if (y >= 428) below++;
+                        if (y >= 456) below++;
                     }
                 }
             }
             assert(lit > 2000, label + ' must render visible content, got ' + lit);
-            assert.strictEqual(below, 0, label + ' must keep ry >= 428 completely clear, got ' + below);
+            assert.strictEqual(below, 0, label + ' must keep ry >= 456 completely clear, got ' + below);
         };
         checkSafeBottom('thermals alert pin');
         // Clear alert -> temporary pin vanishes cleanly; verify Efficiency, Performance, Vehicle Health!
@@ -3841,13 +3841,13 @@ function inBox(x, y, box) {
             for (let x = 0; x < cv.w; x++) {
                 const o = (y * cv.w + x) * 4;
                 if (cv.d[o + 3] > 0) {
-                    if (y >= 428) evBelow++;
-                    if (y >= 140 && y <= 294 && cv.d[o + 2] > 210 && cv.d[o + 2] > cv.d[o] + 90) evCyan++;
+                    if (y >= 456) evBelow++;
+                    if (y >= 102 && y <= 302 && cv.d[o + 2] > 210 && cv.d[o + 2] > cv.d[o] + 90) evCyan++;
                 }
             }
         }
-        assert(evCyan > 600, 'EV mode (even in Sport driveMode!) must render cyan EV chevron fill, got ' + evCyan);
-        assert.strictEqual(evBelow, 0, 'efficiency widget must keep ry >= 428 completely clear');
+        assert(evCyan > 800, 'EV mode (even in Sport driveMode!) must render cyan EV chevron fill, got ' + evCyan);
+        assert.strictEqual(evBelow, 0, 'efficiency widget must keep ry >= 456 completely clear above locked page dots');
 
         // Switch active powertrain to Gas (profile.isEv=false) with ICE warm-up reason -> silver-white Gas chevron + amber status dot!
         const gasModel = Object.assign({}, evModel, {
@@ -3857,8 +3857,8 @@ function inBox(x, y, box) {
         });
         r.render(gasModel, cSet, 1500);
         let gasCyanInBar = 0, gasSilverInBar = 0;
-        for (let y = 140; y <= 294; y++) {
-            for (let x = 190; x <= 268; x++) {
+        for (let y = 102; y <= 302; y++) {
+            for (let x = 228; x <= 316; x++) {
                 const o = (y * cv.w + x) * 4;
                 if (cv.d[o + 3] > 200) {
                     if (cv.d[o + 2] > cv.d[o] + 80) gasCyanInBar++;
@@ -3866,10 +3866,10 @@ function inBox(x, y, box) {
                 }
             }
         }
-        assert(gasSilverInBar > 600, 'Gas mode must render brushed silver-white fuel chevron fill, got ' + gasSilverInBar);
+        assert(gasSilverInBar > 800, 'Gas mode must render brushed silver-white fuel chevron fill, got ' + gasSilverInBar);
         assert.strictEqual(gasCyanInBar, 0, 'Gas mode chevron bar must not use EV cyan fill');
 
-        // EV regen lights blue charge segment below 0 (y = 299..323)
+        // EV regen lights blue charge segment below 0 (y = 308..340)
         const regenModel = Object.assign({}, evModel, {
             profile: { vehicleType: 'phev', engineOn: false, mode: 'ev_regen', isEv: true, isCold: false, coldCeilingRpm: null, alert: null },
             efficiency: { evKmPerKwh: 19.0, fuelLPer100km: null, isDfco: false },
@@ -3877,13 +3877,13 @@ function inBox(x, y, box) {
         });
         r.render(regenModel, cSet, 2000);
         let regenBlue = 0;
-        for (let y = 299; y <= 323; y++) {
-            for (let x = 150; x <= 250; x++) {
+        for (let y = 308; y <= 340; y++) {
+            for (let x = 165; x <= 270; x++) {
                 const o = (y * cv.w + x) * 4;
                 if (cv.d[o + 3] > 200 && cv.d[o + 2] > 220 && cv.d[o + 2] > cv.d[o] + 100) regenBlue++;
             }
         }
-        assert(regenBlue > 150, 'EV regen must light blue charge pocket below 0, got ' + regenBlue);
+        assert(regenBlue > 200, 'EV regen must light blue charge pocket below 0, got ' + regenBlue);
     });
 
     /* 31. Auto-Fading iOS-Style Right-Wing Widget Page Indicator Dots on BC Switch */

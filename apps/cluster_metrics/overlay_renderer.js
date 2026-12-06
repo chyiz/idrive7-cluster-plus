@@ -353,6 +353,59 @@ function paintRadialGlow(cv, cx, cy, radius, rgb, peakAlpha) {
     }
 }
 
+/**
+ * Soft frameless dark-navy contrast scrim blended with a subtle mode-matched radial glow
+ * strictly clipped within the safe right-wing pocket (never leaking past maxY into page dots
+ * or BMW's Power % / Charging range labels, and staying clear of HOOD & CENTER_MAP).
+ */
+function paintWingContrastBackdrop(cv, cx, cy, glowRgb, glowAlpha, opts) {
+    const o = opts || {};
+    const rx = typeof o.rx === 'number' ? o.rx : 204;
+    const ry = typeof o.ry === 'number' ? o.ry : 196;
+    const scrimMax = typeof o.scrimAlpha === 'number' ? o.scrimAlpha : 146;
+    const glowR = typeof o.glowR === 'number' ? o.glowR : 192;
+    const minX = typeof o.minX === 'number' ? o.minX : 6;
+    const maxX = typeof o.maxX === 'number' ? o.maxX : 420;
+    const minY = typeof o.minY === 'number' ? o.minY : 52;
+    const maxY = typeof o.maxY === 'number' ? o.maxY : 454;
+    const r0 = glowRgb && typeof glowRgb[0] === 'number' ? glowRgb[0] : 56;
+    const g0 = glowRgb && typeof glowRgb[1] === 'number' ? glowRgb[1] : 178;
+    const b0 = glowRgb && typeof glowRgb[2] === 'number' ? glowRgb[2] : 246;
+    const x0 = Math.max(minX, Math.floor(Math.min(cx - rx, cx - glowR)));
+    const x1 = Math.min(Math.min(cv.w - 1, maxX), Math.ceil(Math.max(cx + rx, cx + glowR)));
+    const y0 = Math.max(minY, Math.floor(Math.min(cy - ry, cy - glowR)));
+    const y1 = Math.min(Math.min(cv.h - 1, maxY), Math.ceil(Math.max(cy + ry, cy + glowR)));
+    const invRx = 1 / Math.max(1, rx);
+    const invRy = 1 / Math.max(1, ry);
+    const invGr = 1 / Math.max(1, glowR);
+    const d = cv.d;
+    for (let y = y0; y <= y1; y++) {
+        const sy = (y - cy) * invRy;
+        const sy2 = sy * sy;
+        const gy = (y - cy) * invGr;
+        const gy2 = gy * gy;
+        const rowOff = y * cv.w;
+        // Soft 14px vertical edge fade right before maxY so the scrim never shows a hard bottom seam
+        const botFade = (maxY - y) < 14 ? clamp((maxY - y) / 14, 0, 1) : 1;
+        for (let x = x0; x <= x1; x++) {
+            const sx = (x - cx) * invRx;
+            const s2 = sx * sx + sy2;
+            const da = s2 < 1 ? ((1 - s2) * (1 - s2) * scrimMax * botFade) / 255 : 0;
+            const gx = (x - cx) * invGr;
+            const g2 = gx * gx + gy2;
+            const sa = g2 < 1 ? ((1 - g2) * (1 - g2) * glowAlpha * botFade) / 255 : 0;
+            if (da <= 0.004 && sa <= 0.004) continue;
+            const oa = sa + da * (1 - sa);
+            if (oa <= 0.004) continue;
+            const idx = (rowOff + x) * 4;
+            d[idx] = Math.round((r0 * sa + 6 * da * (1 - sa)) / oa);
+            d[idx + 1] = Math.round((g0 * sa + 11 * da * (1 - sa)) / oa);
+            d[idx + 2] = Math.round((b0 * sa + 19 * da * (1 - sa)) / oa);
+            d[idx + 3] = Math.round(oa * 255);
+        }
+    }
+}
+
 function fillSlantBar(cv, x0, y, w, h, fillW, col) {
     if (fillW <= 0) return;
     const rgba = Array.isArray(col) ? col : [69, 214, 255, 255];
@@ -1970,17 +2023,20 @@ class OverlayRenderer {
     }
 
     /**
-     * Right-Wing Frameless Efficiency Use-Case Widget (`'efficiency'` / `'consumption'`):
-     *   - Powertrain-aware BMW chevron-arc live efficiency gauge synced to BMW Car Status range
-     *     (Since Start / Charge / Refuel / Individual / Factory) with white `Ø` avg pointer and
-     *     below-zero blue recuperation pocket.
-     *   - Frameless hybrid/powertrain status line (Sailing, eDrive Regen Recovery %, or plain-English
-     *     combustion-engine-on reason) + 3 non-redundant Car Status trip columns (eDrive / Coast / Trip
-     *     on PHEV; Coast / Avg Speed / Trip on ICE — zero duplication of stock EV/Total range).
+     * Right-Wing Title-Free Full-Scale Efficiency Use-Case Widget (`'efficiency'` / `'consumption'`):
+     *   - Drops redundant page title to utilize BMW's open upper-left wing pocket (`SINCE CHARGE/START`
+     *     left-aligned at `x=26, y=94`) and full Media height (`y=72..452`, width `x=26..398`).
+     *   - Tall sculpted BMW chevron-arc live efficiency gauge (`200px` main + `32px` below-zero regen)
+     *     paired with giant `74px`/`64px` instantaneous hero and `32px` `Ø` average readout.
+     *   - Frameless hybrid/powertrain status line (`19px`) + 3 full-scale non-redundant trip columns (`32px`).
      */
     _paintRightConsumption(cv, t, eff, profile, units) {
         cv.clear(COL.clear);
-        const midX = 198;
+        const leftX = 26;
+        const botLeft = 30;
+        const botRight = 396;
+        const midX = 212;
+        const botCx = 213;
         const isEv = Boolean(profile && profile.isEv);
         const isPhev = !profile || profile.vehicleType !== 'ice';
         const evMode = (units && units.evEffUnit) || 'mi_kwh';
@@ -2045,32 +2101,32 @@ class OverlayRenderer {
             else { avgNum = 235.214583 / t.avgFuelL100; avgText = avgNum.toFixed(1); }
         }
 
-        // Subtle ambient glow matching active powertrain
-        paintRadialGlow(cv, midX + 8, 232, 156, isEv ? [56, 199, 255] : [165, 190, 220], isEv ? 24 : 16);
+        // Soft frameless contrast scrim + powertrain ambient glow (strictly y <= 454 clear of page dots & Power %)
+        paintWingContrastBackdrop(cv, 210, 260, isEv ? [56, 199, 255] : [172, 198, 228], isEv ? 28 : 18);
 
-        // Header with Car Status range selection (Since Start / Charge / Refuel / Individual / Factory)
+        // Left-aligned Car Status range tag tucked cleanly into BMW's open top-left wing pocket under 100/80
         const rangeLbl = (t && t.bcResetLabel) ? String(t.bcResetLabel) : '';
-        const hdrStr = rangeLbl ? ('EFFICIENCY  -  ' + rangeLbl) : 'EFFICIENCY';
-        const hdrFit = fitTextLine(cv, hdrStr, 296, [16, 15, 14], 'bold');
-        drawTextOutline(cv, hdrFit.text, midX, 110, hdrFit.size, COL.tagGray, { font: 'bold', align: 'center' });
-        cv.fillRect(54, 122, 288, 1, COL.divider);
+        if (rangeLbl) {
+            const rngFit = fitTextLine(cv, rangeLbl, 210, [17, 16, 15], 'bold');
+            drawTextOutline(cv, rngFit.text, leftX, 94, rngFit.size, COL.tagBlue, { font: 'bold', align: 'left' });
+        }
 
-        // 4. BMW Chevron-Arc Vertical Gauge (y = 140..294 main scale, y = 299..323 regen pocket)
-        const yTop = 140;
-        const yBot = 294;
-        const yMid = 217;
-        const yRegTop = 299;
-        const yRegBot = 323;
-        const bandW = 23;
+        // 4. Tall Sculpted BMW Chevron-Arc Vertical Gauge (y = 102..302 main scale, y = 308..340 regen pocket)
+        const yTop = 102;
+        const yBot = 302;
+        const yMid = 202;
+        const yRegTop = 308;
+        const yRegBot = 340;
+        const bandW = 30;
         const outerXAt = (py) => {
-            const u = (py - yMid) / 77;
-            return Math.round(266 - 40 * u * u);
+            const u = (py - yMid) / 100;
+            return Math.round(314 - 56 * u * u);
         };
 
         const fillFrac = (instNum !== null && isFinite(instNum)) ? clamp(instNum / scale.max, 0, 1) : 0;
         const yFill = instNum !== null ? Math.round(yBot - fillFrac * (yBot - yTop)) : (yBot + 1);
         const regenFrac = isRegen
-            ? (hvKw !== null && hvKw < -0.3 ? clamp(Math.abs(hvKw) / 35, 0.35, 1) : 0.72)
+            ? (hvKw !== null && hvKw < -0.3 ? clamp(Math.abs(hvKw) / 35, 0.35, 1) : 0.74)
             : 0;
         const yRegFill = yRegTop + Math.round(regenFrac * (yRegBot - yRegTop));
 
@@ -2085,7 +2141,7 @@ class OverlayRenderer {
             const ox = outerXAt(py);
             const ix = ox - bandW;
             const fRow = (yBot - py) / (yBot - yTop);
-            const isTick = (py > yTop + 2 && py < yBot - 2) && (Math.abs((fRow * 5) - Math.round(fRow * 5)) < 0.018);
+            const isTick = (py > yTop + 2 && py < yBot - 2) && (Math.abs((fRow * 5) - Math.round(fRow * 5)) < 0.016);
             const isLit = instNum !== null && py >= yFill;
             const isCap = instNum !== null && fillFrac > 0.01 && (py === yFill || py === yFill + 1);
 
@@ -2093,29 +2149,29 @@ class OverlayRenderer {
                 const edgeOut = px >= ox - 1;
                 const edgeIn = px === ix;
                 if (edgeOut) {
-                    setPx(px, py, isLit ? 235 : 175, isLit ? 245 : 194, isLit ? 255 : 216, isLit ? 245 : 200);
+                    setPx(px, py, isLit ? 240 : 178, isLit ? 248 : 196, isLit ? 255 : 220, isLit ? 248 : 205);
                 } else if (edgeIn) {
-                    setPx(px, py, 92, 114, 140, 150);
+                    setPx(px, py, 94, 118, 146, 155);
                 } else if (isCap) {
-                    setPx(px, py, isEv ? 210 : 250, isEv ? 248 : 252, 255, 255);
+                    setPx(px, py, isEv ? 215 : 252, isEv ? 250 : 254, 255, 255);
                 } else if (isTick) {
                     setPx(px, py, 10, 18, 28, 225);
                 } else if (isLit) {
                     const depth = (px - ix) / bandW;
                     if (isEv) {
-                        setPx(px, py, Math.round(32 + depth * 36), Math.round(162 + depth * 56), Math.round(230 + depth * 25), 232);
+                        setPx(px, py, Math.round(32 + depth * 38), Math.round(165 + depth * 58), Math.round(234 + depth * 21), 236);
                     } else {
-                        setPx(px, py, Math.round(162 + depth * 58), Math.round(172 + depth * 58), Math.round(186 + depth * 54), 228);
+                        setPx(px, py, Math.round(166 + depth * 58), Math.round(176 + depth * 58), Math.round(190 + depth * 54), 232);
                     }
                 } else {
-                    setPx(px, py, 20, 30, 44, 205);
+                    setPx(px, py, 20, 32, 48, 208);
                 }
             }
         }
         const oxTop = outerXAt(yTop);
-        cv.fillRect(oxTop - bandW - 6, yTop, bandW + 8, 2, [195, 212, 232, 220]);
+        cv.fillRect(oxTop - bandW - 7, yTop, bandW + 9, 2, [202, 218, 238, 225]);
         const oxBot = outerXAt(yBot);
-        cv.fillRect(oxBot - bandW - 6, yBot, bandW + 8, 2, [195, 212, 232, 220]);
+        cv.fillRect(oxBot - bandW - 7, yBot, bandW + 9, 2, [202, 218, 238, 225]);
 
         // Below-zero charge / recuperation pocket
         for (let py = yRegTop; py <= yRegBot; py++) {
@@ -2124,76 +2180,78 @@ class OverlayRenderer {
             const isLit = isRegen && py <= yRegFill;
             for (let px = ix; px <= ox; px++) {
                 if (px >= ox - 1) {
-                    setPx(px, py, isLit ? 85 : 115, isLit ? 215 : 138, isLit ? 255 : 165, isLit ? 245 : 175);
+                    setPx(px, py, isLit ? 85 : 118, isLit ? 218 : 142, isLit ? 255 : 170, isLit ? 248 : 180);
                 } else if (px === ix) {
-                    setPx(px, py, 70, 95, 122, 140);
+                    setPx(px, py, 72, 96, 126, 145);
                 } else if (isLit) {
                     const depth = (px - ix) / bandW;
-                    setPx(px, py, Math.round(26 + depth * 38), Math.round(145 + depth * 68), 255, 238);
+                    setPx(px, py, Math.round(28 + depth * 40), Math.round(148 + depth * 68), 255, 240);
                 } else {
-                    setPx(px, py, 14, 24, 38, 195);
+                    setPx(px, py, 14, 24, 38, 198);
                 }
             }
         }
         const oxRegBot = outerXAt(yRegBot);
-        cv.fillRect(oxRegBot - bandW, yRegBot, bandW + 1, 1, [115, 138, 165, 175]);
+        cv.fillRect(oxRegBot - bandW, yRegBot, bandW + 1, 1, [118, 142, 170, 180]);
 
-        // Vector battery icon [- +] cleanly clear of the regen chevron tip
-        const batX = oxRegBot + 36;
-        const batY = 304;
-        const batCol = isRegen ? [56, 199, 255, 255] : [76, 112, 148, 185];
-        cv.strokeRoundRect(batX, batY + 3, 22, 13, 2, 1.5, batCol);
-        cv.fillRect(batX + 4, batY, 3, 3, batCol);
-        cv.fillRect(batX + 15, batY, 3, 3, batCol);
-        cv.fillRect(batX + 4, batY + 9, 4, 2, batCol);
-        cv.fillRect(batX + 13, batY + 9, 5, 2, batCol);
-        cv.fillRect(batX + 15, batY + 7, 2, 5, batCol);
+        // Enlarged vector battery icon [- +] cleanly clear of the regen chevron tip
+        const batX = oxRegBot + 42;
+        const batY = 316;
+        const batCol = isRegen ? [56, 199, 255, 255] : [86, 124, 162, 195];
+        cv.strokeRoundRect(batX, batY + 4, 28, 16, 2, 1.8, batCol);
+        cv.fillRect(batX + 5, batY, 4, 4, batCol);
+        cv.fillRect(batX + 19, batY, 4, 4, batCol);
+        cv.fillRect(batX + 5, batY + 11, 5, 2, batCol);
+        cv.fillRect(batX + 16, batY + 11, 6, 2, batCol);
+        cv.fillRect(batX + 18, batY + 9, 2, 6, batCol);
 
-        // 5. Average reference white pointer bar + vector Ø symbol + average number
+        // 5. Average reference white pointer bar + vector Ø symbol + 32px average number
         let yAvg = null;
         if (avgNum !== null && isFinite(avgNum)) {
             const avgFrac = clamp(avgNum / scale.max, 0, 1);
             yAvg = Math.round(yBot - avgFrac * (yBot - yTop));
             const oxA = outerXAt(yAvg);
             const ixA = oxA - bandW;
-            cv.fillRect(ixA - 6, yAvg + 2, bandW + 14, 2, [2, 6, 12, 220]);
-            cv.fillRect(ixA - 6, yAvg - 2, bandW + 14, 4, [246, 250, 255, 255]);
+            cv.fillRect(ixA - 7, yAvg + 2, bandW + 16, 2, [2, 6, 12, 225]);
+            cv.fillRect(ixA - 7, yAvg - 2, bandW + 16, 4, [246, 250, 255, 255]);
 
-            const avgLabelY = clamp(yAvg + 7, yTop + 16, yBot + 2);
-            const phiCx = oxA + 15;
-            const phiCy = avgLabelY - 7;
-            cv.arc(phiCx, phiCy, 4.4, 6.0, 0, 360, [230, 238, 248, 245]);
-            cv.line(phiCx - 5.5, phiCy + 5.5, phiCx + 5.5, phiCy - 5.5, 1.5, [230, 238, 248, 245]);
-            drawTextOutline(cv, avgText, phiCx + 10, avgLabelY, 22, COL.white, { font: 'num', align: 'left' });
+            const avgLabelY = clamp(yAvg + 10, yTop + 24, yBot + 4);
+            const phiCx = oxA + 17;
+            const phiCy = avgLabelY - 10;
+            cv.arc(phiCx, phiCy, 5.6, 7.6, 0, 360, [232, 240, 250, 248]);
+            cv.line(phiCx - 7, phiCy + 7, phiCx + 7, phiCy - 7, 1.9, [232, 240, 250, 248]);
+            const avgFit = fitTextLine(cv, avgText, 398 - (phiCx + 13), [32, 28, 24], 'num');
+            drawTextOutline(cv, avgFit.text, phiCx + 13, avgLabelY, avgFit.size, COL.white, { font: 'num', align: 'left' });
         }
 
-        // Scale tick labels
-        drawTextOutline(cv, scale.top, oxTop - bandW - 10, yTop + 6, 15, '#b8c8dc', { font: 'bold', align: 'right' });
-        const midLabelY = (yAvg !== null && Math.abs(yAvg - yMid) < 24)
-            ? (yAvg >= yMid ? (yMid - 16) : (yMid + 24))
-            : (yMid + 5);
-        drawTextOutline(cv, scale.mid, outerXAt(yMid) + 11, midLabelY, 15, '#9cb0c8', { font: 'bold', align: 'left' });
-        drawTextOutline(cv, '0', oxBot + 11, yBot + 4, 15, '#b8c8dc', { font: 'bold', align: 'left' });
+        // Large 19px scale tick labels
+        drawTextOutline(cv, scale.top, oxTop - bandW - 12, yTop + 8, 19, '#c2d2e6', { font: 'bold', align: 'right' });
+        const midLabelY = (yAvg !== null && Math.abs(yAvg - yMid) < 30)
+            ? (yAvg >= yMid ? (yMid - 22) : (yMid + 30))
+            : (yMid + 7);
+        drawTextOutline(cv, scale.mid, outerXAt(yMid) + 14, midLabelY, 19, '#a6bad2', { font: 'bold', align: 'left' });
+        drawTextOutline(cv, '0', oxBot + 14, yBot + 7, 19, '#c2d2e6', { font: 'bold', align: 'left' });
 
-        // 6. Left instantaneous hero readout + unit + active powertrain tag
-        const heroX = 190;
+        // 6. Massive left instantaneous hero readout (74px / 64px) + 24px unit + 18px powertrain tag
+        const heroX = 212;
         const heroCol = isRegen ? COL.cyan : COL.white;
-        const heroSz = instText.length >= 4 ? 42 : 46;
-        drawTextOutline(cv, instText, heroX, 220, heroSz, heroCol, { font: 'num', align: 'right' });
-        drawTextOutline(cv, scale.unit, heroX, 245, scale.unit.length > 6 ? 16 : 18, isEv ? COL.softBlue : '#cbd5e1', { font: 'label', align: 'right' });
+        const heroFit = fitTextLine(cv, instText, 186, instText.length >= 4 ? [64, 56, 48] : [74, 64, 54], 'num');
+        drawTextOutline(cv, heroFit.text, heroX, 206, heroFit.size, heroCol, { font: 'num', align: 'right' });
+        const unitFit = fitTextLine(cv, scale.unit, 186, [24, 21, 19], 'bold');
+        drawTextOutline(cv, unitFit.text, heroX, 244, unitFit.size, isEv ? COL.softBlue : '#d6e0ec', { font: 'bold', align: 'right' });
         const pwrTag = isEv ? (isRegen ? 'EV REGEN' : 'EV DRIVE') : (isDfco ? 'COASTING' : 'GAS ENGINE');
-        drawTextOutline(cv, pwrTag, heroX, 269, 13, isEv ? COL.cyan : '#a8b8cc', { font: 'bold', align: 'right' });
+        drawTextOutline(cv, pwrTag, heroX, 276, 18, isEv ? COL.cyan : '#b6c6d8', { font: 'bold', align: 'right' });
 
-        // 7. Frameless Hybrid / Powertrain Context Status Line (dot + text, ZERO card border)
+        // 7. Frameless Hybrid / Powertrain Context Status Line (19px bold, ZERO card border)
         const stInfo = formatEfficiencyStatus(t, eff, profile, units);
-        const stFit = fitTextLine(cv, stInfo.text, 274, [14, 13, 12], 'bold');
+        const stFit = fitTextLine(cv, stInfo.text, 354, [19, 18, 17, 16], 'bold');
         const stW = cv.textWidth(stFit.text, stFit.size, { font: 'bold' });
-        const dotX = Math.max(54, Math.round(midX - (stW + 14) / 2) + 4);
-        cv.circle(dotX, 343, 3.8, stInfo.dotRgb);
-        drawTextOutline(cv, stFit.text, dotX + 10, 348, stFit.size, stInfo.color, { font: 'bold', align: 'left' });
+        const dotX = Math.max(leftX + 2, Math.round(midX - (stW + 16) / 2) + 5);
+        cv.circle(dotX, 363, 5.0, stInfo.dotRgb);
+        drawTextOutline(cv, stFit.text, dotX + 13, 370, stFit.size, stInfo.color, { font: 'bold', align: 'left' });
 
-        // 8. Hairline + 3 Frameless Non-Redundant Car Status Trip Columns (strictly ry <= 406 < 428)
-        cv.fillRect(54, 360, 288, 1, COL.divider);
+        // 8. Hairline + 3 Full-Scale Non-Redundant Car Status Trip Columns matching Media bottom (y <= 452)
+        cv.fillRect(botLeft, 386, botRight - botLeft, 1, COL.divider);
         const fmtDist = (km) => (typeof km === 'number' && isFinite(km) && km >= 0)
             ? ((km * dScale).toFixed(1) + dUnit) : '--';
         const fmtTime = (mins) => {
@@ -2226,12 +2284,12 @@ class OverlayRenderer {
                 { lbl: 'TRIP', val: tripVal, col: COL.white },
             ];
         }
-        const xs = [54, midX, 342];
+        const xs = [botLeft, botCx, botRight];
         const aligns = ['left', 'center', 'right'];
         for (let i = 0; i < 3; i++) {
-            drawTextOutline(cv, cols[i].lbl, xs[i], 377, 12, COL.tagBlue, { font: 'bold', align: aligns[i] });
-            const vFit = fitTextLine(cv, cols[i].val, 92, [21, 19, 17], 'num');
-            drawTextOutline(cv, vFit.text, xs[i], 403, vFit.size, cols[i].col, { font: 'num', align: aligns[i] });
+            drawTextOutline(cv, cols[i].lbl, xs[i], 412, 17, COL.tagBlue, { font: 'bold', align: aligns[i] });
+            const vFit = fitTextLine(cv, cols[i].val, 118, [32, 28, 25], 'num');
+            drawTextOutline(cv, vFit.text, xs[i], 448, vFit.size, cols[i].col, { font: 'num', align: aligns[i] });
         }
     }
 
