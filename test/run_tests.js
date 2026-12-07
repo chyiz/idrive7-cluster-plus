@@ -4723,6 +4723,99 @@ function inBox(x, y, box) {
         }
     });
 
+    /* 31. Live Backdrop Curve Calibration UI (control point nudge, add/remove, live cluster preview & file save/reload) */
+    await test('Live Backdrop Calibration UI nudges/adds/removes points, renders live contour preview & saves JSON file', async () => {
+        const imgMod = require(path.join(APP_DIR, 'image_decode'));
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-cal-'));
+        const calPath = path.join(tmpDir, 'backdrop_calibration.json');
+        const prevSock = process.env.CLUSTER_METRICS_SOCKET;
+        const prevBench = process.env.CLUSTER_METRICS_BENCH;
+        try {
+            imgMod.resetWingGeometry();
+            const base = imgMod.getWingGeometry();
+            const origOuterLen = base.outer.length;
+            const origOuter0 = base.outer[0].slice();
+
+            // 1. Live renderer preview on right_widget when backdropCal.active is true
+            const r = new OverlayRenderer({ allowPanel: true });
+            const baseModel = {
+                units: unitsMod.US_PRESET,
+                profile: { vehicleType: 'phev', engineOn: false, mode: 'ev_drive', isEv: true, isCold: false, coldCeilingRpm: null, alert: null },
+                efficiency: { instantEff: null, heroText: '---', unit: 'mi/kWh', isEv: true, isDfco: false, isCoasting: false },
+                telemetry: { speedKmh: 0, hvSoc: 50, gear: 0, stage: 'P', program: 'D', driveMode: 'hybrid', media: { active: false, bcStep: 0 } },
+                summary: {},
+                backdropCal: { active: true, curve: 'outer', pointIdx: 0, step: 5, saved: false },
+            };
+            r.render(baseModel, { enabled: true }, Date.now());
+            assert.strictEqual(r.lastSummary.rightWidgetPage, 'backdrop_cal', 'backdropCal.active must switch right_widget to backdrop_cal');
+            const rw = r.layers.right_widget && r.layers.right_widget.cv;
+            assert(rw, 'backdrop_cal must render right_widget canvas');
+            // Verify yellow crosshair ring around point 0 (world 1445, 108 -> local 201, 20)
+            const pxOff = ((origOuter0[0] - 88) * rw.w + (origOuter0[1] - 1244)) * 4;
+            assert(rw.d[pxOff + 3] === 255 && rw.d[pxOff] > 200, 'active control point crosshair must be bright opaque white/yellow');
+
+            // 2. End-to-end BACKDROP_CAL RHMI screen inside hu-stub.js
+            const builtRoot = path.join(ROOT, 'dist', 'cluster_metrics');
+            Object.keys(require.cache).forEach((k) => {
+                if (k.indexOf(builtRoot) === 0) delete require.cache[k];
+            });
+            process.env.CLUSTER_METRICS_SOCKET = path.join(tmpDir, 'nosock.sock');
+            process.env.CLUSTER_METRICS_BENCH = '1';
+            const wait = (ms) => new Promise((res) => setTimeout(res, ms));
+            const hu = headUnit(builtRoot, {
+                live: true, dataDir: tmpDir, log: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} },
+            });
+            try {
+                hu.start();
+                await wait(120);
+                hu.ui.comp('TAB_CLUSTER').emit('action', {});
+                await wait(25);
+                hu.ui.comp('BTN_BACKDROP_CAL').emit('action', {});
+                await wait(25);
+                assert(hu.stack.includes('BACKDROP_CAL'), 'BTN_BACKDROP_CAL must open BACKDROP_CAL screen');
+
+                // Nudge X+5, Y+5 on Outer Right Pt 1
+                hu.ui.comp('CAL_X_PLUS').emit('action', {});
+                hu.ui.comp('CAL_Y_PLUS').emit('action', {});
+                // Add a control point, then remove it
+                hu.ui.comp('CAL_ADD_PT').emit('action', {});
+                hu.ui.comp('CAL_DEL_PT').emit('action', {});
+                // Cycle step size (5 -> 15 -> 1) and switch edge (outer -> top -> inner -> bottom -> outer)
+                hu.ui.comp('CAL_STEP').emit('action', {});
+                hu.ui.comp('CAL_CURVE').emit('action', {});
+                hu.ui.comp('CAL_PT_NEXT').emit('action', {});
+                // Save calibration JSON file into dataDir
+                hu.ui.comp('CAL_SAVE').emit('action', {});
+                await wait(60);
+
+                assert(fs.existsSync(calPath), 'CAL_SAVE must write backdrop_calibration.json to dataDir');
+                const savedJson = JSON.parse(fs.readFileSync(calPath, 'utf8'));
+                assert(Array.isArray(savedJson.WING_OUTER_X) && savedJson.WING_OUTER_X.length === origOuterLen,
+                    'saved WING_OUTER_X must preserve count after add+delete');
+                assert.strictEqual(savedJson.WING_OUTER_X[0][1], origOuter0[1] + 5, 'saved outer point X must reflect +5 nudge');
+                assert.strictEqual(savedJson.WING_OUTER_X[0][0], origOuter0[0] + 5, 'saved outer point Y must reflect +5 nudge');
+
+                // Reload test: reset in memory, then load from file and verify exact coordinates restored
+                imgMod.resetWingGeometry();
+                assert.strictEqual(imgMod.getWingGeometry().isCustom, false);
+                const reloaded = imgMod.loadWingGeometryFile(calPath);
+                assert(reloaded && reloaded.isCustom === true, 'loadWingGeometryFile must restore custom flag');
+                assert.strictEqual(reloaded.outer[0][1], origOuter0[1] + 5, 'reloaded outer X must match saved file');
+
+                // Reset button restores defaults
+                hu.ui.comp('CAL_RESET').emit('action', {});
+            } finally {
+                if (hu.ctx && typeof hu.ctx.stop === 'function') hu.ctx.stop();
+            }
+        } finally {
+            imgMod.resetWingGeometry();
+            if (prevSock !== undefined) process.env.CLUSTER_METRICS_SOCKET = prevSock; else delete process.env.CLUSTER_METRICS_SOCKET;
+            if (prevBench !== undefined) process.env.CLUSTER_METRICS_BENCH = prevBench; else delete process.env.CLUSTER_METRICS_BENCH;
+            try { fs.unlinkSync('/tmp/cluster_metrics_backdrop.json'); } catch (e) {}
+            fs.rmSync(tmpDir, { recursive: true, force: true });
+        }
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {

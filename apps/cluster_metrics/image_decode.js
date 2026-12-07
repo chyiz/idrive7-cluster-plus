@@ -6,6 +6,8 @@
  * Strict ES2017: no optional chaining, no ??.
  */
 
+const fs = require('fs');
+const path = require('path');
 const zlib = require('zlib');
 let JpegMod = null;
 try { JpegMod = require('./jpeg_decoder'); } catch (e) { JpegMod = null; }
@@ -276,6 +278,168 @@ const WING_INNER_X = [
 ];
 const WING_BOTTOM_Y = 599;
 
+function clonePts(arr) {
+    return arr.map((p) => [Math.round(p[0]), Math.round(p[1])]);
+}
+
+function cloneDefaultWingGeometry() {
+    return {
+        top: clonePts(WING_TOP_Y),
+        outer: clonePts(WING_OUTER_X),
+        inner: clonePts(WING_INNER_X),
+        bottomY: WING_BOTTOM_Y,
+    };
+}
+
+function sanitizeCurvePts(raw, minA, maxA, minB, maxB, fallback) {
+    if (!Array.isArray(raw) || raw.length < 2) return clonePts(fallback);
+    const pts = [];
+    for (let i = 0; i < raw.length; i++) {
+        const p = raw[i];
+        if (!Array.isArray(p) || p.length < 2) continue;
+        const a = Number(p[0]);
+        const b = Number(p[1]);
+        if (!isFinite(a) || !isFinite(b)) continue;
+        pts.push([
+            Math.max(minA, Math.min(maxA, Math.round(a))),
+            Math.max(minB, Math.min(maxB, Math.round(b))),
+        ]);
+    }
+    if (pts.length < 2) return clonePts(fallback);
+    pts.sort((u, v) => u[0] - v[0]);
+    // Ensure strictly increasing primary coordinate so piecewise linear interpolation never divides by zero
+    for (let i = 1; i < pts.length; i++) {
+        if (pts[i][0] <= pts[i - 1][0]) {
+            pts[i][0] = Math.min(maxA, pts[i - 1][0] + 1);
+        }
+    }
+    return pts;
+}
+
+function normalizeWingGeometry(raw) {
+    const r = (raw && typeof raw === 'object') ? raw : {};
+    const topSrc = r.top || r.WING_TOP_Y;
+    const outerSrc = r.outer || r.WING_OUTER_X;
+    const innerSrc = r.inner || r.WING_INNER_X;
+    const botRaw = r.bottomY !== undefined ? r.bottomY : r.WING_BOTTOM_Y;
+    const botNum = Number(botRaw);
+    const bottomY = (isFinite(botNum) && botNum >= 520 && botNum <= 650) ? Math.round(botNum) : WING_BOTTOM_Y;
+    return {
+        top: sanitizeCurvePts(topSrc, 1220, 1795, 76, 460, WING_TOP_Y),
+        outer: sanitizeCurvePts(outerSrc, 80, 650, 1240, 1795, WING_OUTER_X),
+        inner: sanitizeCurvePts(innerSrc, 76, 650, 1220, 1760, WING_INNER_X),
+        bottomY,
+    };
+}
+
+let activeWingGeom = cloneDefaultWingGeometry();
+let wingGeomRev = 1;
+let wingGeomIsCustom = false;
+
+function getWingGeometry() {
+    return {
+        top: clonePts(activeWingGeom.top),
+        outer: clonePts(activeWingGeom.outer),
+        inner: clonePts(activeWingGeom.inner),
+        bottomY: activeWingGeom.bottomY,
+        rev: wingGeomRev,
+        isCustom: wingGeomIsCustom,
+    };
+}
+
+function setWingGeometry(raw, isCustomFlag) {
+    activeWingGeom = normalizeWingGeometry(raw);
+    wingGeomRev++;
+    wingGeomIsCustom = isCustomFlag !== false;
+    return getWingGeometry();
+}
+
+function resetWingGeometry() {
+    activeWingGeom = cloneDefaultWingGeometry();
+    wingGeomRev++;
+    wingGeomIsCustom = false;
+    return getWingGeometry();
+}
+
+function serializeWingGeometry(geom) {
+    const g = geom ? normalizeWingGeometry(geom) : activeWingGeom;
+    return {
+        version: 1,
+        savedAt: new Date().toISOString(),
+        WING_TOP_Y: clonePts(g.top),
+        WING_OUTER_X: clonePts(g.outer),
+        WING_INNER_X: clonePts(g.inner),
+        WING_BOTTOM_Y: g.bottomY,
+    };
+}
+
+function loadWingGeometryFile(filePath) {
+    if (!filePath || typeof filePath !== 'string') return null;
+    try {
+        if (!fs.existsSync(filePath)) return null;
+        const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+        return setWingGeometry(parsed, true);
+    } catch (e) {
+        return null;
+    }
+}
+
+function saveWingGeometryFile(filePath, mirrorPath) {
+    const payload = JSON.stringify(serializeWingGeometry(activeWingGeom), null, 2) + '\n';
+    const saved = [];
+    const targets = [filePath, mirrorPath].filter((p) => typeof p === 'string' && p.length > 0);
+    for (let i = 0; i < targets.length; i++) {
+        const tgt = targets[i];
+        try {
+            const dir = path.dirname(tgt);
+            if (dir && !fs.existsSync(dir)) fs.mkdirSync(dir);
+            fs.writeFileSync(tgt, payload, 'utf8');
+            saved.push(tgt);
+        } catch (e) { /* best-effort mirror */ }
+    }
+    return { ok: saved.length > 0, paths: saved };
+}
+
+function paintWingMaskPreview(cv, ox, oy, fillRgba) {
+    const g = activeWingGeom;
+    const x0 = typeof ox === 'number' ? ox : 1244;
+    const y0 = typeof oy === 'number' ? oy : 88;
+    const col = Array.isArray(fillRgba) ? fillRgba : [56, 189, 248, 108];
+    const r = col[0], gr = col[1], b = col[2], peakA = col[3] !== undefined ? col[3] : 108;
+    const minY = Math.min(g.top[0][1], g.inner[0][1], g.outer[0][1]);
+    const botY = g.bottomY;
+    const out = cv.d;
+    const cw = cv.w;
+    const ch = cv.h;
+
+    for (let y = 0; y < ch; y++) {
+        const wy = y0 + y;
+        if (wy < minY || wy > botY) continue;
+        const botAa = smoothstep(botY, botY - 3, wy);
+        const innerX = pwl(g.inner, wy);
+        const outerX = pwl(g.outer, wy);
+        const innerFadeLo = innerX - 1.5;
+        const innerFadeHi = innerX + 2.0;
+        const rowOut = y * cw;
+        for (let x = 0; x < cw; x++) {
+            const wx = x0 + x;
+            if (wx < innerFadeLo || wx > outerX) continue;
+            const topY = pwl(g.top, wx);
+            if (wy < topY) continue;
+            const topAa = smoothstep(topY, topY + 3, wy);
+            const rightAa = smoothstep(outerX, outerX - 3, wx);
+            const innerFade = smoothstep(innerFadeLo, innerFadeHi, wx);
+            const mask = topAa * botAa * rightAa * innerFade;
+            if (mask <= 0.005) continue;
+            const oo = (rowOut + x) * 4;
+            out[oo] = r;
+            out[oo + 1] = gr;
+            out[oo + 2] = b;
+            out[oo + 3] = Math.min(255, Math.round(peakA * mask));
+        }
+    }
+}
+
 /**
  * Full-wing gauge-edge translucent album-art backdrop matching BMW's stock Media widget:
  *   - 1-pass smoothed zoomed artwork extends cleanly to the top, outer-right & bottom gauge edges
@@ -285,12 +449,13 @@ const WING_BOTTOM_Y = 599;
  */
 function buildStockBackdrop(cover, cw, ch, opts) {
     if (!cover || !cover.d || !cover.w || !cover.h) return null;
+    const g = activeWingGeom;
     const o = opts || {};
     const ox = typeof o.ox === 'number' ? o.ox : 1244;
     const oy = typeof o.oy === 'number' ? o.oy : 88;
     const vx = typeof o.vx === 'number' ? o.vx : 220; // foreground cover & text local center (world 1464)
     const vy = typeof o.vy === 'number' ? o.vy : 252; // foreground local vertical center
-    const cacheKey = [cw, ch, ox, oy, vx, vy].join(':');
+    const cacheKey = [cw, ch, ox, oy, vx, vy, wingGeomRev].join(':');
     if (cover._backdrop && cover._backdropKey === cacheKey) return cover._backdrop;
 
     const s = cover.w;
@@ -307,19 +472,19 @@ function buildStockBackdrop(cover, cw, ch, opts) {
             const xm = x > 0 ? x - 1 : 0;
             const xp = x + 1 < s ? x + 1 : s - 1;
             const cols = [xm, x, xp];
-            let r = 0, g = 0, b = 0;
+            let r = 0, gr = 0, b = 0;
             for (let ry = 0; ry < 3; ry++) {
                 const rowOff = rows[ry] * s;
                 for (let cx0 = 0; cx0 < 3; cx0++) {
                     const so = (rowOff + cols[cx0]) * 4;
                     r += srcRgba[so];
-                    g += srcRgba[so + 1];
+                    gr += srcRgba[so + 1];
                     b += srcRgba[so + 2];
                 }
             }
             const dstOff = (y * s + x) * 3;
             blurred[dstOff] = Math.round(r / 9);
-            blurred[dstOff + 1] = Math.round(g / 9);
+            blurred[dstOff + 1] = Math.round(gr / 9);
             blurred[dstOff + 2] = Math.round(b / 9);
         }
     }
@@ -335,16 +500,18 @@ function buildStockBackdrop(cover, cw, ch, opts) {
     const peakArtAlpha = 98;
     const rxVig = 124;
     const ryVig = 148;
+    const minY = Math.min(g.top[0][1], g.inner[0][1], g.outer[0][1]);
+    const botY = g.bottomY;
 
     for (let y = 0; y < ch; y++) {
         const wy = oy + y;
         const rowOut = y * cw;
         const vdy = (y - vy) / ryVig;
 
-        const inYBand = wy >= 92 && wy <= WING_BOTTOM_Y;
-        const botAa = inYBand ? smoothstep(WING_BOTTOM_Y, WING_BOTTOM_Y - 3, wy) : 0;
-        const innerX = inYBand ? pwl(WING_INNER_X, wy) : 9999;
-        const outerX = inYBand ? pwl(WING_OUTER_X, wy) : -1;
+        const inYBand = wy >= minY && wy <= botY;
+        const botAa = inYBand ? smoothstep(botY, botY - 3, wy) : 0;
+        const innerX = inYBand ? pwl(g.inner, wy) : 9999;
+        const outerX = inYBand ? pwl(g.outer, wy) : -1;
         const innerFadeLo = innerX - 1.5;
         const innerFadeHi = innerX + 2.0;
 
@@ -353,7 +520,7 @@ function buildStockBackdrop(cover, cw, ch, opts) {
 
             let artR = 0, artG = 0, artB = 0, artA = 0;
             if (inYBand && wx >= innerFadeLo && wx <= outerX) {
-                const topY = pwl(WING_TOP_Y, wx);
+                const topY = pwl(g.top, wx);
                 if (wy >= topY) {
                     const topAa = smoothstep(topY, topY + 3, wy);
                     const rightAa = smoothstep(outerX, outerX - 3, wx);
@@ -424,6 +591,15 @@ module.exports = {
     WING_OUTER_X,
     WING_INNER_X,
     WING_BOTTOM_Y,
+    cloneDefaultWingGeometry,
+    normalizeWingGeometry,
+    getWingGeometry,
+    setWingGeometry,
+    resetWingGeometry,
+    serializeWingGeometry,
+    loadWingGeometryFile,
+    saveWingGeometryFile,
+    paintWingMaskPreview,
     imageSize,
     decodeImage,
     shrinkSquare,

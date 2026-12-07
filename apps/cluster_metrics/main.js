@@ -9,6 +9,7 @@
  * Strict Node 8.16.2 (ES2017): no optional chaining, no ??, no dependencies.
  */
 
+const path = require('path');
 const mgu = require('./kit/mgu');
 const fontsMod = require('./kit/fonts');
 const { installStockBmwFonts, getFontStatus } = require('./bmw_font');
@@ -16,8 +17,25 @@ const { SignalHub } = require('./signals');
 const { EfficiencyTracker } = require('./efficiency');
 const { VehicleProfile } = require('./vehicle_profile');
 const { OverlayRenderer } = require('./overlay_renderer');
+const {
+    getWingGeometry,
+    setWingGeometry,
+    resetWingGeometry,
+    loadWingGeometryFile,
+    saveWingGeometryFile,
+} = require('./image_decode');
 const { formatTemp, formatSpeed } = require('./units');
 const { DEFAULT_WIDGET_ORDER, WIDGET_META, normalizeWidgetOrder, moveWidgetInOrder, isWidgetEnabled } = require('./media_tracker');
+
+const CAL_CURVES = ['outer', 'top', 'inner', 'bottom'];
+const CAL_CURVE_LABELS = {
+    top: 'Top Edge',
+    outer: 'Outer Right',
+    inner: 'Inner Left',
+    bottom: 'Bottom Edge',
+};
+const CAL_STEPS = [1, 2, 5, 15];
+const CAL_MIRROR_PATH = '/tmp/cluster_metrics_backdrop.json';
 
 function asciiOnly(str) {
     return String(str || '').replace(/\u00B0/g, ' ').replace(/[^\x20-\x7e]/g, '');
@@ -178,6 +196,11 @@ function buildPreviewAlertByKey(key, units, seq, liveTpms) {
 function createBackgroundRuntime(bg) {
     const { settings, log, dataDir } = bg;
     installStockBmwFonts(fontsMod, { cacheDir: dataDir, log });
+    const calFilePath = dataDir ? path.join(dataDir, 'backdrop_calibration.json') : CAL_MIRROR_PATH;
+    const loadedCal = loadWingGeometryFile(calFilePath);
+    if (loadedCal && log && typeof log.info === 'function') {
+        log.info('Loaded custom backdrop calibration from ' + calFilePath);
+    }
 
     // Migrate legacy v0.6/v0.7.0 rightWidgetMode dropdown into widgetMedia + widgetTrip checkboxes once
     if (settings.values && settings.values.rightWidgetMode !== undefined) {
@@ -223,6 +246,15 @@ function createBackgroundRuntime(bg) {
         profileEval,
         renderer,
         diagVisible: false,
+        calFilePath,
+        backdropCal: {
+            active: false,
+            curve: 'outer',
+            pointIdx: 0,
+            step: 5,
+            saved: Boolean(loadedCal),
+            savedPath: loadedCal ? calFilePath : '',
+        },
         alertPreviewKey: null,
         alertPreviewSeq: 0,
         alertPreviewUntilMs: 0,
@@ -262,7 +294,7 @@ function createBackgroundRuntime(bg) {
                 state.alertPreviewKey = null;
                 state.alertPreviewUntilMs = 0;
             }
-            return { telemetry, units, profile, efficiency, previewAlert, alertPreviewRemSec };
+            return { telemetry, units, profile, efficiency, previewAlert, alertPreviewRemSec, backdropCal: state.backdropCal };
         },
         tick(nowMs, forceUi) {
             const now = typeof nowMs === 'number' ? nowMs : Date.now();
@@ -339,6 +371,7 @@ mgu.run({
         let clusterVisible = false;
         let widgetOrderVisible = false;
         let widgetOrderSelected = -1;
+        let backdropCalVisible = false;
         let alertsVisible = false;
         let diagVisible = false;
         let lastProbeActive = false;
@@ -368,6 +401,7 @@ mgu.run({
                 'SET_WIDGETHEALTH',
                 'WIDGET_CHARGING',
                 'BTN_WIDGET_ORDER',
+                'BTN_BACKDROP_CAL',
                 'SET_CABINTEMPDISPLAY',
                 'SET_HVSOCGAUGE',
                 'SET_GAUGECALGRID',
@@ -426,6 +460,106 @@ mgu.run({
                 else row2 = on ? 'Enabled in BC cycle - tap to select' : 'Disabled in Cluster - tap to select';
                 setTwoRow('WO_SLOT_' + i, row1, row2);
             }
+        }
+
+        function getCalPointWorld(wg, curve, idx) {
+            if (curve === 'top') {
+                const p = wg.top[Math.max(0, Math.min(wg.top.length - 1, idx))];
+                return p ? { x: p[0], y: p[1], count: wg.top.length } : { x: 1246, y: 92, count: 0 };
+            }
+            if (curve === 'outer') {
+                const p = wg.outer[Math.max(0, Math.min(wg.outer.length - 1, idx))];
+                return p ? { x: p[1], y: p[0], count: wg.outer.length } : { x: 1445, y: 108, count: 0 };
+            }
+            if (curve === 'inner') {
+                const p = wg.inner[Math.max(0, Math.min(wg.inner.length - 1, idx))];
+                return p ? { x: p[1], y: p[0], count: wg.inner.length } : { x: 1246, y: 92, count: 0 };
+            }
+            return { x: 1500, y: wg.bottomY, count: 1 };
+        }
+
+        function syncBackdropCalUi() {
+            const cal = runtime.backdropCal;
+            const wg = getWingGeometry();
+            const c = cal.curve || 'outer';
+            const pt = getCalPointWorld(wg, c, cal.pointIdx);
+            if (cal.pointIdx >= pt.count) cal.pointIdx = Math.max(0, pt.count - 1);
+            const curLabel = CAL_CURVE_LABELS[c] || 'Outer Right';
+            const step = cal.step || 5;
+            const isBottom = c === 'bottom';
+
+            setTwoRow(
+                'BTN_BACKDROP_CAL',
+                'Backdrop curve calibration',
+                wg.isCustom ? 'Custom curve active (tap to adjust)' : 'Default curve (tap to adjust live)'
+            );
+            setTwoRow(
+                'CAL_STATUS',
+                curLabel + (isBottom ? '' : ('  Point ' + (cal.pointIdx + 1) + '/' + pt.count)) + '  |  Step ' + step + ' px',
+                (isBottom ? ('Bottom Y: ' + pt.y) : ('X: ' + pt.x + '   Y: ' + pt.y)) + (cal.saved ? '   [Saved]' : '   [Unsaved]')
+            );
+            ui.text('CAL_X_MINUS', 'Move Left (X -' + step + ')');
+            ui.text('CAL_X_PLUS', 'Move Right (X +' + step + ')');
+            ui.text('CAL_Y_MINUS', 'Move Up (Y -' + step + ')');
+            ui.text('CAL_Y_PLUS', 'Move Down (Y +' + step + ')');
+            ui.text('CAL_STEP', 'Step Size: ' + step + ' px (1 / 2 / 5 / 15)');
+            ui.text('CAL_CURVE', 'Active Edge: ' + curLabel + ' (tap to switch)');
+            ui.enabled('CAL_X_MINUS', !isBottom);
+            ui.enabled('CAL_X_PLUS', !isBottom);
+            ui.enabled('CAL_PT_PREV', !isBottom && pt.count > 1);
+            ui.enabled('CAL_PT_NEXT', !isBottom && pt.count > 1);
+            ui.enabled('CAL_ADD_PT', !isBottom && pt.count < 40);
+            ui.enabled('CAL_DEL_PT', !isBottom && pt.count > 2);
+            setTwoRow(
+                'CAL_FILE_INFO',
+                cal.saved ? 'Calibration file saved' : 'Calibration file (not yet saved)',
+                cal.savedPath || runtime.calFilePath || CAL_MIRROR_PATH
+            );
+        }
+
+        function nudgeBackdropPoint(dx, dy) {
+            const cal = runtime.backdropCal;
+            const wg = getWingGeometry();
+            const c = cal.curve || 'outer';
+            if (c === 'bottom') {
+                wg.bottomY = Math.max(520, Math.min(650, wg.bottomY + dy));
+            } else if (c === 'top') {
+                const i = Math.max(0, Math.min(wg.top.length - 1, cal.pointIdx));
+                const nextX = Math.max(1220, Math.min(1795, wg.top[i][0] + dx));
+                const nextY = Math.max(76, Math.min(460, wg.top[i][1] + dy));
+                wg.top[i] = [nextX, nextY];
+                const updated = setWingGeometry(wg, true);
+                let found = i;
+                for (let k = 0; k < updated.top.length; k++) {
+                    if (updated.top[k][0] === nextX && updated.top[k][1] === nextY) { found = k; break; }
+                }
+                cal.pointIdx = found;
+                cal.saved = false;
+                syncBackdropCalUi();
+                tick(Date.now(), true);
+                return;
+            } else if (c === 'outer' || c === 'inner') {
+                const arr = wg[c];
+                const i = Math.max(0, Math.min(arr.length - 1, cal.pointIdx));
+                const nextY = Math.max(76, Math.min(650, arr[i][0] + dy));
+                const nextX = Math.max(1220, Math.min(1795, arr[i][1] + dx));
+                arr[i] = [nextY, nextX];
+                const updated = setWingGeometry(wg, true);
+                const uArr = updated[c];
+                let found = i;
+                for (let k = 0; k < uArr.length; k++) {
+                    if (uArr[k][0] === nextY && uArr[k][1] === nextX) { found = k; break; }
+                }
+                cal.pointIdx = found;
+                cal.saved = false;
+                syncBackdropCalUi();
+                tick(Date.now(), true);
+                return;
+            }
+            setWingGeometry(wg, true);
+            cal.saved = false;
+            syncBackdropCalUi();
+            tick(Date.now(), true);
         }
 
         function syncChargingWidgetCheckbox(model, force) {
@@ -769,6 +903,7 @@ mgu.run({
             syncChargingWidgetCheckbox(model, clusterVisible || forceUi);
             syncClusterModeVisibility(clusterVisible || forceUi);
             if (clusterVisible || widgetOrderVisible || forceUi) syncWidgetOrderUi();
+            if (clusterVisible || backdropCalVisible || forceUi) syncBackdropCalUi();
             if (alertsVisible || forceUi) syncAlertPreviewStatus(model);
 
             if ((mainVisible || forceUi) && (forceUi || now - lastMainUpdate >= 1000)) {
@@ -816,7 +951,110 @@ mgu.run({
             syncClusterModeVisibility(true);
             syncChargingWidgetCheckbox(computeModel(Date.now()), true);
             syncWidgetOrderUi();
+            syncBackdropCalUi();
             ui.open('CLUSTER');
+        });
+
+        ui.onClick('BTN_BACKDROP_CAL', () => {
+            backdropCalVisible = true;
+            runtime.backdropCal.active = true;
+            syncBackdropCalUi();
+            tick(Date.now(), true);
+            ui.open('BACKDROP_CAL');
+        });
+
+        ui.onClick('CAL_X_MINUS', () => { nudgeBackdropPoint(-(runtime.backdropCal.step || 5), 0); });
+        ui.onClick('CAL_X_PLUS', () => { nudgeBackdropPoint(runtime.backdropCal.step || 5, 0); });
+        ui.onClick('CAL_Y_MINUS', () => { nudgeBackdropPoint(0, -(runtime.backdropCal.step || 5)); });
+        ui.onClick('CAL_Y_PLUS', () => { nudgeBackdropPoint(0, runtime.backdropCal.step || 5); });
+
+        ui.onClick('CAL_STEP', () => {
+            const idx = CAL_STEPS.indexOf(runtime.backdropCal.step || 5);
+            runtime.backdropCal.step = CAL_STEPS[(idx + 1) % CAL_STEPS.length];
+            syncBackdropCalUi();
+            tick(Date.now(), true);
+        });
+
+        ui.onClick('CAL_PT_PREV', () => {
+            const wg = getWingGeometry();
+            const pt = getCalPointWorld(wg, runtime.backdropCal.curve, runtime.backdropCal.pointIdx);
+            if (pt.count > 1) {
+                runtime.backdropCal.pointIdx = (runtime.backdropCal.pointIdx - 1 + pt.count) % pt.count;
+            }
+            syncBackdropCalUi();
+            tick(Date.now(), true);
+        });
+
+        ui.onClick('CAL_PT_NEXT', () => {
+            const wg = getWingGeometry();
+            const pt = getCalPointWorld(wg, runtime.backdropCal.curve, runtime.backdropCal.pointIdx);
+            if (pt.count > 1) {
+                runtime.backdropCal.pointIdx = (runtime.backdropCal.pointIdx + 1) % pt.count;
+            }
+            syncBackdropCalUi();
+            tick(Date.now(), true);
+        });
+
+        ui.onClick('CAL_CURVE', () => {
+            const idx = CAL_CURVES.indexOf(runtime.backdropCal.curve || 'outer');
+            runtime.backdropCal.curve = CAL_CURVES[(idx + 1) % CAL_CURVES.length];
+            runtime.backdropCal.pointIdx = 0;
+            syncBackdropCalUi();
+            tick(Date.now(), true);
+        });
+
+        ui.onClick('CAL_ADD_PT', () => {
+            const cal = runtime.backdropCal;
+            const c = cal.curve || 'outer';
+            if (c === 'bottom') return;
+            const wg = getWingGeometry();
+            const arr = wg[c];
+            if (!arr || arr.length >= 40) return;
+            const i = Math.max(0, Math.min(arr.length - 1, cal.pointIdx));
+            const j = i < arr.length - 1 ? (i + 1) : (i - 1);
+            const a = arr[Math.min(i, j)];
+            const b = arr[Math.max(i, j)];
+            const midA = Math.round((a[0] + b[0]) / 2);
+            const midB = Math.round((a[1] + b[1]) / 2);
+            const insIdx = Math.min(i, j) + 1;
+            arr.splice(insIdx, 0, [midA, midB]);
+            setWingGeometry(wg, true);
+            cal.pointIdx = insIdx;
+            cal.saved = false;
+            syncBackdropCalUi();
+            tick(Date.now(), true);
+        });
+
+        ui.onClick('CAL_DEL_PT', () => {
+            const cal = runtime.backdropCal;
+            const c = cal.curve || 'outer';
+            if (c === 'bottom') return;
+            const wg = getWingGeometry();
+            const arr = wg[c];
+            if (!arr || arr.length <= 2) return;
+            const i = Math.max(0, Math.min(arr.length - 1, cal.pointIdx));
+            arr.splice(i, 1);
+            setWingGeometry(wg, true);
+            cal.pointIdx = Math.max(0, Math.min(arr.length - 1, i));
+            cal.saved = false;
+            syncBackdropCalUi();
+            tick(Date.now(), true);
+        });
+
+        ui.onClick('CAL_SAVE', () => {
+            const res = saveWingGeometryFile(runtime.calFilePath, CAL_MIRROR_PATH);
+            runtime.backdropCal.saved = Boolean(res.ok);
+            runtime.backdropCal.savedPath = res.paths.length ? res.paths.join(' | ') : (runtime.calFilePath || CAL_MIRROR_PATH);
+            syncBackdropCalUi();
+            tick(Date.now(), true);
+        });
+
+        ui.onClick('CAL_RESET', () => {
+            resetWingGeometry();
+            runtime.backdropCal.pointIdx = 0;
+            runtime.backdropCal.saved = false;
+            syncBackdropCalUi();
+            tick(Date.now(), true);
         });
 
         ui.onClick('BTN_WIDGET_ORDER', () => {
@@ -913,7 +1151,13 @@ mgu.run({
                     syncClusterModeVisibility(true);
                     syncChargingWidgetCheckbox(computeModel(Date.now()), true);
                     syncWidgetOrderUi();
+                    syncBackdropCalUi();
                 }
+            } else if (name === 'BACKDROP_CAL') {
+                backdropCalVisible = shown;
+                runtime.backdropCal.active = shown;
+                if (shown) syncBackdropCalUi();
+                tick(Date.now(), true);
             } else if (name === 'WIDGET_ORDER') {
                 widgetOrderVisible = shown;
                 if (shown) {

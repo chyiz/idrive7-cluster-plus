@@ -39,10 +39,8 @@ const {
 } = require('./hud_nav_renderer');
 const {
     buildStockBackdrop,
-    WING_TOP_Y,
-    WING_OUTER_X,
-    WING_INNER_X,
-    WING_BOTTOM_Y,
+    getWingGeometry,
+    paintWingMaskPreview,
 } = require('./image_decode');
 const { COVER_SIDE, paginateTitle, buildRightWidgetCycle, resolveRightWidgetPage } = require('./media_tracker');
 const { computeIceBatteryCharge } = require('./signals');
@@ -972,10 +970,12 @@ class OverlayRenderer {
         }
         const activeAlert = (rawAlert && !this._alertDismissed) ? rawAlert : null;
         const activeAlertPage = activeAlert ? ('alert:' + domainPageOfAlert(activeAlert)) : null;
-        const gaugeCalGrid = Boolean(panelAllowed && s.gaugeCalGrid === true);
+        const backdropCal = (panelAllowed && model && model.backdropCal && model.backdropCal.active) ? model.backdropCal : null;
+        const gaugeCalGrid = Boolean(panelAllowed && !backdropCal && s.gaugeCalGrid === true);
         const rightWidgetPage = !panelAllowed ? 'off'
-            : (gaugeCalGrid ? 'cal_grid'
-                : (activeAlertPage || resolveRightWidgetPage(s, media, isCharging, this._bcBase, alertPages)));
+            : (backdropCal ? 'backdrop_cal'
+                : (gaugeCalGrid ? 'cal_grid'
+                    : (activeAlertPage || resolveRightWidgetPage(s, media, isCharging, this._bcBase, alertPages))));
 
         // Auto-fading iOS-style widget page indicator dots triggered on BC switch (or new temporary alert pin)
         const enabledWidgetPages = buildRightWidgetCycle(s, isCharging, alertPages);
@@ -1263,8 +1263,21 @@ class OverlayRenderer {
                     h: RIGHT_WIDGET_BASE.h,
                 };
                 const lRw = this._ensureOrLocal('right_widget', Object.assign({ target: 'panel', visible: true, z: 11 }, rwRect));
-                if (rightWidgetPage === 'cal_grid') {
-                    const rwKey = 'G|' + rwRect.x + ',' + rwRect.y;
+                const wg = getWingGeometry();
+                if (rightWidgetPage === 'backdrop_cal') {
+                    const rwKey = 'CAL|' + [
+                        rwRect.x, rwRect.y, wg.rev,
+                        backdropCal.curve || 'outer',
+                        backdropCal.pointIdx || 0,
+                        backdropCal.step || 5,
+                        backdropCal.saved ? 1 : 0,
+                    ].join('|');
+                    if (rwKey !== this.lastRightWidgetKey || !lRw.prevBuf) {
+                        this._paintRightBackdropCal(lRw.cv, backdropCal, rwRect.x, rwRect.y);
+                        this.lastRightWidgetKey = rwKey;
+                    }
+                } else if (rightWidgetPage === 'cal_grid') {
+                    const rwKey = 'G|' + rwRect.x + ',' + rwRect.y + '|' + wg.rev;
                     if (rwKey !== this.lastRightWidgetKey || !lRw.prevBuf) {
                         this._paintRightGaugeGrid(lRw.cv, rwRect.x, rwRect.y);
                         this.lastRightWidgetKey = rwKey;
@@ -1292,7 +1305,7 @@ class OverlayRenderer {
                     const titleInfo = (media && media.active && media.title)
                         ? paginateTitle(lRw.cv, media.title, 392, [42, 38, 35, 32], 32, tElapsed)
                         : null;
-                    const rwKey = 'M|' + rwRect.x + ',' + rwRect.y + '|' + (media
+                    const rwKey = 'M|' + rwRect.x + ',' + rwRect.y + '|wg' + wg.rev + '|' + (media
                         ? [media.active ? 1 : 0, media.playing ? 1 : 0, media.title, media.artist, media.coverRev,
                             titleInfo ? titleInfo.page : 0, remKey, totKey].join('|')
                         : 'none');
@@ -1909,14 +1922,15 @@ class OverlayRenderer {
                 cv.circle(local[i][0], local[i][1], 2.5, dotCol);
             }
         };
-        tracePts(WING_TOP_Y, outerCol);
-        tracePts(WING_OUTER_X.map((p) => [p[1], p[0]]), outerCol);
-        const lastInner = WING_INNER_X[WING_INNER_X.length - 1];
-        const lastOuter = WING_OUTER_X[WING_OUTER_X.length - 1];
+        const wg = getWingGeometry();
+        tracePts(wg.top, outerCol);
+        tracePts(wg.outer.map((p) => [p[1], p[0]]), outerCol);
+        const lastInner = wg.inner[wg.inner.length - 1];
+        const lastOuter = wg.outer[wg.outer.length - 1];
         if (lastInner && lastOuter) {
-            tracePts([[lastInner[1], WING_BOTTOM_Y], [lastOuter[1], WING_BOTTOM_Y]], outerCol);
+            tracePts([[lastInner[1], wg.bottomY], [lastOuter[1], wg.bottomY]], outerCol);
         }
-        tracePts(WING_INNER_X.map((p) => [p[1], p[0]]), innerCol);
+        tracePts(wg.inner.map((p) => [p[1], p[0]]), innerCol);
 
         // Crisp world X coordinate labels (two bands so curved bezel never hides them)
         const xLabelYs = [174, 524];
@@ -1944,6 +1958,114 @@ class OverlayRenderer {
 
         // Compact legend at bottom-center clear of bezel curves
         drawTextOutline(cv, 'MAG:OUTER  YEL:LEFT', 1500 - x0, 586 - y0, 12, '#ffd6f5', { font: 'bold', align: 'center' });
+    }
+
+    /**
+     * Live Interactive Backdrop Curve Calibration Overlay (536x520 at world 1244..1780, 88..608):
+     *   - Renders the exact live translucent wing fill mask + color-coded contour edges (Top cyan,
+     *     Outer magenta, Inner amber, Bottom green) + control point handles & pulsing target crosshair
+     *     so every pixel adjustment from the iDrive rotary UI is immediately visible on the cluster.
+     */
+    _paintRightBackdropCal(cv, cal, ox, oy) {
+        cv.clear(COL.clear);
+        const x0 = typeof ox === 'number' ? ox : RIGHT_WIDGET_BASE.x;
+        const y0 = typeof oy === 'number' ? oy : RIGHT_WIDGET_BASE.y;
+        const wg = getWingGeometry();
+        const activeCurve = (cal && cal.curve) || 'outer';
+        const ptIdx = (cal && typeof cal.pointIdx === 'number') ? cal.pointIdx : 0;
+        const step = (cal && typeof cal.step === 'number') ? cal.step : 5;
+
+        // 1. Live translucent wing mask fill using exact buildStockBackdrop mask math
+        paintWingMaskPreview(cv, x0, y0, [56, 189, 248, 108]);
+
+        // 2. Color-coded boundary curves (active curve bold 3px, inactive subtle 1.5px)
+        const topWorld = wg.top.map((p) => [p[0], p[1]]);
+        const outerWorld = wg.outer.map((p) => [p[1], p[0]]);
+        const innerWorld = wg.inner.map((p) => [p[1], p[0]]);
+        const botLeftX = innerWorld.length ? innerWorld[innerWorld.length - 1][0] : 1429;
+        const botRightX = outerWorld.length ? outerWorld[outerWorld.length - 1][0] : 1576;
+        const botWorld = [[botLeftX, wg.bottomY], [botRightX, wg.bottomY]];
+
+        const drawCurve = (worldPts, isSel, colActive, colDim) => {
+            if (!worldPts || worldPts.length < 2) return;
+            const local = worldPts.map((p) => [p[0] - x0, p[1] - y0]);
+            cv.polyline(local, isSel ? 3.0 : 1.5, isSel ? colActive : colDim);
+            if (!isSel) return;
+            for (let i = 0; i < local.length; i++) {
+                const lx = local[i][0];
+                const ly = local[i][1];
+                cv.circle(lx, ly, 4.5, [0, 0, 0, 220]);
+                cv.circle(lx, ly, 3.0, [255, 255, 255, 255]);
+            }
+        };
+
+        drawCurve(topWorld, activeCurve === 'top', [56, 214, 255, 255], [56, 214, 255, 130]);
+        drawCurve(outerWorld, activeCurve === 'outer', [255, 82, 218, 255], [255, 82, 218, 130]);
+        drawCurve(innerWorld, activeCurve === 'inner', [255, 214, 68, 255], [255, 214, 68, 130]);
+        drawCurve(botWorld, activeCurve === 'bottom', [74, 222, 128, 255], [74, 222, 128, 130]);
+
+        // 3. Highlight active control point with high-contrast yellow ring + crosshair target
+        let selWorld = null;
+        let selCount = 1;
+        let selNum = 1;
+        let curveLabel = 'OUTER RIGHT';
+        let curveHex = '#ff66e0';
+        if (activeCurve === 'top') {
+            curveLabel = 'TOP EDGE';
+            curveHex = '#38d6ff';
+            selCount = topWorld.length;
+            const i = clamp(ptIdx, 0, Math.max(0, selCount - 1));
+            selNum = i + 1;
+            selWorld = topWorld[i];
+        } else if (activeCurve === 'inner') {
+            curveLabel = 'INNER LEFT';
+            curveHex = '#ffd644';
+            selCount = innerWorld.length;
+            const i = clamp(ptIdx, 0, Math.max(0, selCount - 1));
+            selNum = i + 1;
+            selWorld = innerWorld[i];
+        } else if (activeCurve === 'bottom') {
+            curveLabel = 'BOTTOM EDGE';
+            curveHex = '#4ade80';
+            selCount = 1;
+            selNum = 1;
+            selWorld = [Math.round((botLeftX + botRightX) / 2), wg.bottomY];
+        } else {
+            selCount = outerWorld.length;
+            const i = clamp(ptIdx, 0, Math.max(0, selCount - 1));
+            selNum = i + 1;
+            selWorld = outerWorld[i];
+        }
+
+        if (selWorld) {
+            const sx = selWorld[0] - x0;
+            const sy = selWorld[1] - y0;
+            // High-visibility crosshair + concentric target ring
+            cv.fillRect(Math.round(sx - 15), Math.round(sy - 1), 31, 3, [0, 0, 0, 225]);
+            cv.fillRect(Math.round(sx - 1), Math.round(sy - 15), 3, 31, [0, 0, 0, 225]);
+            cv.fillRect(Math.round(sx - 13), Math.round(sy), 27, 1, [255, 255, 255, 255]);
+            cv.fillRect(Math.round(sx), Math.round(sy - 13), 1, 27, [255, 255, 255, 255]);
+            cv.circle(sx, sy, 9.5, [0, 0, 0, 220]);
+            cv.circle(sx, sy, 8.0, [255, 232, 64, 255]);
+            cv.circle(sx, sy, 4.5, [0, 0, 0, 235]);
+            cv.circle(sx, sy, 2.5, [255, 255, 255, 255]);
+        }
+
+        // 4. Compact center coordinate badge clear of all 4 edges (world x=1510..1690, y=288..396)
+        const bx = 1522 - x0;
+        const by = 290 - y0;
+        const bw = 176;
+        const bh = 96;
+        const bcx = bx + Math.round(bw / 2);
+        cv.roundRect(bx, by, bw, bh, 10, [8, 14, 24, 215]);
+        cv.strokeRoundRect(bx, by, bw, bh, 10, 1.5, [120, 185, 235, 190]);
+        drawTextOutline(cv, curveLabel + (selCount > 1 ? (' ' + selNum + '/' + selCount) : ''), bcx, by + 23, 15, curveHex, { font: 'bold', align: 'center' });
+        const coordLine = activeCurve === 'bottom'
+            ? ('Y ' + wg.bottomY)
+            : (selWorld ? ('X ' + Math.round(selWorld[0]) + '  Y ' + Math.round(selWorld[1])) : '--');
+        drawTextOutline(cv, coordLine, bcx, by + 56, 22, COL.white, { font: 'num', align: 'center' });
+        const statusTxt = 'STEP ' + step + 'px' + (cal && cal.saved ? '  SAVED' : '');
+        drawTextOutline(cv, statusTxt, bcx, by + 82, 14, (cal && cal.saved) ? '#6ee7b7' : '#cbd5e1', { font: 'bold', align: 'center' });
     }
 
     /**

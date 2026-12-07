@@ -471,7 +471,90 @@
         "cornerLeftDisplay",
         "clusterNudgeX",
         "clusterNudgeY",
+        [
+          "tworow",
+          "BTN_BACKDROP_CAL",
+          "Backdrop curve calibration"
+        ],
         "gaugeCalGrid"
+      ]
+    },
+    {
+      "name": "BACKDROP_CAL",
+      "kind": "menu",
+      "title": "Backdrop Calibration",
+      "repoLink": false,
+      "items": [
+        [
+          "tworow",
+          "CAL_STATUS",
+          "Active Control Point"
+        ],
+        [
+          "button",
+          "CAL_X_MINUS",
+          "Move Left (X -5)"
+        ],
+        [
+          "button",
+          "CAL_X_PLUS",
+          "Move Right (X +5)"
+        ],
+        [
+          "button",
+          "CAL_Y_MINUS",
+          "Move Up (Y -5)"
+        ],
+        [
+          "button",
+          "CAL_Y_PLUS",
+          "Move Down (Y +5)"
+        ],
+        [
+          "button",
+          "CAL_STEP",
+          "Step Size: 5 px"
+        ],
+        [
+          "button",
+          "CAL_PT_PREV",
+          "Previous Point"
+        ],
+        [
+          "button",
+          "CAL_PT_NEXT",
+          "Next Point"
+        ],
+        [
+          "button",
+          "CAL_CURVE",
+          "Active Edge: Outer Right"
+        ],
+        [
+          "button",
+          "CAL_ADD_PT",
+          "Add Control Point"
+        ],
+        [
+          "button",
+          "CAL_DEL_PT",
+          "Remove Selected Point"
+        ],
+        [
+          "button",
+          "CAL_SAVE",
+          "Save Calibration to File"
+        ],
+        [
+          "button",
+          "CAL_RESET",
+          "Reset to Default Curves"
+        ],
+        [
+          "tworow",
+          "CAL_FILE_INFO",
+          "Saved File"
+        ]
       ]
     },
     {
