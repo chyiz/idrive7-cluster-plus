@@ -208,9 +208,15 @@
       "trackProgress": "rs",
       "coverArt": "rs"
     },
+    "de.bmw.infotainment.entertainment.mediasource.MediaSource": {
+      "_optional": "active media source and MediaPlayer instance routing (CarPlay, Bluetooth, USB, Android Auto, Spotify, Radio)",
+      "_instances": "1",
+      "activeSourceId": "rs",
+      "sources": "rs"
+    },
     "de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer": {
-      "_optional": "CarPlay media play/pause state and metadata fallback",
-      "_instances": "CarPlayMedia",
+      "_optional": "CarPlay, Bluetooth, USB, Android Auto, and built-in media metadata, artwork file, play/pause state and timing",
+      "_instances": "*",
       "currentItemMetadata": "rs",
       "currentItemTime": "rs",
       "playerState": "rs"

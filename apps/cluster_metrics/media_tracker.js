@@ -13,6 +13,17 @@ const { foldAscii } = require('./hud_nav_renderer');
 const COVER_SIDE = 176;
 const META_KEYS = { 3: 'TITLE', 5: 'ARTIST', 7: 'ALBUM', 9: 'ALBUM_ARTIST', 17: 'COVER_FILE', 32: 'PERFORMER', 40: 'EPISODE', 47: 'SERIES' };
 const ITEM_TYPES = { 0: 'UNDEFINED', 1: 'ARTIST', 2: 'ALBUM', 3: 'TITLE', ARTIST: 'ARTIST', ALBUM: 'ALBUM', TITLE: 'TITLE', UNDEFINED: 'UNDEFINED' };
+const PLAYER_TYPES = {
+    0: 'TUNER_AM', 1: 'TUNER_FM', 2: 'TUNER_PRESETS', 3: 'TUNER_TRF', 4: 'TUNER_RADIO',
+    5: 'TUNER_SXM', 6: 'TUNER_TV', 7: 'TUNER_TV_PRESETS', 8: 'MEDIA_PLAYER', 9: 'DYNAMIC_MEDIA_PLAYER',
+    TUNER_AM: 'TUNER_AM', TUNER_FM: 'TUNER_FM', TUNER_PRESETS: 'TUNER_PRESETS', TUNER_TRF: 'TUNER_TRF',
+    TUNER_RADIO: 'TUNER_RADIO', TUNER_SXM: 'TUNER_SXM', TUNER_TV: 'TUNER_TV', TUNER_TV_PRESETS: 'TUNER_TV_PRESETS',
+    MEDIA_PLAYER: 'MEDIA_PLAYER', DYNAMIC_MEDIA_PLAYER: 'DYNAMIC_MEDIA_PLAYER',
+};
+const FALLBACK_MP_INSTANCES = [
+    'ExternalDeviceBtA', 'ExternalDeviceBtB', 'ExternalDeviceUsbFrontA', 'ExternalDeviceUsbFrontB',
+    'MusicCollectionInstanceFront', 'AndroidAutoProjected', 'OnlineEntertainmentComponent_1',
+];
 const PAGES = ['media', 'efficiency', 'performance', 'health', 'off'];
 const DEFAULT_WIDGET_ORDER = ['media', 'efficiency', 'performance', 'health'];
 const WIDGET_META = {
@@ -157,15 +168,66 @@ function parseMediaPlayerMetadata(meta) {
     return { title: t || a, artist: t ? a : '', album: cleanMediaText(meta.album || '', 80), coverFile: '', explicitTitle: Boolean(t) };
 }
 
+function unwrapEnum(v) {
+    if (isObj(v)) {
+        if (v.name !== undefined) return v.name;
+        if (v.value !== undefined) return v.value;
+    }
+    return v;
+}
+
+function friendlySourceLabel(instId, displayText, playerType) {
+    const inst = String(instId || '');
+    if (/CarPlay/i.test(inst)) return 'CarPlay';
+    if (/AndroidAuto/i.test(inst)) return 'Android Auto';
+    if (/Bt[AB]?$/i.test(inst) || /Bluetooth/i.test(inst)) return 'Bluetooth';
+    if (/Usb/i.test(inst)) return 'USB';
+    if (/MusicCollection/i.test(inst)) return 'Music';
+    if (/OnlineEntertainment/i.test(inst)) return 'Online';
+    if (/OpticalDrive/i.test(inst)) return 'Disc';
+    const pt = String(playerType || '');
+    if (/^TUNER_SXM/.test(pt)) return 'SiriusXM';
+    if (/^TUNER_FM/.test(pt)) return 'FM Radio';
+    if (/^TUNER_AM/.test(pt)) return 'AM Radio';
+    if (/^TUNER_/.test(pt)) return 'Radio';
+    const disp = cleanMediaText(displayText || '', 24);
+    return disp || '';
+}
+
+function parseMediaSourceItem(raw) {
+    if (!isObj(raw)) return null;
+    const sourceId = typeof raw.sourceId === 'string' ? raw.sourceId.replace(/\0/g, '').trim() : '';
+    if (!sourceId) return null;
+    const displayText = typeof raw.displayText === 'string' ? raw.displayText.replace(/\0/g, '').trim() : '';
+    const instanceId = typeof raw.instanceId === 'string' ? raw.instanceId.replace(/\0/g, '').trim() : '';
+    const ptRaw = unwrapEnum(raw.playerType);
+    const ptKey = typeof ptRaw === 'string' ? ptRaw.toUpperCase().trim() : ptRaw;
+    const playerType = PLAYER_TYPES[ptKey] || (typeof ptKey === 'string' ? ptKey : '');
+    const isMediaPlayer = playerType === 'MEDIA_PLAYER' ||
+        (!playerType && Boolean(instanceId) && /CarPlay|ExternalDevice|MusicCollection|AndroidAuto|OnlineEntertainment|OpticalDrive/i.test(instanceId));
+    return {
+        sourceId,
+        displayText,
+        instanceId,
+        playerType,
+        isMediaPlayer,
+        label: friendlySourceLabel(instanceId, displayText, playerType),
+    };
+}
+
 function parseHmiPlayerMetadata(v) {
     if (!isObj(v)) return null;
     const rawLine = (s) => (typeof s === 'string' ? s.replace(/[\0\r]+/g, '').trim() : '');
     const l1 = rawLine(v.firstLineText);
     const l2 = rawLine(v.secondLineText);
     const l3Raw = typeof v.threeRowText === 'string' ? v.threeRowText.replace(/\0/g, '').trim() : '';
-    const t1 = ITEM_TYPES[v.firstLineType] || '';
-    const t2 = ITEM_TYPES[v.secondLineType] || '';
-    const uiType = v.uiType;
+    const rawT1 = unwrapEnum(v.firstLineType);
+    const rawT2 = unwrapEnum(v.secondLineType);
+    const t1Key = typeof rawT1 === 'string' ? rawT1.toUpperCase().trim() : rawT1;
+    const t2Key = typeof rawT2 === 'string' ? rawT2.toUpperCase().trim() : rawT2;
+    const t1 = ITEM_TYPES[t1Key] || '';
+    const t2 = ITEM_TYPES[t2Key] || '';
+    const uiType = unwrapEnum(v.uiType);
     const isThreeRow = uiType === 2 || uiType === 'THREE_ROWS_TEXT' || l3Raw.length > 0;
 
     // Extract any unique track/episode line inside threeRowText (BMW often sends Show in firstLineText,
@@ -191,6 +253,10 @@ function parseHmiPlayerMetadata(v) {
     } else if (isThreeRow && l3Parts.length > 0) {
         rawTitle = l3Parts[l3Parts.length - 1];
         explicitTitle = Boolean(rawTitle);
+    } else if (t1 === 'ALBUM' && l2 && t2 !== 'ALBUM') {
+        // Avoid putting an explicitly typed ALBUM into the title slot when another line is present
+        rawTitle = l2;
+        explicitTitle = false;
     } else {
         rawTitle = l1 || l2 || '';
         explicitTitle = false;
@@ -210,8 +276,8 @@ function parseHmiPlayerMetadata(v) {
     const artist = cleanMediaText(rawArtist, 80);
     const album = cleanMediaText(rawAlbum, 80);
     const trackId = typeof v.trackId === 'number' && isFinite(v.trackId) ? v.trackId : null;
-    const shape = (t1 || String(v.firstLineType !== undefined ? v.firstLineType : '?')) + '/' +
-        (t2 || String(v.secondLineType !== undefined ? v.secondLineType : '?')) +
+    const shape = (t1 || String(rawT1 !== undefined ? rawT1 : '?')) + '/' +
+        (t2 || String(rawT2 !== undefined ? rawT2 : '?')) +
         (l3Raw ? ('/3R(' + l3Parts.length + ')') : '');
 
     if (!title && !artist) return { empty: true, trackId, shape };
@@ -393,6 +459,7 @@ const FILE_RETRY_DELAYS_MS = [350, 1200, 2500];
 class MediaTracker {
     constructor() {
         this.hmiMeta = null;
+        this.hmiMainMeta = null; // { l1, l2, l3 }
         this.hmiMainThird = '';
         this.mpMeta = null;
         this.mpPlaying = null; // null until playerState explicitly reports play/pause
@@ -400,6 +467,15 @@ class MediaTracker {
         this.time = null; // { elapsedSec, totalSec, atMs }
         this.playing = true;
         this.source = '';
+        this.activeSourceId = '';
+        this.activeMpInstance = '';
+        this._sourceList = []; // parsed MediaSourceItem[]
+        this._sourceConfirmed = false;
+        this._mpSwitchSeq = 0;
+        this._watchCtx = null;
+        this._watchLog = null;
+        this._probeTimer = null;
+        this._probedFallback = false;
         this.trackKey = '';
         this.trackSinceMs = 0;
         this.cover = null; // { w, h, d, accent, id }
@@ -409,6 +485,7 @@ class MediaTracker {
         this._coverBytesAt = 0; // stamped IMMEDIATELY when valid bytes arrive (before async decode!)
         this._coverSource = ''; // 'hmi' | 'file' | ''
         this._coverFileLoaded = '';
+        this._coverFileHash = '';
         this._coverTrackKey = '';
         this._coverDiag = 'idle';
         this._coverFileDiag = '';
@@ -426,6 +503,7 @@ class MediaTracker {
         this._coverRetryTrack = '';
         this._decodeSeq = 0;
         this._hmiSub = null;
+        this._srcSub = null;
         this._mpSub = null;
 
         // Right-wing BC page cycling state (push-only, zero polling)
@@ -502,6 +580,7 @@ class MediaTracker {
             this._coverUpdatedAt = now;
             this._coverSource = src;
             this._coverFileLoaded = (src === 'file' && filePath) ? filePath : '';
+            this._coverFileHash = (src === 'file') ? key : '';
             this._coverTrackKey = trackNow;
             this._coverDiag = src + ':cache(' + kb + 'KB)';
             this._cancelCoverRetry();
@@ -533,6 +612,7 @@ class MediaTracker {
             this._coverBytesAt = this._coverUpdatedAt;
             this._coverSource = src;
             this._coverFileLoaded = (src === 'file' && filePath) ? filePath : '';
+            this._coverFileHash = (src === 'file') ? key : '';
             this._coverTrackKey = this._activeTrackKey() || trackNow;
             this._coverDiag = src + ':ok(' + kb + 'KB)';
             this._cancelCoverRetry();
@@ -655,13 +735,44 @@ class MediaTracker {
         }
     }
 
-    _loadCoverFile(filePath, attempt) {
+    _clearActiveCover(diagTag) {
+        if (this._decodeTimer) {
+            clearTimeout(this._decodeTimer);
+            this._decodeTimer = null;
+        }
+        this._pendingCoverSource = '';
+        this._chunkState = null;
+        this._cancelFileRetry();
+        if (this.cover) {
+            this.cover = null;
+            this.coverRev++;
+        }
+        this._coverUpdatedAt = 0;
+        this._coverBytesAt = 0;
+        this._coverSource = '';
+        this._coverFileLoaded = '';
+        this._coverFileHash = '';
+        this._coverTrackKey = '';
+        if (diagTag) this._coverDiag = diagTag;
+    }
+
+    _mpMatchesHmi(mp, hmi) {
+        if (!mp || !hmi) return false;
+        if (mp.title && (mp.title === hmi.title || mp.title === hmi.artist)) return true;
+        if (mp.artist && (mp.artist === hmi.title || mp.artist === hmi.artist)) return true;
+        if (mp.album && (mp.album === hmi.title || mp.album === hmi.artist || mp.album === hmi.album)) return true;
+        return false;
+    }
+
+    _loadCoverFile(filePath, attempt, expectChange) {
         const cleanPath = normCoverPath(filePath);
         if (!cleanPath || cleanPath.length > 360) return;
         const tryIdx = typeof attempt === 'number' ? attempt : 0;
+        const wantChange = Boolean(expectChange);
+        const prevHash = wantChange ? this._coverFileHash : '';
         this._mpCoverFile = cleanPath;
         this._cancelFileRetry();
-        // Do NOT bump _decodeSeq before fs.readFile succeeds, or a failing/missing CarPlay temp file
+        // Do NOT bump _decodeSeq before fs.readFile succeeds, or a failing/missing temp file
         // will cancel an in-flight SOME/IP HmiMediaState.coverArt decode!
         fs.stat(cleanPath, (err, st) => {
             if (this._stopped || this._mpCoverFile !== cleanPath) return;
@@ -669,12 +780,12 @@ class MediaTracker {
                 this._coverFileDiag = err
                     ? ('file:' + (err.code || 'err'))
                     : (!st || !st.isFile() ? 'file:notfile' : (st.size < 16 ? 'file:tiny' : 'file:tooBig'));
-                // CarPlay sometimes writes COVER_FILE slightly after currentItemMetadata arrives: retry gently
-                if (tryIdx < FILE_RETRY_DELAYS_MS.length && (!this.cover || this._needsCoverRecovery())) {
+                // CarPlay / BT / USB sometimes write COVER_FILE slightly after currentItemMetadata arrives
+                if (tryIdx < FILE_RETRY_DELAYS_MS.length && (!this.cover || this._needsCoverRecovery() || wantChange)) {
                     this._fileRetryTimer = setTimeout(() => {
                         this._fileRetryTimer = null;
-                        if (!this._stopped && this._mpCoverFile === cleanPath && (!this.cover || this._needsCoverRecovery())) {
-                            this._loadCoverFile(cleanPath, tryIdx + 1);
+                        if (!this._stopped && this._mpCoverFile === cleanPath && (!this.cover || this._needsCoverRecovery() || wantChange)) {
+                            this._loadCoverFile(cleanPath, tryIdx + 1, wantChange);
                         }
                     }, FILE_RETRY_DELAYS_MS[tryIdx]);
                     if (this._fileRetryTimer && typeof this._fileRetryTimer.unref === 'function') {
@@ -687,6 +798,21 @@ class MediaTracker {
                 if (this._stopped || this._mpCoverFile !== cleanPath) return;
                 if (err2 || !buf || buf.length < 16) {
                     this._coverFileDiag = 'file:' + (err2 ? (err2.code || 'readErr') : 'empty');
+                    return;
+                }
+                // USB/BT often overwrite the SAME COVER_FILE path in place on track switch;
+                // if bytes still match the previous track's hash, re-check briefly until flushed!
+                const nextHash = fnv1aHex(buf);
+                if (wantChange && prevHash && nextHash === prevHash && tryIdx < FILE_RETRY_DELAYS_MS.length) {
+                    this._fileRetryTimer = setTimeout(() => {
+                        this._fileRetryTimer = null;
+                        if (!this._stopped && this._mpCoverFile === cleanPath) {
+                            this._loadCoverFile(cleanPath, tryIdx + 1, true);
+                        }
+                    }, FILE_RETRY_DELAYS_MS[tryIdx]);
+                    if (this._fileRetryTimer && typeof this._fileRetryTimer.unref === 'function') {
+                        this._fileRetryTimer.unref();
+                    }
                     return;
                 }
                 // Never cancel an in-flight HMI SOME/IP decode; never overwrite fresh HMI bytes for the same track
@@ -702,13 +828,204 @@ class MediaTracker {
         });
     }
 
+    feedMediaSources(v) {
+        const list = Array.isArray(v) ? v : (isObj(v) && Array.isArray(v.sources) ? v.sources : null);
+        if (!list) return;
+        const parsed = [];
+        for (let i = 0; i < list.length; i++) {
+            const it = parseMediaSourceItem(list[i]);
+            if (it) parsed.push(it);
+        }
+        this._sourceList = parsed;
+        this._syncActiveMediaSource();
+    }
+
+    feedActiveSourceId(v) {
+        let sid = '';
+        if (typeof v === 'string') sid = v;
+        else if (isObj(v)) sid = typeof v.activeSourceId === 'string' ? v.activeSourceId : (typeof v.value === 'string' ? v.value : '');
+        sid = sid.replace(/\0/g, '').trim();
+        if (!sid) return;
+        const prev = this.activeSourceId;
+        this.activeSourceId = sid;
+        this._sourceConfirmed = true;
+        if (prev && prev !== sid) {
+            // Active source switched (e.g. CarPlay -> Bluetooth / USB / Radio): never keep stale cover or mpMeta!
+            this.mpMeta = null;
+            this.mpPlaying = null;
+            this._mpCoverFile = '';
+            this._coverFileDiag = '';
+            this.time = null;
+            this._clearActiveCover('src:switch');
+            this._cancelCoverRetry();
+        }
+        this._syncActiveMediaSource();
+    }
+
+    _syncActiveMediaSource() {
+        if (!this.activeSourceId || !this._sourceList.length) return;
+        let activeItem = null;
+        for (let i = 0; i < this._sourceList.length; i++) {
+            if (this._sourceList[i].sourceId === this.activeSourceId) {
+                activeItem = this._sourceList[i];
+                break;
+            }
+        }
+        if (!activeItem) return;
+        if (activeItem.label) this.source = activeItem.label;
+        const targetInst = (activeItem.isMediaPlayer && activeItem.instanceId) ? activeItem.instanceId : '';
+        if (targetInst !== this.activeMpInstance) {
+            this._switchMediaPlayer(targetInst);
+        }
+    }
+
+    _shutdownMpSub() {
+        const old = this._mpSub;
+        this._mpSub = null;
+        if (old) {
+            try {
+                if (typeof old.stop === 'function') old.stop();
+                else if (typeof old.shutdown === 'function') old.shutdown();
+            } catch (e) { /* ignore */ }
+        }
+    }
+
+    _switchMediaPlayer(instName) {
+        const nextInst = typeof instName === 'string' ? instName.trim() : '';
+        if (nextInst === this.activeMpInstance && (nextInst === '' || this._mpSub)) return;
+        const seq = ++this._mpSwitchSeq;
+        this._shutdownMpSub();
+        this.activeMpInstance = nextInst;
+        this.mpMeta = null;
+        this.mpPlaying = null;
+        this._mpCoverFile = '';
+        this._coverFileDiag = '';
+        if (this._coverSource === 'file') {
+            this._clearActiveCover('src:switch');
+        }
+        if (!nextInst || this._stopped || !this._watchCtx || !this._watchCtx.signals || typeof this._watchCtx.signals.watch !== 'function') {
+            return;
+        }
+        const label = friendlySourceLabel(nextInst, '', 'MEDIA_PLAYER');
+        if (label) this.source = label;
+        try {
+            const p = this._watchCtx.signals.watch(
+                'de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer',
+                nextInst,
+                {
+                    currentItemMetadata: (v) => {
+                        if (seq === this._mpSwitchSeq) this.feedMediaPlayerMetadata(v, Date.now(), nextInst);
+                    },
+                    currentItemTime: (v) => {
+                        if (seq === this._mpSwitchSeq) this.feedMediaPlayerTime(v, Date.now());
+                    },
+                    playerState: (v) => {
+                        if (seq === this._mpSwitchSeq) this.feedMediaPlayerState(v, Date.now());
+                    },
+                },
+                this._watchLog
+            );
+            const onReady = (r) => {
+                if (!r) return;
+                if (this._stopped || seq !== this._mpSwitchSeq) {
+                    try {
+                        if (typeof r.stop === 'function') r.stop();
+                        else if (typeof r.shutdown === 'function') r.shutdown();
+                    } catch (e) { /* ignore */ }
+                    return;
+                }
+                this._mpSub = r;
+                if (this._needsCoverRecovery()) {
+                    this._scheduleCoverRefetch(false);
+                }
+            };
+            if (p && typeof p.then === 'function') {
+                p.then(onReady).catch(() => {});
+            } else if (p) {
+                onReady(p);
+            }
+        } catch (e) { /* optional */ }
+    }
+
+    _probeFallbackMediaPlayers() {
+        if (this._stopped || this._sourceConfirmed || this._probedFallback) return;
+        if (!this._watchCtx || !this._watchCtx.signals || typeof this._watchCtx.signals.watch !== 'function') return;
+        // Only probe BT/USB instances if MediaSource didn't report AND we lack matching active MediaPlayer data
+        if (this.mpMeta && this._mpMatchesHmi(this.mpMeta, this.hmiMeta) && this.cover) return;
+        this._probedFallback = true;
+        let idx = 0;
+        const tryNext = () => {
+            if (this._stopped || this._sourceConfirmed || idx >= FALLBACK_MP_INSTANCES.length) return;
+            const inst = FALLBACK_MP_INSTANCES[idx++];
+            let settled = false;
+            const finish = (sub, matched) => {
+                if (settled) return;
+                settled = true;
+                if (matched && !this._stopped && !this._sourceConfirmed) {
+                    const seq = ++this._mpSwitchSeq;
+                    this._shutdownMpSub();
+                    this.activeMpInstance = inst;
+                    this._mpSub = sub;
+                    const lbl = friendlySourceLabel(inst, '', 'MEDIA_PLAYER');
+                    if (lbl) this.source = lbl;
+                    // Guard future updates by seq via existing handlers
+                    return;
+                }
+                if (sub) {
+                    try {
+                        if (typeof sub.stop === 'function') sub.stop();
+                        else if (typeof sub.shutdown === 'function') sub.shutdown();
+                    } catch (e) { /* ignore */ }
+                }
+                tryNext();
+            };
+            try {
+                let probeSub = null;
+                let timer = null;
+                const p = this._watchCtx.signals.watch(
+                    'de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer',
+                    inst,
+                    {
+                        currentItemMetadata: (v) => {
+                            const parsed = parseMediaPlayerMetadata(v);
+                            if (parsed && (!this.hmiMeta || this._mpMatchesHmi(parsed, this.hmiMeta) || parsed.coverFile)) {
+                                if (timer) { clearTimeout(timer); timer = null; }
+                                this.feedMediaPlayerMetadata(v, Date.now(), inst);
+                                finish(probeSub, true);
+                            }
+                        },
+                        currentItemTime: (v) => {
+                            if (this.activeMpInstance === inst) this.feedMediaPlayerTime(v, Date.now());
+                        },
+                        playerState: (v) => {
+                            if (this.activeMpInstance === inst) this.feedMediaPlayerState(v, Date.now());
+                        },
+                    },
+                    this._watchLog
+                );
+                Promise.resolve(p).then((r) => {
+                    probeSub = r;
+                    if (settled && r && this._mpSub !== r) {
+                        try { if (r.shutdown) r.shutdown(); } catch (e) { /* ignore */ }
+                        return;
+                    }
+                    if (!r || r.error) { finish(r, false); return; }
+                    timer = setTimeout(() => { timer = null; finish(probeSub, false); }, 650);
+                    if (timer && typeof timer.unref === 'function') timer.unref();
+                }).catch(() => finish(null, false));
+            } catch (e) { finish(null, false); }
+        };
+        tryNext();
+    }
+
     feedHmiMainMenuMetadata(v) {
         if (!isObj(v)) return;
-        const l1 = typeof v.firstLineText === 'string' ? v.firstLineText.replace(/\0/g, '').trim() : '';
-        const l2 = typeof v.secondLineText === 'string' ? v.secondLineText.replace(/\0/g, '').trim() : '';
-        const l3 = typeof v.thirdLineText === 'string' ? v.thirdLineText.replace(/\0/g, '').trim() : '';
+        const l1 = typeof v.firstLineText === 'string' ? cleanMediaText(v.firstLineText.replace(/\0/g, '').trim(), 160) : '';
+        const l2 = typeof v.secondLineText === 'string' ? cleanMediaText(v.secondLineText.replace(/\0/g, '').trim(), 160) : '';
+        const l3 = typeof v.thirdLineText === 'string' ? cleanMediaText(v.thirdLineText.replace(/\0/g, '').trim(), 160) : '';
+        this.hmiMainMeta = (l1 || l2 || l3) ? { l1, l2, l3 } : null;
         if (l3 && l3 !== l1 && l3 !== l2) {
-            this.hmiMainThird = cleanMediaText(l3, 160);
+            this.hmiMainThird = l3;
         } else if (!l3) {
             this.hmiMainThird = '';
         }
@@ -726,17 +1043,19 @@ class MediaTracker {
         const prevKey = this.hmiMeta ? (this.hmiMeta.title + '|' + this.hmiMeta.artist) : '';
         const nextKey = parsed.title + '|' + parsed.artist;
         this.hmiMeta = parsed;
-        this.source = 'HMI';
-        // Drop stale CarPlayMedia metadata ONLY when playerState explicitly reported not playing
-        if (this.mpMeta && this.mpPlaying === false &&
-            this.mpMeta.artist !== parsed.title && this.mpMeta.artist !== parsed.artist &&
-            this.mpMeta.title !== parsed.title) {
+        if (!this.source) this.source = 'HMI';
+        const wallNow = Date.now();
+        // Drop stale MediaPlayer metadata & cover when HMI switched to a different source/track (e.g. CarPlay -> Bluetooth)
+        const mpMatches = this._mpMatchesHmi(this.mpMeta, parsed);
+        if (this.mpMeta && !mpMatches && (this.mpPlaying === false || (prevKey && prevKey !== nextKey && (wallNow - this.mpUpdatedAt > 2000)))) {
             this.mpMeta = null;
             this._mpCoverFile = '';
+            if (this._coverSource === 'file') {
+                this._clearActiveCover('src:stale');
+            }
         }
         // If cover bytes already arrived just before metadata (common on BMW MGU track switches and startup!),
         // bind them to this track so we NEVER treat valid art as stale!
-        const wallNow = Date.now();
         const bytesAge = this._coverBytesAt > 0 ? (wallNow - this._coverBytesAt) : -1;
         const recentBytes = bytesAge >= 0 && bytesAge < (prevKey ? 1800 : 5000);
         if (recentBytes && (this.cover || this._decodeTimer)) {
@@ -880,14 +1199,16 @@ class MediaTracker {
         }
     }
 
-    feedMediaPlayerMetadata(v, nowMs) {
+    feedMediaPlayerMetadata(v, nowMs, instName) {
         const now = typeof nowMs === 'number' ? nowMs : Date.now();
         const parsed = parseMediaPlayerMetadata(v);
         const prevTrack = this.mpMeta ? (this.mpMeta.title + '|' + this.mpMeta.artist) : '';
         this.mpMeta = parsed;
         if (!parsed) return;
         this.mpUpdatedAt = now;
-        if (!this.source) this.source = 'CarPlay';
+        const srcLbl = friendlySourceLabel(instName || this.activeMpInstance, '', 'MEDIA_PLAYER');
+        if (srcLbl) this.source = srcLbl;
+        else if (!this.source) this.source = 'CarPlay';
         const nextTrack = parsed.title + '|' + parsed.artist;
         const trackChanged = Boolean(prevTrack && prevTrack !== nextTrack);
         if (trackChanged) {
@@ -906,10 +1227,14 @@ class MediaTracker {
         const cleanCover = normCoverPath(parsed.coverFile);
         if (cleanCover) {
             const fileChanged = cleanCover !== this._coverFileLoaded;
+            const samePathNewTrack = trackChanged && !fileChanged;
             this._mpCoverFile = cleanCover;
             if (fileChanged || !this.cover || trackChanged) {
-                this._loadCoverFile(cleanCover, 0);
+                this._loadCoverFile(cleanCover, 0, samePathNewTrack);
             }
+        } else if (trackChanged && this._coverSource === 'file') {
+            this._mpCoverFile = '';
+            this._clearActiveCover('file:none');
         }
         if (trackChanged || !prevTrack) {
             if (!recentBytes && this._needsCoverRecovery()) this._scheduleCoverRefetch(true);
@@ -1109,19 +1434,39 @@ class MediaTracker {
         const h = this.hmiMeta;
         const m = this.mpMeta;
         const mpMatchesHmi = Boolean(h && m && m.explicitTitle && (
-            m.artist === h.title || m.artist === h.artist || m.album === h.artist ||
-            this.mpPlaying || (now - this.mpUpdatedAt < 30000)
+            this._mpMatchesHmi(m, h) ||
+            (this._sourceConfirmed && Boolean(this.activeMpInstance)) ||
+            this.mpPlaying === true ||
+            (this.mpPlaying !== false && (now - this.mpUpdatedAt < 30000))
         ));
+        // On Bluetooth/USB, HmiMediaState.playerMetadata sometimes puts the ALBUM in firstLineText;
+        // when the active MediaPlayer provides explicit TITLE + ALBUM, prefer MediaPlayer's true track title!
+        const hmiShowsAlbumAsTitle = Boolean(h && m && m.explicitTitle && m.album && h.title === m.album && m.title !== m.album);
+        // Only promote mainMenuMetadata.thirdLineText as title when playerMetadata omitted TITLE (e.g. Podcast Show/Date)
+        // AND mainMenuMetadata.l1 !== h.title (so l3 isn't simply the Album on [Title, Artist, Album] Bluetooth layouts!).
+        const mainL3LooksLikeAlbum = Boolean(
+            this.hmiMainMeta && h &&
+            ((this.hmiMainMeta.l1 && this.hmiMainMeta.l1 === h.title) ||
+             (h.album && this.hmiMainThird === h.album))
+        );
+        const canPromoteMainThird = Boolean(
+            h && this.hmiMainThird && !h.explicitTitle && !mainL3LooksLikeAlbum &&
+            (h.firstType === 'ARTIST' || h.firstType === 'ALBUM' || h.secondType === 'ALBUM') &&
+            h.firstType !== 'TITLE' && h.secondType !== 'TITLE'
+        );
 
-        if (h && h.explicitTitle) {
+        if (m && m.explicitTitle && (!h || !h.explicitTitle || hmiShowsAlbumAsTitle) && (!h || mpMatchesHmi)) {
+            title = m.title;
+            artist = m.artist || (h && h.artist !== m.title ? h.artist : '') || '';
+        } else if (h && h.explicitTitle) {
             title = h.title;
             artist = h.artist || (mpMatchesHmi ? m.artist : '');
         } else if (m && m.title && (!h || mpMatchesHmi)) {
             title = m.title;
             artist = m.artist || (h ? h.title : '') || '';
-        } else if (h && this.hmiMainThird && h.firstType !== 'TITLE') {
+        } else if (canPromoteMainThird) {
             title = this.hmiMainThird;
-            artist = h.title || h.artist || '';
+            artist = (h.firstType === 'ARTIST' ? h.title : '') || h.artist || h.title || '';
         } else if (h) {
             title = h.title;
             artist = h.artist || '';
@@ -1156,6 +1501,7 @@ class MediaTracker {
             coverSource: active && this.cover ? this._coverSource : '',
             coverDiag: this._coverDiag + (this._coverFileDiag ? (' | ' + this._coverFileDiag) : ''),
             hmiCoverFrames: this._hmiCoverNonEmpty + '/' + this._hmiCoverTotal,
+            activeMpInstance: this.activeMpInstance || '',
             trackSinceMs: this.trackSinceMs || now,
             rawShape: h ? h.shape : (m ? 'CarPlayMeta' : '--'),
             page: PAGES[this.pageIndex] || 'media',
@@ -1170,6 +1516,9 @@ class MediaTracker {
     start(ctx, log, opts) {
         this._stopped = false;
         this._startedAt = Date.now();
+        this._watchCtx = ctx || null;
+        this._watchLog = log || null;
+        this._probedFallback = false;
         const o = opts || {};
         if (Array.isArray(o.coverRetryDelaysMs) && o.coverRetryDelaysMs.length > 0) {
             this._coverRetryDelays = o.coverRetryDelaysMs;
@@ -1215,21 +1564,31 @@ class MediaTracker {
 
         try {
             addSub(ctx.signals.watch(
-                'de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer',
-                'CarPlayMedia',
+                'de.bmw.infotainment.entertainment.mediasource.MediaSource',
+                '1',
                 {
-                    currentItemMetadata: (v) => this.feedMediaPlayerMetadata(v, Date.now()),
-                    currentItemTime: (v) => this.feedMediaPlayerTime(v, Date.now()),
-                    playerState: (v) => this.feedMediaPlayerState(v, Date.now()),
+                    sources: (v) => this.feedMediaSources(v),
+                    activeSourceId: (v) => this.feedActiveSourceId(v),
                 },
                 log
             ), (r) => {
-                this._mpSub = r;
-                if (this._needsCoverRecovery()) {
-                    this._scheduleCoverRefetch(false);
-                }
+                this._srcSub = r;
             });
         } catch (e) { /* optional */ }
+
+        // Start with CarPlayMedia until MediaSource reports the active source (switching cleanly if BT/USB/Radio!)
+        if (!this.activeMpInstance && !this._sourceConfirmed) {
+            this._switchMediaPlayer('CarPlayMedia');
+        }
+
+        // If MediaSource is unavailable on an older head unit and BT/USB is playing, probe fallback instances once
+        this._probeTimer = setTimeout(() => {
+            this._probeTimer = null;
+            if (!this._stopped && !this._sourceConfirmed && this.hmiMeta && !this.cover) {
+                this._probeFallbackMediaPlayers();
+            }
+        }, 1800);
+        if (this._probeTimer && typeof this._probeTimer.unref === 'function') this._probeTimer.unref();
 
         if (!o.skipStalk) {
             try {
@@ -1253,9 +1612,15 @@ class MediaTracker {
             clearTimeout(this._decodeTimer);
             this._decodeTimer = null;
         }
+        if (this._probeTimer) {
+            clearTimeout(this._probeTimer);
+            this._probeTimer = null;
+        }
         this._cancelCoverRetry();
         this._cancelFileRetry();
         this._pendingCoverSource = '';
+        this._mpSwitchSeq++;
+        this._shutdownMpSub();
         for (let i = 0; i < this._subs.length; i++) {
             const s = this._subs[i];
             try {
@@ -1265,7 +1630,10 @@ class MediaTracker {
         }
         this._subs = [];
         this._hmiSub = null;
-        this._mpSub = null;
+        this._srcSub = null;
+        this._watchCtx = null;
+        this._watchLog = null;
+        this.activeMpInstance = '';
     }
 }
 
