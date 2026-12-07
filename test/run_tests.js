@@ -1660,7 +1660,7 @@ function inBox(x, y, box) {
     });
 
     /* 16. v0.7.1: Int64 CoverArt Update (Never Stuck), CJK Title/Artist Rendering, Widget Checkboxes & Charging Finish Time + Power Meter */
-    await test('v0.7.1: Int64 coverArt updates across tracks, Chinese/Japanese titles render cleanly, and Charging locks finish-time + kW meter', () => {
+    await test('v0.7.1: Int64 coverArt updates across tracks, mid-track cover recovery, Chinese/Japanese titles & Charging power meter', async () => {
         // A. Cover art must NEVER stick when BMW sends Int64 object coverArtId ({ high: 0, low: 1 }) or reuses IDs!
         const mt = new MediaTracker();
         const cvBlue = new Canvas(64, 64);
@@ -1680,6 +1680,48 @@ function inBox(x, y, box) {
         let snap2 = mt.snapshot(2050, false);
         assert(snap2.coverRev > snap1.coverRev && snap2.cover.id !== snap1.cover.id, 'second track cover must invalidate Int64 collision cache');
         assert(snap2.cover.d[0] > snap2.cover.d[2], 'second cover must update to red artwork');
+
+        // A2. Mid-track initial connect recovery: initial empty totalSize=0 frame must NOT poison refetch,
+        //     and bounded retry must pull coverArt automatically when already playing mid-track on connect!
+        const mtMid = new MediaTracker();
+        let coverQueries = 0;
+        mtMid.start({
+            signals: {
+                watch(iface, _inst, handlers) {
+                    if (iface === 'de.bmw.infotainment.hmi.hmimediastate.HmiMediaState') {
+                        // Simulate mid-track connect where metadata arrives before coverArt is ready
+                        handlers.playerMetadata({ firstLineText: 'Mid-Track Song', firstLineType: 3, secondLineText: 'Mid Artist', secondLineType: 1 });
+                        handlers.coverArt({ coverArtId: 0, totalSize: 0, offset: 0, coverArt: [] });
+                        return Promise.resolve({
+                            proxy: {
+                                getValue(field) {
+                                    if (field === 'coverArt') {
+                                        coverQueries++;
+                                        if (coverQueries === 1) return Promise.resolve({ coverArtId: 0, totalSize: 0, offset: 0, coverArt: [] });
+                                        return Promise.resolve({ coverArtId: 9, totalSize: pngBlue.length, offset: 0, coverArt: pngBlue });
+                                    }
+                                    return Promise.resolve(null);
+                                },
+                            },
+                            shutdown() {},
+                        });
+                    }
+                    return Promise.resolve({ proxy: { getValue: () => Promise.resolve(null) }, shutdown() {} });
+                },
+            },
+        }, { info() {}, warn() {} }, { skipStalk: true });
+        await new Promise((res) => setTimeout(res, 650));
+        assert(coverQueries >= 2, 'mid-track connect must retry coverArt automatically after initial empty frame, got queries=' + coverQueries);
+        assert(mtMid.cover && mtMid.cover.d[2] > mtMid.cover.d[0], 'mid-track connect must decode recovered album art without skipping tracks');
+        assert.strictEqual(mtMid._coverRefetchTimer, null, 'cover retry timer must stop immediately once album art loads');
+
+        // A3. Failing CarPlay COVER_FILE path must NEVER cancel an in-flight SOME/IP coverArt decode
+        mtMid.feedHmiMetadata({ firstLineText: 'Race Track', firstLineType: 3, secondLineText: 'Race Artist', secondLineType: 1 }, 5000);
+        mtMid.feedHmiCoverArt({ coverArtId: 10, totalSize: pngRed.length, offset: 0, coverArt: pngRed }, false);
+        mtMid._loadCoverFile('/nonexistent/cluster-metrics-missing-cover.jpg');
+        await new Promise((res) => setTimeout(res, 110));
+        assert(mtMid.cover && mtMid.cover.d[0] > mtMid.cover.d[2], 'failed COVER_FILE lookup must never cancel in-flight SOME/IP coverArt decode');
+        mtMid.stop();
 
         // B. Chinese & Japanese title/artist preservation (never "[Track]") + Canvas glyph rendering + CJK pagination
         const jpTitle = '\u591c\u306b\u99c6\u3051\u308b'; // "Yoru ni Kakeru"
