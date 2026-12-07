@@ -1078,7 +1078,7 @@ class HudAlertTracker {
                 });
             }
             if (!tr.delayText && isNum(tr.delaySec) && tr.delaySec >= 60) {
-                tr.delayText = formatDelayMin(tr.delaySec, true);
+                tr.delayText = formatDelayMin(tr.delaySec, false);
             }
             best.traffic = tr;
         }
