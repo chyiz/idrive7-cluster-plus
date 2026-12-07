@@ -1004,7 +1004,14 @@ function inBox(x, y, box) {
                 const spec = sigs[iname];
                 const wantInst = spec._instances || '1';
                 const availInsts = instMap[iname] || {};
-                assert(wantInst in availInsts, iname + ' instance "' + wantInst + '" missing in G30 catalog: ' + JSON.stringify(availInsts));
+                if (wantInst !== '*') {
+                    const wantList = Array.isArray(wantInst) ? wantInst : [wantInst];
+                    wantList.forEach((wi) => {
+                        if (wi !== '*') assert(wi in availInsts, iname + ' instance "' + wi + '" missing in G30 catalog: ' + JSON.stringify(availInsts));
+                    });
+                } else {
+                    assert(Object.keys(availInsts).length > 0, iname + ' has no instances in G30 catalog');
+                }
                 const catFields = inf.fields || {};
                 const catMethods = inf.methods || {};
                 const catEvents = inf.events || {};
@@ -4573,6 +4580,147 @@ function inBox(x, y, box) {
             try { fs.unlinkSync(tmpCover); } catch (e) {}
         }
         mt.stop();
+    });
+
+    /* 30. Multi-source MediaSource routing (Bluetooth / USB / CarPlay switching, in-place COVER_FILE overwrite & album-vs-title fix) */
+    await test('Multi-source MediaSource routes BT/USB MediaPlayer covers, clears stale CarPlay cover on switch & fixes BT album-as-title', async () => {
+        const cvCp = new Canvas(64, 64);
+        cvCp.clear('#2563eb');
+        const pngCp = cvCp.png();
+        const cvBt = new Canvas(64, 64);
+        cvBt.clear('#16a34a');
+        const pngBt = cvBt.png();
+        const cvUsb1 = new Canvas(64, 64);
+        cvUsb1.clear('#ea580c');
+        const pngUsb1 = cvUsb1.png();
+        const cvUsb2 = new Canvas(64, 64);
+        cvUsb2.clear('#dc2626');
+        const pngUsb2 = cvUsb2.png();
+
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-mediasrc-'));
+        const cpFile = path.join(tmpDir, 'cp_cover.png');
+        const btFile = path.join(tmpDir, 'bt_cover.png');
+        const usbFile = path.join(tmpDir, 'usb_shared_cover.png');
+        fs.writeFileSync(cpFile, pngCp);
+        fs.writeFileSync(btFile, pngBt);
+        fs.writeFileSync(usbFile, pngUsb1);
+
+        try {
+            const mt = new MediaTracker();
+            const watchedInsts = [];
+            const shutdownInsts = [];
+            let srcHandlers = null;
+            let hmiHandlers = null;
+            const mpHandlersByInst = {};
+
+            mt.start({
+                signals: {
+                    watch(iface, inst, handlers) {
+                        if (iface === 'de.bmw.infotainment.entertainment.mediasource.MediaSource') {
+                            srcHandlers = handlers;
+                            return Promise.resolve({ proxy: { getValue: () => Promise.resolve(null) }, shutdown() {} });
+                        }
+                        if (iface === 'de.bmw.infotainment.hmi.hmimediastate.HmiMediaState') {
+                            hmiHandlers = handlers;
+                            return Promise.resolve({ proxy: { getValue: () => Promise.resolve(null) }, shutdown() {} });
+                        }
+                        if (iface === 'de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer') {
+                            watchedInsts.push(inst);
+                            mpHandlersByInst[inst] = handlers;
+                            return Promise.resolve({
+                                proxy: { getValue: () => Promise.resolve(null) },
+                                shutdown() { shutdownInsts.push(inst); },
+                            });
+                        }
+                        return Promise.resolve({ proxy: { getValue: () => Promise.resolve(null) }, shutdown() {} });
+                    },
+                },
+            }, { info() {}, warn() {} }, { skipStalk: true, coverRetryDelaysMs: [200, 500] });
+            await new Promise((res) => setTimeout(res, 20));
+
+            srcHandlers.sources([
+                { sourceId: 'SRC_CP', displayText: 'Apple CarPlay', playerType: 8, instanceId: 'CarPlayMedia' },
+                { sourceId: 'SRC_BT', displayText: 'iPhone Bluetooth', playerType: 'MEDIA_PLAYER', instanceId: 'ExternalDeviceBtA' },
+                { sourceId: 'SRC_USB', displayText: 'USB Drive', playerType: { name: 'MEDIA_PLAYER', value: 8 }, instanceId: 'ExternalDeviceUsbFrontA' },
+                { sourceId: 'SRC_FM', displayText: 'FM Radio', playerType: 1, instanceId: '' },
+            ]);
+
+            // 1. Start on CarPlay with blue artwork
+            srcHandlers.activeSourceId('SRC_CP');
+            mpHandlersByInst.CarPlayMedia.currentItemMetadata([
+                { key: 'TITLE', value: { stringValue: 'CarPlay Song' } },
+                { key: 'ARTIST', value: { stringValue: 'CP Artist' } },
+                { key: 'COVER_FILE', value: { stringValue: cpFile } },
+            ]);
+            await new Promise((res) => setTimeout(res, 60));
+            let s = mt.snapshot(Date.now(), false);
+            assert(s.cover && s.cover.d[2] > 200, 'CarPlay blue cover must load');
+            assert.strictEqual(s.activeMpInstance, 'CarPlayMedia');
+
+            // 2. Switch to Bluetooth: must shut down CarPlayMedia, CLEAR stale CarPlay cover, open ExternalDeviceBtA,
+            //    load green BT cover, AND show real track title even when HmiMediaState sends ALBUM in line 1!
+            srcHandlers.activeSourceId('SRC_BT');
+            assert.strictEqual(mt.cover, null, 'switching from CarPlay to BT must immediately clear old CarPlay cover');
+            await new Promise((res) => setTimeout(res, 25));
+            assert(shutdownInsts.indexOf('CarPlayMedia') >= 0, 'CarPlayMedia proxy must shut down on source switch');
+            assert(watchedInsts.indexOf('ExternalDeviceBtA') >= 0, 'ExternalDeviceBtA must be watched when BT is active');
+
+            hmiHandlers.playerMetadata({
+                firstLineText: 'Greatest Hits Album', firstLineType: { name: 'ALBUM', value: 2 },
+                secondLineText: 'BT Singer', secondLineType: { name: 'ARTIST', value: 1 },
+            });
+            hmiHandlers.mainMenuMetadata({
+                firstLineText: 'Real BT Track', secondLineText: 'BT Singer', thirdLineText: 'Greatest Hits Album',
+            });
+            mpHandlersByInst.ExternalDeviceBtA.currentItemMetadata([
+                { key: 3, value: { stringValue: 'Real BT Track' } },
+                { key: 5, value: { stringValue: 'BT Singer' } },
+                { key: 7, value: { stringValue: 'Greatest Hits Album' } },
+                { key: 17, value: { stringValue: btFile } },
+            ]);
+            await new Promise((res) => setTimeout(res, 60));
+            s = mt.snapshot(Date.now(), false);
+            assert.strictEqual(s.title, 'Real BT Track', 'BT title must show actual track title, NOT album name');
+            assert.strictEqual(s.artist, 'BT Singer', 'BT artist must be preserved');
+            assert(s.cover && s.cover.d[1] > 140 && s.cover.d[2] < 100, 'BT green cover must load via ExternalDeviceBtA COVER_FILE');
+            assert.strictEqual(s.activeMpInstance, 'ExternalDeviceBtA');
+
+            // 3. Switch to USB audio with in-place overwritten COVER_FILE across two tracks
+            srcHandlers.activeSourceId('SRC_USB');
+            await new Promise((res) => setTimeout(res, 25));
+            assert(watchedInsts.indexOf('ExternalDeviceUsbFrontA') >= 0, 'ExternalDeviceUsbFrontA must be watched on USB');
+            mpHandlersByInst.ExternalDeviceUsbFrontA.currentItemMetadata([
+                { key: 'TITLE', value: { stringValue: 'USB Song 1' } },
+                { key: 'ARTIST', value: { stringValue: 'USB Band' } },
+                { key: 'COVER_FILE', value: { stringValue: usbFile } },
+            ]);
+            await new Promise((res) => setTimeout(res, 60));
+            s = mt.snapshot(Date.now(), false);
+            assert(s.cover && s.cover.d[0] > 200 && s.cover.d[1] > 70, 'USB Track 1 orange cover must load');
+
+            // USB Track 2 reuses the SAME file path and overwrites it 100ms after metadata arrives!
+            mpHandlersByInst.ExternalDeviceUsbFrontA.currentItemMetadata([
+                { key: 'TITLE', value: { stringValue: 'USB Song 2' } },
+                { key: 'ARTIST', value: { stringValue: 'USB Band' } },
+                { key: 'COVER_FILE', value: { stringValue: usbFile } },
+            ]);
+            setTimeout(() => { try { fs.writeFileSync(usbFile, pngUsb2); } catch (e) {} }, 100);
+            await new Promise((res) => setTimeout(res, 560));
+            s = mt.snapshot(Date.now(), false);
+            assert(s.cover && s.cover.d[0] > 190 && s.cover.d[1] < 50, 'USB Track 2 overwritten in-place COVER_FILE must refresh to red art');
+
+            // 4. Pure HmiMediaState fallback (no MediaPlayer): mainMenuMetadata [Title, Artist, Album] must NOT promote Album into Title!
+            const mtHmiOnly = new MediaTracker();
+            mtHmiOnly.feedHmiMetadata({ firstLineText: 'Song Name', firstLineType: 0, secondLineText: 'Band Name', secondLineType: 1 }, Date.now());
+            mtHmiOnly.feedHmiMainMenuMetadata({ firstLineText: 'Song Name', secondLineText: 'Band Name', thirdLineText: 'Album Name' });
+            const sh = mtHmiOnly.snapshot(Date.now(), false);
+            assert.strictEqual(sh.title, 'Song Name', 'mainMenuMetadata thirdLineText album must NEVER overwrite Song Name');
+            assert.strictEqual(sh.artist, 'Band Name');
+
+            mt.stop();
+        } finally {
+            fs.rmSync(tmpDir, { recursive: true, force: true });
+        }
     });
 
     console.log('\nAll ' + passed + ' tests passed.');
