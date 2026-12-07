@@ -4185,6 +4185,14 @@ function inBox(x, y, box) {
         assert.strictEqual(s2.ratioText, '1.67:1');
         assert.strictEqual(s2.inputTorqueNm, 385);
 
+        // Sub-250ms hardware event-edge shift (completed between render ticks) must still record exact duration
+        const sHw = gt.update({
+            gear: 8, stage: 'D', speedKmh: 110, iceRpm: 0, emotorRpm: null, hvKw: 14,
+            engagement: 'locked', hwShift: { from: 7, to: 8, durationMs: 145, atMs: 3200 },
+        }, 3250);
+        assert(sHw.lastShift && sHw.lastShift.from === 7 && sHw.lastShift.to === 8 && sHw.lastShift.durationMs === 145,
+            'event-edge hwShift must preserve sub-250ms hardware shift timing (145ms)');
+
         // Sailing overrides to 'sailing'
         const s3 = gt.update({ gear: 7, stage: 'D', speedKmh: 90, iceRpm: 0, sailing: true, engagement: 'open' }, 3000);
         assert.strictEqual(s3.clutchState, 'sailing');

@@ -2367,7 +2367,7 @@ class OverlayRenderer {
         let clBg = [22, 34, 50, 228];
         let clRim = [100, 128, 160, 185];
         if (cState === 'locked') {
-            clLabel = 'LOCKED';
+            clLabel = 'DIRECT';
             clCol = COL.green;
             clBg = [14, 52, 42, 234];
             clRim = [52, 211, 153, 215];
@@ -2400,12 +2400,14 @@ class OverlayRenderer {
         drawTextOutline(cv, clFit.text, pillX + Math.round(pillW / 2), 136, clFit.size, clCol, { font: 'bold', align: 'center' });
 
         const ls = gbx.lastShift;
+        const hasTimedShift = Boolean(ls && ls.from && ls.to && ls.from !== ls.to &&
+            typeof ls.durationMs === 'number' && isFinite(ls.durationMs) && ls.durationMs > 0);
         if (isCold && prof.coldCeilingRpm) {
             const coldTxt = 'MAX ' + Math.round(prof.coldCeilingRpm);
             const cFit = fitTextLine(cv, coldTxt, topRightSafe - (pillX + pillW + 8), [19, 17, 16], 'bold');
             drawTextOutline(cv, cFit.text, topRightSafe, 137, cFit.size, '#93c5fd', { font: 'bold', align: 'right' });
-        } else if (ls && ls.from && ls.to) {
-            const shiftVal = ls.from + '->' + ls.to + (typeof ls.durationMs === 'number' ? (' ' + ls.durationMs + 'ms') : '');
+        } else if (hasTimedShift) {
+            const shiftVal = ls.from + '->' + ls.to + ' ' + Math.round(ls.durationMs) + 'ms';
             const shFit = fitTextLine(cv, shiftVal, topRightSafe - (pillX + pillW + 8), [19, 17, 16], 'bold');
             drawTextOutline(cv, shFit.text, topRightSafe, 137, shFit.size, '#d8e2ee', { font: 'bold', align: 'right' });
         } else if (gbx.ratioText) {
