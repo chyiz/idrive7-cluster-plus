@@ -3809,6 +3809,33 @@ function inBox(x, y, box) {
         assert.strictEqual(decFactory.resetLabel, 'SINCE FACTORY');
         assert(Math.abs((235.214583 / decFactory.avgFuelL100) - 27.8) < 0.05);
 
+        // Bitfield / zero activeResetLogic without ConsumptionHistory3 or KombiIF match must NEVER fabricate 'SINCE START'
+        const decBitfield = decodeResetLogicData(Object.assign({}, rl3Sample, { activeResetLogic: 31, availableResetLogic: 31 }), unitsMod.US_PRESET);
+        assert.strictEqual(decBitfield.resetLabel, '', 'bitfield activeResetLogic must omit label cleanly rather than inventing SINCE START');
+        assert.strictEqual(decBitfield.resetOption, null);
+
+        // Explicit ConsumptionHistory3.resetOption (preferredResetOption) locks exact label & bucket even over bitfield activeResetLogic
+        const decCh3 = decodeResetLogicData(Object.assign({}, rl3Sample, { activeResetLogic: 31 }), unitsMod.US_PRESET, { preferredResetOption: 'REFUEL' });
+        assert.strictEqual(decCh3.resetOption, 'refuel');
+        assert.strictEqual(decCh3.resetLabel, 'SINCE REFUEL');
+        assert(Math.abs((235.214583 / decCh3.avgFuelL100) - 26.2) < 0.05);
+
+        // Stale activeResetLogic=4 contradicted by live KombiIF BC1 matching REFUEL (26.2 MPG / 3.1 mi/kWh) re-locks to SINCE REFUEL;
+        // ambiguous mismatch omits the label cleanly so wrong 'SINCE START' is never shown
+        const decKombiMatch = decodeResetLogicData(
+            Object.assign({}, rl3Sample, { activeResetLogic: 4 }),
+            unitsMod.US_PRESET,
+            { kombiFuelL100: 235.214583 / 26.2, kombiEvKmPerKwh: 3.1 * 1.609344 }
+        );
+        assert.strictEqual(decKombiMatch.resetLabel, 'SINCE REFUEL');
+        const decKombiAmbig = decodeResetLogicData(
+            Object.assign({}, rl3Sample, { activeResetLogic: 4 }),
+            unitsMod.US_PRESET,
+            { kombiFuelL100: 235.214583 / 44.0, kombiEvKmPerKwh: 6.2 * 1.609344 }
+        );
+        assert.strictEqual(decKombiAmbig.resetLabel, '', 'contradicted stale activeResetLogic with no unique bucket match must omit label');
+        assert.strictEqual(decKombiAmbig.avgEvKmPerKwh, null, 'unconfirmed ResetLogic bucket must defer to live KombiIF BC1 average');
+
         // Metric L/100km + kWh/100km + KombiIF commaPositionValueBC
         const decMetric = decodeResetLogicData({
             activeResetLogic: 4,
@@ -3845,20 +3872,24 @@ function inBox(x, y, box) {
         r.render(evModel, cSet, 1000);
         assert.strictEqual(r.lastSummary.rightWidgetPage, 'efficiency');
         const cv = r.layers.right_widget.cv;
-        let evCyan = 0, evBelow = 0;
+        let evCyan = 0, evCyanHigh = 0, evBelow = 0;
         for (let y = 0; y < cv.h; y++) {
             for (let x = 0; x < cv.w; x++) {
                 const o = (y * cv.w + x) * 4;
                 if (cv.d[o + 3] > 0) {
                     if (y >= 456) evBelow++;
-                    if (y >= 102 && y <= 302 && cv.d[o + 2] > 210 && cv.d[o + 2] > cv.d[o] + 90) evCyan++;
+                    if (y >= 98 && y <= 324 && cv.d[o + 2] > 210 && cv.d[o + 2] > cv.d[o] + 90) {
+                        evCyan++;
+                        if (y < 230) evCyanHigh++;
+                    }
                 }
             }
         }
-        assert(evCyan > 800, 'EV mode (even in Sport driveMode!) must render cyan EV chevron fill, got ' + evCyan);
+        assert(evCyan > 800, 'EV mode (even in Sport driveMode!) must render cyan EV boomerang fill, got ' + evCyan);
+        assert.strictEqual(evCyanHigh, 0, '4.2 mi/kWh on wide 0..20 mi/kWh scale must stay below mid-scale (y>=230), got high=' + evCyanHigh);
         assert.strictEqual(evBelow, 0, 'efficiency widget must keep ry >= 456 completely clear above locked page dots');
 
-        // Switch active powertrain to Gas (profile.isEv=false) with ICE warm-up reason -> silver-white Gas chevron + amber status dot!
+        // Switch active powertrain to Gas (profile.isEv=false) with ICE warm-up reason -> silver-white Gas boomerang + wide 0..90 MPG!
         const gasModel = Object.assign({}, evModel, {
             profile: { vehicleType: 'phev', engineOn: true, mode: 'gas_warm', isEv: false, isCold: false, coldCeilingRpm: null, alert: null },
             efficiency: { evKmPerKwh: null, fuelLPer100km: 7.4, isDfco: false },
@@ -3866,8 +3897,8 @@ function inBox(x, y, box) {
         });
         r.render(gasModel, cSet, 1500);
         let gasCyanInBar = 0, gasSilverInBar = 0;
-        for (let y = 102; y <= 302; y++) {
-            for (let x = 228; x <= 316; x++) {
+        for (let y = 98; y <= 324; y++) {
+            for (let x = 228; x <= 324; x++) {
                 const o = (y * cv.w + x) * 4;
                 if (cv.d[o + 3] > 200) {
                     if (cv.d[o + 2] > cv.d[o] + 80) gasCyanInBar++;

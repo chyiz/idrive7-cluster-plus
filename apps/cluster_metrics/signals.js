@@ -1060,10 +1060,14 @@ function decodeResetOption(raw) {
 /**
  * Decode BMW ResetLogic3.bcDataAll / ResetLogic.bcDataAll / ResetLogic.averageConsumption
  * into active Car Status range selection + canonical fuel (L/100km) & electric (km/kWh) averages.
+ *
+ * Never invents a hardcoded 'SINCE START' label when BMW's active selection is unavailable,
+ * encoded as a multi-bit bitfield, or contradicted by live KombiIF BC1 averages.
  */
-function decodeResetLogicData(v, fallbackUnits) {
+function decodeResetLogicData(v, fallbackUnits, opts) {
     if (!v || typeof v !== 'object') return null;
     const fb = fallbackUnits || {};
+    const o = opts || {};
     const fbFuelEnum = fb.fuelEffUnit === 'mpg_us' ? 3 : (fb.fuelEffUnit === 'mpg_uk' ? 2 : (fb.fuelEffUnit === 'km_l' ? 4 : 1));
     const fbEvKind = fb.evEffUnit || 'mi_kwh';
 
@@ -1078,81 +1082,169 @@ function decodeResetLogicData(v, fallbackUnits) {
         const evUnitRaw = unitsObj.averageConsumptionElectric !== undefined
             ? unitsObj.averageConsumptionElectric
             : unitsObj.electricConsumption;
-        const activeMeta = decodeResetOption(v.activeResetLogic);
-
-        let picked = null;
-        if (activeMeta) {
-            for (let i = 0; i < list.length; i++) {
-                const em = decodeResetOption(list[i] && list[i].resetOption);
-                if (em && em.code === activeMeta.code) {
-                    picked = list[i];
-                    break;
-                }
-            }
-        }
-        if (!picked && typeof v.activeResetLogic === 'number' && v.activeResetLogic >= 0 && v.activeResetLogic < list.length) {
-            picked = list[v.activeResetLogic];
-        }
-        if (!picked) {
-            for (let i = 0; i < list.length; i++) {
-                const em = decodeResetOption(list[i] && list[i].resetOption);
-                if (em && em.code === 4) { picked = list[i]; break; }
-            }
-        }
-        if (!picked) picked = list[0];
-        if (!picked || typeof picked !== 'object') return null;
-
-        const pickedMeta = decodeResetOption(picked.resetOption) || activeMeta || { code: 4, id: 'trip', label: 'SINCE START' };
-        const rawFuel = picked.consumptionCombustionAverageDigit !== undefined
-            ? picked.consumptionCombustionAverageDigit : picked.consumptionAverage;
-        const rawEv = picked.consumptionElectricAverageDigit !== undefined
-            ? picked.consumptionElectricAverageDigit : picked.consumptionElectricAverage;
-
-        const fuelValid = typeof rawFuel === 'number' && isFinite(rawFuel) && rawFuel > 0 && rawFuel !== 4095 && rawFuel < 65530;
-        const avgFuelL100 = fuelValid ? bcToL100(rawFuel * 0.1, fuelUnit) : null;
-        const avgEvKmPerKwh = bcEvToKmPerKwh(rawEv, evUnitRaw, null, true, fbEvKind);
-
         const isMiles = unitsObj.tachoDigital === 2 || unitsObj.tachoDigital === 'MILES';
         const distScale = isMiles ? (0.1 * 1.609344) : 0.1;
+
+        const parseEntry = (entry) => {
+            if (!entry || typeof entry !== 'object') return null;
+            const meta = decodeResetOption(entry.resetOption);
+            const rawFuel = entry.consumptionCombustionAverageDigit !== undefined
+                ? entry.consumptionCombustionAverageDigit : entry.consumptionAverage;
+            const rawEv = entry.consumptionElectricAverageDigit !== undefined
+                ? entry.consumptionElectricAverageDigit : entry.consumptionElectricAverage;
+            const fuelValid = typeof rawFuel === 'number' && isFinite(rawFuel) && rawFuel > 0 && rawFuel !== 4095 && rawFuel < 65530;
+            const avgFuelL100 = fuelValid ? bcToL100(rawFuel * 0.1, fuelUnit) : null;
+            const avgEvKmPerKwh = bcEvToKmPerKwh(rawEv, evUnitRaw, null, true, fbEvKind);
+            return { entry, meta, rawFuel, rawEv, avgFuelL100, avgEvKmPerKwh };
+        };
+
+        const entries = [];
+        for (let i = 0; i < list.length; i++) {
+            const pe = parseEntry(list[i]);
+            if (pe) entries.push(pe);
+        }
+        if (!entries.length) return null;
+
+        const findByCode = (code) => {
+            for (let i = 0; i < entries.length; i++) {
+                if (entries[i].meta && entries[i].meta.code === code) return entries[i];
+            }
+            return null;
+        };
+
+        // 1. Explicit Trip Data / ConsumptionHistory3 resetOption (typed ResetOption enum)
+        const extMeta = decodeResetOption(o.preferredResetOption);
+
+        // 2. ResetLogic3.activeResetLogic — reject 0, out-of-range, or multi-bit bitfields
+        const rawAct = v.activeResetLogic;
+        const isBitfield = typeof rawAct === 'number' &&
+            (rawAct <= 0 || rawAct > 6 || (typeof v.availableResetLogic === 'number' && v.availableResetLogic > 6 && rawAct === v.availableResetLogic));
+        const rlMeta = isBitfield ? null : decodeResetOption(rawAct);
+
+        // Helper: relative error against live KombiIF BC1 average (which BMW syncs to "Values since")
+        const kFuel = (typeof o.kombiFuelL100 === 'number' && isFinite(o.kombiFuelL100) && o.kombiFuelL100 > 0) ? o.kombiFuelL100 : null;
+        const kEv = (typeof o.kombiEvKmPerKwh === 'number' && isFinite(o.kombiEvKmPerKwh) && o.kombiEvKmPerKwh > 0) ? o.kombiEvKmPerKwh : null;
+        const bcRelErr = (pe) => {
+            let errs = 0, sum = 0;
+            if (kEv !== null && pe.avgEvKmPerKwh !== null) {
+                sum += Math.abs(pe.avgEvKmPerKwh - kEv) / Math.max(0.2, kEv);
+                errs++;
+            }
+            if (kFuel !== null && pe.avgFuelL100 !== null) {
+                sum += Math.abs(pe.avgFuelL100 - kFuel) / Math.max(0.5, kFuel);
+                errs++;
+            }
+            return errs > 0 ? (sum / errs) : null;
+        };
+
+        // Try unique bucket match against KombiIF BC1 when multiple buckets exist
+        const matchUniqueByKombi = () => {
+            if (entries.length < 2 || (kEv === null && kFuel === null)) return null;
+            const scored = [];
+            for (let i = 0; i < entries.length; i++) {
+                const e = bcRelErr(entries[i]);
+                if (e !== null && entries[i].meta) scored.push({ pe: entries[i], err: e });
+            }
+            if (scored.length < 2) return null;
+            scored.sort((a, b) => a.err - b.err);
+            if (scored[0].err <= 0.045 && (scored[1].err - scored[0].err) >= 0.05) {
+                return scored[0].pe;
+            }
+            return null;
+        };
+
+        let picked = null;
+        let labelMeta = null;
+        let selSrc = 'none';
+
+        if (extMeta) {
+            picked = findByCode(extMeta.code);
+            labelMeta = (picked && picked.meta) || extMeta;
+            selSrc = 'ch3';
+        } else if (rlMeta) {
+            const rlCand = findByCode(rlMeta.code);
+            const rlErr = rlCand ? bcRelErr(rlCand) : null;
+            if (rlCand && (rlErr === null || rlErr <= 0.07)) {
+                picked = rlCand;
+                labelMeta = rlCand.meta || rlMeta;
+                selSrc = 'rl';
+            } else {
+                // activeResetLogic disagreed with live KombiIF BC1 (static in-car field): try unique BC1 bucket match, else omit label!
+                const kMatch = matchUniqueByKombi();
+                if (kMatch) {
+                    picked = kMatch;
+                    labelMeta = kMatch.meta;
+                    selSrc = 'bc_match';
+                } else {
+                    picked = rlCand || entries[0];
+                    labelMeta = null;
+                    selSrc = 'rl_mismatch';
+                }
+            }
+        } else {
+            const kMatch = matchUniqueByKombi();
+            if (kMatch) {
+                picked = kMatch;
+                labelMeta = kMatch.meta;
+                selSrc = 'bc_match';
+            } else {
+                // Unknown active selection: never invent 'SINCE START'; still use trip bucket for distance counters only
+                picked = findByCode(4) || entries[0];
+                labelMeta = null;
+                selSrc = 'unknown';
+            }
+        }
+
+        const entry = picked ? picked.entry : entries[0].entry;
+        const pAvgFuel = picked ? picked.avgFuelL100 : null;
+        const pAvgEv = picked ? picked.avgEvKmPerKwh : null;
+        const rawFuel = picked ? picked.rawFuel : undefined;
+        const rawEv = picked ? picked.rawEv : undefined;
+
         let edriveDistKm = null;
-        if (typeof picked.counterDistanceEDrive === 'number' && isFinite(picked.counterDistanceEDrive) &&
-            picked.counterDistanceEDrive >= 0 && picked.counterDistanceEDrive < 0xFFFFFFF0) {
-            edriveDistKm = picked.counterDistanceEDrive * distScale;
+        if (typeof entry.counterDistanceEDrive === 'number' && isFinite(entry.counterDistanceEDrive) &&
+            entry.counterDistanceEDrive >= 0 && entry.counterDistanceEDrive < 0xFFFFFFF0) {
+            edriveDistKm = entry.counterDistanceEDrive * distScale;
         }
         let tripDistKm = null;
-        if (typeof picked.counterDistance === 'number' && isFinite(picked.counterDistance) &&
-            picked.counterDistance >= 0 && picked.counterDistance < 0xFFFFFFF0) {
-            tripDistKm = picked.counterDistance * distScale;
+        if (typeof entry.counterDistance === 'number' && isFinite(entry.counterDistance) &&
+            entry.counterDistance >= 0 && entry.counterDistance < 0xFFFFFFF0) {
+            tripDistKm = entry.counterDistance * distScale;
         }
         let coastingDistKm = null;
-        if (typeof picked.counterDistanceCoasting === 'number' && isFinite(picked.counterDistanceCoasting) &&
-            picked.counterDistanceCoasting >= 0 && picked.counterDistanceCoasting < 0xFFFFFFF0) {
-            coastingDistKm = picked.counterDistanceCoasting * distScale;
+        if (typeof entry.counterDistanceCoasting === 'number' && isFinite(entry.counterDistanceCoasting) &&
+            entry.counterDistanceCoasting >= 0 && entry.counterDistanceCoasting < 0xFFFFFFF0) {
+            coastingDistKm = entry.counterDistanceCoasting * distScale;
         }
         let avgSpeedKmh = null;
-        if (typeof picked.speedAverage === 'number' && isFinite(picked.speedAverage) &&
-            picked.speedAverage > 0 && picked.speedAverage < 65530) {
-            avgSpeedKmh = picked.speedAverage * distScale;
+        if (typeof entry.speedAverage === 'number' && isFinite(entry.speedAverage) &&
+            entry.speedAverage > 0 && entry.speedAverage < 65530) {
+            avgSpeedKmh = entry.speedAverage * distScale;
         }
         let tripMinutes = null;
-        if (picked.dateTimeTrip && typeof picked.dateTimeTrip === 'object') {
-            const dh = picked.dateTimeTrip.hour !== undefined ? picked.dateTimeTrip.hour : picked.dateTimeTrip.hours;
-            const dm = picked.dateTimeTrip.minute !== undefined ? picked.dateTimeTrip.minute : picked.dateTimeTrip.minutes;
+        if (entry.dateTimeTrip && typeof entry.dateTimeTrip === 'object') {
+            const dh = entry.dateTimeTrip.hour !== undefined ? entry.dateTimeTrip.hour : entry.dateTimeTrip.hours;
+            const dm = entry.dateTimeTrip.minute !== undefined ? entry.dateTimeTrip.minute : entry.dateTimeTrip.minutes;
             if (typeof dh === 'number' && typeof dm === 'number' && isFinite(dh) && isFinite(dm) && dh < 250 && dm < 60) {
                 tripMinutes = dh * 60 + dm;
             }
         }
         return {
-            resetOption: pickedMeta.id,
-            resetLabel: pickedMeta.label,
-            avgFuelL100,
-            avgEvKmPerKwh,
+            resetOption: labelMeta ? labelMeta.id : null,
+            resetLabel: labelMeta ? labelMeta.label : '',
+            selectionConfirmed: Boolean(labelMeta),
+            selectionSource: selSrc,
+            avgFuelL100: labelMeta ? pAvgFuel : null,
+            avgEvKmPerKwh: labelMeta ? pAvgEv : null,
             edriveDistKm,
             tripDistKm,
             coastingDistKm,
             avgSpeedKmh,
             tripMinutes,
-            rawDiag: 'opt=' + String(v.activeResetLogic !== undefined ? v.activeResetLogic : pickedMeta.code) +
+            rawDiag: 'src=' + selSrc +
+                ' act=' + String(rawAct !== undefined ? rawAct : '-') +
+                (v.availableResetLogic !== undefined ? ('/' + String(v.availableResetLogic)) : '') +
+                (extMeta ? (' ch3=' + extMeta.code) : '') +
                 ' f=' + String(rawFuel !== undefined ? rawFuel : '-') + '(' + String(fuelUnitRaw !== undefined ? fuelUnitRaw : '-') + ')' +
                 ' e=' + String(rawEv !== undefined ? rawEv : '-') + '(' + String(evUnitRaw !== undefined ? evUnitRaw : '-') + ')',
         };
@@ -1167,7 +1259,9 @@ function decodeResetLogicData(v, fallbackUnits) {
         const fuelOk = typeof rawF === 'number' && isFinite(rawF) && rawF > 0 && rawF !== 4095 && rawF < 65530;
         return {
             resetOption: null,
-            resetLabel: null,
+            resetLabel: '',
+            selectionConfirmed: false,
+            selectionSource: 'avg_only',
             avgFuelL100: fuelOk ? bcToL100(rawF * 0.1, fUnit) : null,
             avgEvKmPerKwh: bcEvToKmPerKwh(rawE, v.electricUnit, null, true, fbEvKind),
             edriveDistKm: null,
@@ -2530,14 +2624,16 @@ class SignalHub {
             statusBordcomputerAverage: (v) => {
                 if (!v || typeof v !== 'object') return;
                 this.carUnitsRaw.bc = v;
+                let changed = false;
                 if (typeof v.consumptionAverage1BC1 === 'number' && v.consumptionAverage1BC1 < 4095) {
                     const l100 = bcToL100(v.consumptionAverage1BC1 * 0.1, v.statusUnitOfMeasurementConsumptionBC);
-                    if (l100 !== null) this.live.bcFuelLPer100km = l100;
+                    if (l100 !== null) { this.live.bcFuelLPer100km = l100; changed = true; }
                 }
                 if (typeof v.speedAverage1BC1 === 'number' && v.speedAverage1BC1 < 4095) {
                     const isMph = /MPH/i.test(String(v.statusUnitOfMeasurementSpeedBC || ''));
                     this.live.bcAvgSpeedKmh = (v.speedAverage1BC1 * 0.1) * (isMph ? 1.609344 : 1);
                 }
+                if (changed && typeof this._reapplyResetLogic === 'function') this._reapplyResetLogic();
             },
             statusBordcomputerTravelData: (v) => {
                 if (!v || typeof v !== 'object') return;
@@ -2562,7 +2658,10 @@ class SignalHub {
                         false,
                         this.resolvedUnits().evEffUnit
                     );
-                    if (kmKwh !== null) this.live.bcEvKmPerKwh = kmKwh;
+                    if (kmKwh !== null) {
+                        this.live.bcEvKmPerKwh = kmKwh;
+                        if (typeof this._reapplyResetLogic === 'function') this._reapplyResetLogic();
+                    }
                 }
             },
             statusConsumptionAverageElectricVehicle: (v) => {
@@ -2575,7 +2674,10 @@ class SignalHub {
                         false,
                         this.resolvedUnits().evEffUnit
                     );
-                    if (kmKwh !== null) this.live.bcEvKmPerKwh = kmKwh;
+                    if (kmKwh !== null) {
+                        this.live.bcEvKmPerKwh = kmKwh;
+                        if (typeof this._reapplyResetLogic === 'function') this._reapplyResetLogic();
+                    }
                 }
             },
             statusKombiSelection: (v) => {
@@ -2807,13 +2909,21 @@ class SignalHub {
 
         const applyResetLogic = (srcTag, v) => {
             if (srcTag === 'rl1' && this.live.rl3Seen) return;
-            const dec = decodeResetLogicData(v, this.resolvedUnits());
+            const dec = decodeResetLogicData(v, this.resolvedUnits(), {
+                preferredResetOption: this.live.ch3ResetOption,
+                kombiFuelL100: this.live.bcFuelLPer100km,
+                kombiEvKmPerKwh: this.live.bcEvKmPerKwh,
+            });
             if (!dec) return;
             if (srcTag === 'rl3') this.live.rl3Seen = true;
-            if (dec.resetOption) this.live.bcResetOption = dec.resetOption;
-            if (dec.resetLabel) this.live.bcResetLabel = dec.resetLabel;
-            if (dec.avgFuelL100 !== null) this.live.rlAvgFuelL100 = dec.avgFuelL100;
-            if (dec.avgEvKmPerKwh !== null) this.live.rlAvgEvKmPerKwh = dec.avgEvKmPerKwh;
+            if (Array.isArray(v.bcData3) || Array.isArray(v.bcData)) {
+                this.live.lastRlRaw = v;
+                this.live.lastRlTag = srcTag;
+            }
+            this.live.bcResetOption = dec.resetOption || null;
+            this.live.bcResetLabel = dec.resetLabel || '';
+            this.live.rlAvgFuelL100 = dec.avgFuelL100 !== null ? dec.avgFuelL100 : undefined;
+            this.live.rlAvgEvKmPerKwh = dec.avgEvKmPerKwh !== null ? dec.avgEvKmPerKwh : undefined;
             if (dec.edriveDistKm !== null) this.live.bcEdriveKm = dec.edriveDistKm;
             if (dec.tripDistKm !== null) this.live.bcTripDistKm = dec.tripDistKm;
             if (dec.coastingDistKm !== null) this.live.bcCoastingKm = dec.coastingDistKm;
@@ -2821,6 +2931,11 @@ class SignalHub {
             if (dec.tripMinutes !== null) this.live.rlTripMinutes = dec.tripMinutes;
             this.live.bcRawDiag = srcTag.toUpperCase() + ' ' + dec.rawDiag;
             markReal();
+        };
+        this._reapplyResetLogic = () => {
+            if (this.live.lastRlRaw && this.live.lastRlTag) {
+                applyResetLogic(this.live.lastRlTag, this.live.lastRlRaw);
+            }
         };
 
         this._setDynSub('resetLogic3', wantConsumption, 'de.bmw.infotainment.resetlogic.ResetLogic3', '1', {
@@ -2830,6 +2945,22 @@ class SignalHub {
             bcDataAll: (v) => applyResetLogic('rl1', v),
             averageConsumption: (v) => applyResetLogic('rl1', v),
         });
+        this._setDynSub('consumptionHistory3', wantConsumption, 'de.bmw.infotainment.ConsumptionHistory3', '1', {
+            resetOption: (v) => {
+                const raw = (v && typeof v === 'object') ? (v.resetOption !== undefined ? v.resetOption : v.value) : v;
+                const meta = decodeResetOption(raw);
+                if (!meta) return;
+                this.live.ch3ResetOption = meta.code;
+                if (this.live.lastRlRaw && this.live.lastRlTag) {
+                    applyResetLogic(this.live.lastRlTag, this.live.lastRlRaw);
+                } else {
+                    this.live.bcResetOption = meta.id;
+                    this.live.bcResetLabel = meta.label;
+                    this.live.bcRawDiag = 'CH3 opt=' + meta.code;
+                }
+                markReal();
+            },
+        }, () => { this.live.ch3ResetOption = undefined; });
 
         this._setDynSub('powertrainEng', wantPerformance, 'de.bmw.powertrain.Powertrain', '1', {
             WheelMomentDrive4: (v) => {
