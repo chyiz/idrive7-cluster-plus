@@ -37,7 +37,8 @@ function imageSize(buf) {
         while (i + 9 < buf.length) {
             if (buf[i] !== 0xFF) { i++; continue; }
             const marker = buf[i + 1];
-            if (marker === 0xD8 || marker === 0x01 || (marker >= 0xD0 && marker <= 0xD7)) { i += 2; continue; }
+            if (marker === 0xFF) { i++; continue; } // ITU-T T.81 fill bytes
+            if (marker === 0x00 || marker === 0xD8 || marker === 0x01 || (marker >= 0xD0 && marker <= 0xD7)) { i += 2; continue; }
             const len = buf.readUInt16BE(i + 2);
             if (marker >= 0xC0 && marker <= 0xCF && marker !== 0xC4 && marker !== 0xC8 && marker !== 0xCC) {
                 const h = buf.readUInt16BE(i + 5);

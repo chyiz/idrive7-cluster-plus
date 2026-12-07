@@ -1709,8 +1709,8 @@ function inBox(x, y, box) {
                     return Promise.resolve({ proxy: { getValue: () => Promise.resolve(null) }, shutdown() {} });
                 },
             },
-        }, { info() {}, warn() {} }, { skipStalk: true });
-        await new Promise((res) => setTimeout(res, 650));
+        }, { info() {}, warn() {} }, { skipStalk: true, coverRetryDelaysMs: [60, 120, 240] });
+        await new Promise((res) => setTimeout(res, 450));
         assert(coverQueries >= 2, 'mid-track connect must retry coverArt automatically after initial empty frame, got queries=' + coverQueries);
         assert(mtMid.cover && mtMid.cover.d[2] > mtMid.cover.d[0], 'mid-track connect must decode recovered album art without skipping tracks');
         assert.strictEqual(mtMid._coverRefetchTimer, null, 'cover retry timer must stop immediately once album art loads');
@@ -4437,6 +4437,142 @@ function inBox(x, y, box) {
                 });
             });
         }
+    });
+
+    /* 29. v0.9.9: Album art anti-wipe protection on BMW MGU track switches, empty getValue polls, multi-chunk & CarPlay COVER_FILE */
+    await test('v0.9.9: Album art survives empty MGU getValue polls, pre-metadata push, multi-chunk & CarPlay COVER_FILE races', async () => {
+        const cvOrange = new Canvas(64, 64);
+        cvOrange.clear('#f97316');
+        const pngOrange = cvOrange.png();
+        const cvGreen = new Canvas(64, 64);
+        cvGreen.clear('#16a34a');
+        const pngGreen = cvGreen.png();
+        const cvPurple = new Canvas(64, 64);
+        cvPurple.clear('#9333ea');
+        const pngPurple = cvPurple.png();
+
+        // 1. Pre-metadata track switch + empty getValue('coverArt') replies must NEVER wipe valid artwork!
+        const mt = new MediaTracker();
+        let hmiHandlers = null;
+        let mpHandlers = null;
+        let emptyPolls = 0;
+        mt.start({
+            signals: {
+                watch(iface, _inst, handlers) {
+                    if (iface === 'de.bmw.infotainment.hmi.hmimediastate.HmiMediaState') {
+                        hmiHandlers = handlers;
+                        return Promise.resolve({
+                            proxy: {
+                                getValue(field) {
+                                    if (field === 'coverArt') {
+                                        emptyPolls++;
+                                        return Promise.resolve({ sink: 0, coverArtId: 0, totalSize: 0, offset: 0, coverArt: [] });
+                                    }
+                                    return Promise.resolve(null);
+                                },
+                            },
+                            shutdown() {},
+                        });
+                    }
+                    if (iface === 'de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer') {
+                        mpHandlers = handlers;
+                    }
+                    return Promise.resolve({ proxy: { getValue: () => Promise.resolve(null) }, shutdown() {} });
+                },
+            },
+        }, { info() {}, warn() {} }, { skipStalk: true, coverRetryDelaysMs: [50, 120, 220] });
+        await new Promise((res) => setTimeout(res, 20));
+
+        // Track 1 active with orange cover
+        hmiHandlers.playerMetadata({ firstLineText: 'Track One', firstLineType: 3, secondLineText: 'Artist One', secondLineType: 1 });
+        hmiHandlers.coverArt({ sink: 0, coverArtId: 1, totalSize: pngOrange.length, offset: 0, coverArt: pngOrange });
+        await new Promise((res) => setTimeout(res, 110));
+        assert(mt.cover && mt.cover.d[0] > 200 && mt.cover.d[1] > 90 && mt.cover.d[2] < 60, 'Track 1 orange cover must decode');
+
+        // Track 2: BMW pushes coverArt BEFORE playerMetadata updates!
+        const pollsBefore = emptyPolls;
+        hmiHandlers.coverArt({ sink: 0, coverArtId: 2, totalSize: pngGreen.length, offset: 0, coverArt: pngGreen });
+        hmiHandlers.playerMetadata({ firstLineText: 'Track Two', firstLineType: 3, secondLineText: 'Artist Two', secondLineType: 1 });
+        await new Promise((res) => setTimeout(res, 280));
+        assert(mt.cover && mt.cover.d[1] > mt.cover.d[0] && mt.cover.d[1] > mt.cover.d[2],
+            'Track 2 green cover pushed before playerMetadata must NEVER be wiped out');
+        assert.strictEqual(emptyPolls, pollsBefore, 'pre-metadata cover arrival must not even trigger redundant getValue polls');
+
+        // 2. Empty poll reply during active multi-chunk transfer & after decode must NEVER abort chunks or wipe artwork!
+        const half = Math.floor(pngPurple.length / 2);
+        mt.feedHmiMetadata({ firstLineText: 'Track Three', firstLineType: 3, secondLineText: 'Artist Three', secondLineType: 1 }, Date.now());
+        assert.strictEqual(mt.feedHmiCoverArt({ sink: 0, coverArtId: 3, totalSize: pngPurple.length, offset: 0, coverArt: pngPurple.slice(0, half) }, true), false);
+        assert.strictEqual(mt.feedHmiCoverArt({ sink: 0, coverArtId: 0, totalSize: 0, offset: 0, coverArt: [] }, false, { fromPoll: true }), false);
+        assert(mt._chunkState && mt._chunkState.written === half, 'empty poll reply must NEVER abort in-flight multi-chunk cover transfer');
+        assert.strictEqual(mt.feedHmiCoverArt({ sink: 0, coverArtId: 3, totalSize: pngPurple.length, offset: half, coverArt: pngPurple.slice(half) }, true), true);
+        assert(mt.cover && mt.cover.d[2] > 180 && mt.cover.d[0] > 100 && mt.cover.d[1] < 90, 'multi-chunk purple cover must finish decoding cleanly');
+        // Another empty poll must leave decoded purple cover untouched!
+        mt.feedHmiCoverArt({ sink: 0, coverArtId: 0, totalSize: 0, offset: 0, coverArt: [] }, false, { fromPoll: true });
+        assert(mt.cover && mt.cover.d[2] > 180, 'empty getValue(coverArt) poll must NEVER wipe decoded cover');
+
+        // 3. Genuine coverless radio switch (old cover > 10s ago, live push totalSize=0) clears stale HMI cover
+        mt._startedAt = Date.now() - 20000;
+        mt._coverBytesAt = Date.now() - 20000;
+        mt.feedHmiMetadata({ firstLineText: 'FM 98.7', firstLineType: 3, secondLineText: 'Live Radio', secondLineType: 1 }, Date.now());
+        mt.feedHmiCoverArt({ sink: 0, coverArtId: 0, totalSize: 0, offset: 0, coverArt: [] }, false);
+        assert.strictEqual(mt.cover, null, 'genuine live totalSize=0 push on coverless track must clear old HMI art');
+
+        // 4. CarPlay COVER_FILE (with file:// prefix & delayed disk write) survives empty HmiMediaState fetchAll()!
+        const tmpCover = path.join(os.tmpdir(), 'cluster-metrics-test-cover-' + Date.now() + '.png');
+        try {
+            const mtCp = new MediaTracker();
+            mtCp.start({
+                signals: {
+                    watch(iface, _inst, handlers) {
+                        if (iface === 'de.bmw.infotainment.hmi.hmimediastate.HmiMediaState') hmiHandlers = handlers;
+                        if (iface === 'de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer') mpHandlers = handlers;
+                        return Promise.resolve({ proxy: { getValue: () => Promise.resolve(null) }, shutdown() {} });
+                    },
+                },
+            }, { info() {}, warn() {} }, { skipStalk: true, coverRetryDelaysMs: [120, 300] });
+            await new Promise((res) => setTimeout(res, 15));
+
+            // CarPlay announces COVER_FILE slightly BEFORE file is flushed to disk
+            mpHandlers.currentItemMetadata([
+                { key: 'TITLE', value: { stringValue: 'CarPlay Mid-Track' } },
+                { key: 'ARTIST', value: { stringValue: 'CarPlay Artist' } },
+                { key: 'COVER_FILE', value: { stringValue: 'file://' + tmpCover } },
+            ]);
+            setTimeout(() => { try { fs.writeFileSync(tmpCover, pngOrange); } catch (e) {} }, 80);
+            await new Promise((res) => setTimeout(res, 520));
+            const snapCp = mtCp.snapshot(Date.now(), false);
+            assert(snapCp.cover && snapCp.cover.d[0] > 200, 'delayed CarPlay COVER_FILE with file:// prefix must load on retry');
+            assert.strictEqual(snapCp.coverSource, 'file', 'snapshot must report file cover source');
+
+            // Even after startup window passes, an empty HmiMediaState.coverArt frame must NOT wipe valid CarPlay COVER_FILE!
+            mtCp._startedAt = Date.now() - 20000;
+            mtCp._coverBytesAt = Date.now() - 20000;
+            hmiHandlers.coverArt({ sink: 0, coverArtId: 0, totalSize: 0, offset: 0, coverArt: [] });
+            assert(mtCp.cover && mtCp.cover.d[0] > 200, 'empty HmiMediaState.coverArt must NOT wipe valid CarPlay COVER_FILE');
+
+            // 5. End-to-end OverlayRenderer._paintRightMedia renders non-zero colored album art + translucent backdrop
+            const r = new OverlayRenderer({ allowPanel: true });
+            const model = {
+                units: unitsMod.US_PRESET,
+                profile: { vehicleType: 'phev', engineOn: false, mode: 'ev_drive', isEv: true, isCold: false, coldCeilingRpm: null, alert: null },
+                efficiency: { instantEff: null, heroText: '---', unit: 'mi/kWh', isEv: true, isDfco: false, isCoasting: false },
+                telemetry: { speedKmh: 40, hvSoc: 60, gear: 3, stage: 'D', program: 'D', driveMode: 'hybrid', media: snapCp },
+                summary: { rightWidgetPage: 'media', rightWidgetCycle: ['media', 'efficiency', 'off'] },
+            };
+            r.render(model, { enabled: true, rightWidgetMode: 'media', widgetMedia: true }, Date.now());
+            const rw = r.layers.right_widget && r.layers.right_widget.cv;
+            assert(rw, 'right_widget layer must be rendered');
+            const cOff = ((98 + 88) * rw.w + (132 + 88)) * 4;
+            assert(rw.d[cOff] > 200 && rw.d[cOff + 3] === 255, 'foreground 176x176 album art square must show orange pixels');
+            // Outer wing backdrop (world 1660, 340 -> local 416, 252) must show translucent orange art backdrop
+            const bOff = ((340 - 88) * rw.w + (1660 - 1244)) * 4;
+            assert(rw.d[bOff] > 180 && rw.d[bOff + 3] > 60, 'translucent right-wing backdrop must show orange album glow');
+
+            mtCp.stop();
+        } finally {
+            try { fs.unlinkSync(tmpCover); } catch (e) {}
+        }
+        mt.stop();
     });
 
     console.log('\nAll ' + passed + ' tests passed.');

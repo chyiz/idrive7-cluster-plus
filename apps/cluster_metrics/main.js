@@ -615,8 +615,11 @@ mgu.run({
 
             const md = t.media || {};
             const rwPage = sum.rightWidgetPage || 'off';
+            const artStatus = md.cover
+                ? (' [Art OK: ' + (md.coverDiag || md.coverSource || 'ok') + ', hmi=' + (md.hmiCoverFrames || '0/0') + ']')
+                : (' [No Art: ' + (md.coverDiag || 'none') + ', hmi=' + (md.hmiCoverFrames || '0/0') + ']');
             const mdTrack = md.active
-                ? (md.title + (md.artist ? (' - ' + md.artist) : '') + (md.cover ? ' [Art OK]' : ' [No Art]'))
+                ? (md.title + (md.artist ? (' - ' + md.artist) : '') + artStatus)
                 : 'No active media';
             const bcInfo = 'Page: ' + rwPage.toUpperCase() + ' (BC clicks: ' + (md.bcClicks || 0) +
                 (md.lastBcSource ? ' via ' + md.lastBcSource : '') +
