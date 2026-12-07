@@ -186,6 +186,10 @@
       "bcDataAll": "rs",
       "averageConsumption": "rs"
     },
+    "de.bmw.infotainment.ConsumptionHistory3": {
+      "_optional": "Active Trip Data Values Since selection (start of trip, last charge, last refuel, individual, factory)",
+      "resetOption": "rs"
+    },
     "com.harman.infotainment.systeminfrastructure.autotime.autotime.AutoTime": {
       "_optional": "head-unit local clock and timezone offset for charging finish time",
       "_instances": "Inst1",
