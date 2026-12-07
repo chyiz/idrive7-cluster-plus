@@ -3075,14 +3075,23 @@ function inBox(x, y, box) {
         assert.strictEqual(snapTrip.tripMinutes, 85);
         hub.stop();
 
-        // 3. Media wing backdrop calibration (top inset y>=91, bottom inset y<=599, middle-right reaches x=1768 at y=358)
+        // 3. Media wing backdrop calibration (direct 112-intersection grid homography against live 530e KOMBI4)
         const { buildStockBackdrop } = require(path.join(APP_DIR, 'image_decode'));
         const cov = { w: 176, h: 176, d: Buffer.alloc(176 * 176 * 4, 210) };
         const bg = buildStockBackdrop(cov, 536, 520, { ox: 1244, oy: 88, vx: 220, vy: 274 });
         const alphaAt = (wx, wy) => bg[((wy - 88) * 536 + (wx - 1244)) * 4 + 3];
+        const redAt = (wx, wy) => bg[((wy - 88) * 536 + (wx - 1244)) * 4];
         assert.strictEqual(alphaAt(1300, 90), 0, 'top edge must stay inset cleanly below y=90');
         assert.strictEqual(alphaAt(1520, 600), 0, 'bottom edge must stay inset cleanly above y=600');
-        assert(alphaAt(1768, 358) > 35, 'middle-right backdrop must reach cyan arc around x=1768 at y=358, got alpha=' + alphaAt(1768, 358));
+        assert(alphaAt(1766, 356) > 35, 'middle-right backdrop must reach inner cyan arc at (1766, 356), got alpha=' + alphaAt(1766, 356));
+        assert(alphaAt(1650, 200) > 35, 'upper-right backdrop must reach cyan arc at (1650, 200), got alpha=' + alphaAt(1650, 200));
+        assert.strictEqual(alphaAt(1736, 455), 0, 'lower-right backdrop must NOT extrude past cyan rim at (1736, 455)');
+        assert.strictEqual(alphaAt(1698, 515), 0, 'lower-right backdrop must NOT extrude past cyan rim at (1698, 515)');
+        assert.strictEqual(alphaAt(1602, 598), 0, 'bottom-right corner must round inside cyan rim at (1602, 598)');
+        assert.strictEqual(alphaAt(1380, 160), 0, 'upper-left backdrop must NOT extrude left of faint gray boomerang at (1380, 160)');
+        assert(redAt(1440, 250) < 15, 'mid-left album art must NOT extrude left of faint gray boomerang at (1440, 250), got r=' + redAt(1440, 250));
+        assert(redAt(1505, 355) < 15, 'inner elbow album art must stay inside faint gray boomerang vertex at (1505, 355), got r=' + redAt(1505, 355));
+        assert(redAt(1555, 355) > 120, 'inside boomerang right of elbow at (1555, 355) must render album art, got r=' + redAt(1555, 355));
 
         // 4. Cluster below_speed & map_speed per-line Off settings
         const r = new OverlayRenderer({ allowPanel: true });
