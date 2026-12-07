@@ -4909,13 +4909,45 @@ function inBox(x, y, box) {
             }
         }
         assert.strictEqual(lowerLit, 0, 'standalone traffic pill must leave lower HUD completely clear');
-        // Verify segmented bar has colored pixels along y = 32..38
+        // Verify neutral pill has zero bright red/amber border pixels along top rim (y = 3)
+        let brightRim = 0;
+        for (let x = 18; x < hudCv.w - 18; x++) {
+            const o = (3 * hudCv.w + x) * 4;
+            if (hudCv.d[o] > 180 && hudCv.d[o + 2] < 90) brightRim++;
+        }
+        assert.strictEqual(brightRim, 0, 'informational traffic pill must use neutral borderless background');
+        // Verify segmented bar has colored pixels along y = 28..32
         let barRed = 0;
         for (let x = 20; x < hudCv.w - 20; x++) {
-            const o = (35 * hudCv.w + x) * 4;
+            const o = (30 * hudCv.w + x) * 4;
             if (hudCv.d[o + 3] > 200 && hudCv.d[o] > 200 && hudCv.d[o + 1] < 100) barRed++;
         }
         assert(barRed >= 20, 'Waze-style traffic bar must paint vivid red congestion section pixels');
+
+        // Verify approaching traffic with advance warning starts with GREEN lead-in, while no-distance starts in yellow/orange/red
+        const appCv = new Canvas(264, 232);
+        drawHudAlertStandalonePill(appCv, {
+            icon: 'traffic', title: 'TRAFFIC', dist: '0.4', unit: 'mi', metres: 640, severity: 'amber', inside: false, presentation: 'pill_only',
+            traffic: { lengthM: 2800, lengthDist: '1.8', lengthUnit: 'mi', delayText: '7 min', segments: ['yellow', 'orange', 'red', 'red'], progressFrac: 0 },
+        });
+        let leadGreen = 0;
+        for (let x = 24; x < 54; x++) {
+            const o = (30 * appCv.w + x) * 4;
+            if (appCv.d[o + 3] > 200 && appCv.d[o + 1] > 180 && appCv.d[o] < 100) leadGreen++;
+        }
+        assert(leadGreen >= 18, 'approaching traffic pill with advance warning must start bar with green lead-in');
+
+        const noDistCv = new Canvas(264, 232);
+        drawHudAlertStandalonePill(noDistCv, {
+            icon: 'traffic', title: 'TRAFFIC', dist: null, unit: null, metres: null, severity: 'red', inside: false, presentation: 'pill_only',
+            traffic: { lengthM: 2000, lengthDist: '1.2', lengthUnit: 'mi', delayText: '6 min', segments: ['orange', 'red', 'dark_red', 'red'], progressFrac: 0 },
+        });
+        let noDistGreen = 0;
+        for (let x = 24; x < 54; x++) {
+            const o = (30 * noDistCv.w + x) * 4;
+            if (noDistCv.d[o + 3] > 200 && noDistCv.d[o + 1] > 180 && noDistCv.d[o] < 100) noDistGreen++;
+        }
+        assert.strictEqual(noDistGreen, 0, 'traffic pill without advance warning must start directly in jam color (no fake green)');
 
         // 4b. Traffic jam during active turn nav: coexists cleanly above turn arrow (NEVER large card!)
         r.render(mkModel(jamAlert, true), { enabled: true, hudEnabled: true }, 10200);
