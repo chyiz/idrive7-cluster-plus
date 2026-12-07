@@ -7,7 +7,7 @@
  */
 
 const fs = require('fs');
-const { decodeCoverThumb, MAX_BYTES } = require('./image_decode');
+const { decodeCoverThumb, imageSize, MAX_BYTES } = require('./image_decode');
 const { foldAscii } = require('./hud_nav_renderer');
 
 const COVER_SIDE = 176;
@@ -346,9 +346,15 @@ function parseTimeStruct(v) {
 function toBytesBuffer(raw) {
     if (!raw) return null;
     if (Buffer.isBuffer(raw)) return raw;
-    if (raw instanceof Uint8Array) return Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength);
+    if (ArrayBuffer.isView(raw)) return Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength);
     if (Array.isArray(raw) && raw.length > 0) return Buffer.from(raw);
+    if (isObj(raw) && Array.isArray(raw.data) && raw.data.length > 0) return Buffer.from(raw.data);
     return null;
+}
+
+function normCoverPath(raw) {
+    if (typeof raw !== 'string') return '';
+    return raw.replace(/\0/g, '').trim().replace(/^file:\/\//i, '');
 }
 
 let cachedDemoCover = null;
@@ -381,14 +387,15 @@ function getDemoCover() {
     return cachedDemoCover;
 }
 
-const COVER_RETRY_DELAYS_MS = [450, 1500, 3500, 7500, 14000, 25000];
+const COVER_RETRY_DELAYS_MS = [1200, 3500, 8000];
+const FILE_RETRY_DELAYS_MS = [350, 1200, 2500];
 
 class MediaTracker {
     constructor() {
         this.hmiMeta = null;
         this.hmiMainThird = '';
         this.mpMeta = null;
-        this.mpPlaying = false;
+        this.mpPlaying = null; // null until playerState explicitly reports play/pause
         this.mpUpdatedAt = 0;
         this.time = null; // { elapsedSec, totalSec, atMs }
         this.playing = true;
@@ -399,10 +406,22 @@ class MediaTracker {
         this.coverRev = 0;
         this.coverCache = []; // [{ key, cover }] (keyed strictly by image byte FNV-1a hash!)
         this._coverUpdatedAt = 0;
+        this._coverBytesAt = 0; // stamped IMMEDIATELY when valid bytes arrive (before async decode!)
+        this._coverSource = ''; // 'hmi' | 'file' | ''
+        this._coverFileLoaded = '';
         this._coverTrackKey = '';
-        this._chunkState = null; // { id, totalSize, buf, written }
+        this._coverDiag = 'idle';
+        this._coverFileDiag = '';
+        this._hmiCoverTotal = 0;
+        this._hmiCoverNonEmpty = 0;
+        this._mpCoverFile = '';
+        this._startedAt = 0;
+        this._chunkState = null; // { id, totalSize, buf, written, startedAt }
         this._decodeTimer = null;
+        this._pendingCoverSource = '';
+        this._fileRetryTimer = null;
         this._coverRefetchTimer = null;
+        this._coverRetryDelays = COVER_RETRY_DELAYS_MS;
         this._coverRetryStep = 0;
         this._coverRetryTrack = '';
         this._decodeSeq = 0;
@@ -459,18 +478,34 @@ class MediaTracker {
         this._coverRetryTrack = '';
     }
 
-    _applyCoverBytes(_hintKey, buf, syncDecode) {
+    _cancelFileRetry() {
+        if (this._fileRetryTimer) {
+            clearTimeout(this._fileRetryTimer);
+            this._fileRetryTimer = null;
+        }
+    }
+
+    _applyCoverBytes(sourceTag, buf, syncDecode, filePath) {
         if (!buf || buf.length < 16 || buf.length > MAX_BYTES) return false;
+        const src = (sourceTag === 'file') ? 'file' : 'hmi';
+        const now = Date.now();
+        // Stamp immediately so pre-metadata pushes & slow ARM JPEG decodes are never treated as missing!
+        this._coverBytesAt = now;
         // Key by FNV-1a byte hash + length so Int64 coverArtId objects or reused IDs NEVER collide!
         const key = fnv1aHex(buf);
         const trackNow = this._activeTrackKey();
+        const kb = Math.max(1, Math.round(buf.length / 1024));
         const cached = this._cacheGet(key);
         if (cached) {
             this.cover = cached;
             this.coverRev++;
-            this._coverUpdatedAt = Date.now();
+            this._coverUpdatedAt = now;
+            this._coverSource = src;
+            this._coverFileLoaded = (src === 'file' && filePath) ? filePath : '';
             this._coverTrackKey = trackNow;
+            this._coverDiag = src + ':cache(' + kb + 'KB)';
             this._cancelCoverRetry();
+            this._cancelFileRetry();
             return true;
         }
         const seq = ++this._decodeSeq;
@@ -478,18 +513,30 @@ class MediaTracker {
             clearTimeout(this._decodeTimer);
             this._decodeTimer = null;
         }
+        this._pendingCoverSource = src;
         const runDecode = () => {
             this._decodeTimer = null;
+            this._pendingCoverSource = '';
             if (this._stopped || seq !== this._decodeSeq) return false;
             const thumb = decodeCoverThumb(buf, COVER_SIDE);
-            if (!thumb) return false;
+            if (!thumb) {
+                const dim = imageSize(buf);
+                const info = dim ? (dim.kind + ' ' + dim.w + 'x' + dim.h) : ('hdr=' + buf.slice(0, 4).toString('hex'));
+                this._coverDiag = src + ':decFail(' + info + ',' + kb + 'KB)';
+                return false;
+            }
             thumb.id = key;
             this._cachePut(key, thumb);
             this.cover = thumb;
             this.coverRev++;
             this._coverUpdatedAt = Date.now();
+            this._coverBytesAt = this._coverUpdatedAt;
+            this._coverSource = src;
+            this._coverFileLoaded = (src === 'file' && filePath) ? filePath : '';
             this._coverTrackKey = this._activeTrackKey() || trackNow;
+            this._coverDiag = src + ':ok(' + kb + 'KB)';
             this._cancelCoverRetry();
+            this._cancelFileRetry();
             return true;
         };
         if (syncDecode) return runDecode();
@@ -501,7 +548,11 @@ class MediaTracker {
     _needsCoverRecovery() {
         const cur = this._activeTrackKey();
         if (!cur) return false;
+        // If valid bytes are currently decoding or arrived within the last 1.8s, do not trigger recovery
+        if (this._decodeTimer) return false;
+        if (this._chunkState && this._chunkState.written > 0 && (Date.now() - this._chunkState.startedAt < 4000)) return false;
         if (!this.cover) return true;
+        if (this._coverBytesAt > 0 && (Date.now() - this._coverBytesAt < 1800)) return false;
         if (this._coverTrackKey && this._coverTrackKey !== cur) return true;
         return false;
     }
@@ -523,8 +574,8 @@ class MediaTracker {
         } else if (this._coverRefetchTimer) {
             return;
         }
-        if (this._coverRetryStep >= COVER_RETRY_DELAYS_MS.length) return;
-        const delay = COVER_RETRY_DELAYS_MS[this._coverRetryStep];
+        if (this._coverRetryStep >= this._coverRetryDelays.length) return;
+        const delay = this._coverRetryDelays[this._coverRetryStep];
         const stepTrack = cur;
         this._coverRefetchTimer = setTimeout(() => {
             this._coverRefetchTimer = null;
@@ -535,7 +586,7 @@ class MediaTracker {
             }
             this._coverRetryStep++;
             this._queryCoverArtNow();
-            if (this._coverRetryStep < COVER_RETRY_DELAYS_MS.length && this._needsCoverRecovery()) {
+            if (this._coverRetryStep < this._coverRetryDelays.length && this._needsCoverRecovery()) {
                 this._scheduleCoverRefetch(false);
             }
         }, delay);
@@ -545,25 +596,40 @@ class MediaTracker {
     }
 
     _queryCoverArtNow() {
-        const px = this._hmiSub && this._hmiSub.proxy;
-        if (px && typeof px.getValue === 'function') {
-            px.getValue('coverArt', 4500).then((v) => {
-                if (!this._stopped && v) this.feedHmiCoverArt(v, false);
-            }).catch(() => {});
-        }
-        if (!this.cover && this.mpMeta && this.mpMeta.coverFile) {
-            this._loadCoverFile(this.mpMeta.coverFile);
+        if (this._stopped) return;
+        const fileCandidate = this._mpCoverFile || (this.mpMeta && this.mpMeta.coverFile) || '';
+        if (fileCandidate && (!this.cover || this._coverFileLoaded !== fileCandidate)) {
+            this._loadCoverFile(fileCandidate, 0);
         }
         const mpx = this._mpSub && this._mpSub.proxy;
         if (mpx && typeof mpx.getValue === 'function') {
-            mpx.getValue('currentItemMetadata', 3000).then((v) => {
-                if (!this._stopped && v) {
-                    const parsed = parseMediaPlayerMetadata(v);
-                    if (parsed && parsed.coverFile && this._needsCoverRecovery()) {
-                        this._loadCoverFile(parsed.coverFile);
+            setImmediate(() => {
+                if (this._stopped) return;
+                mpx.getValue('currentItemMetadata', 3000).then((v) => {
+                    if (!this._stopped && v) {
+                        const parsed = parseMediaPlayerMetadata(v);
+                        if (parsed && parsed.coverFile) {
+                            const clean = normCoverPath(parsed.coverFile);
+                            if (clean) {
+                                this._mpCoverFile = clean;
+                                if (this._needsCoverRecovery() || !this.cover) {
+                                    this._loadCoverFile(clean, 0);
+                                }
+                            }
+                        }
                     }
-                }
-            }).catch(() => {});
+                }).catch(() => {});
+            });
+        }
+        const px = this._hmiSub && this._hmiSub.proxy;
+        if (px && typeof px.getValue === 'function') {
+            setImmediate(() => {
+                if (this._stopped) return;
+                px.getValue('coverArt', 4000).then((v) => {
+                    // CRITICAL: poll responses must NEVER wipe valid cover art or abort chunks!
+                    if (!this._stopped && v) this.feedHmiCoverArt(v, false, { fromPoll: true });
+                }).catch(() => {});
+            });
         }
     }
 
@@ -577,8 +643,8 @@ class MediaTracker {
             px.getValue('mainMenuMetadata', 2500).then((v) => {
                 if (!this._stopped && v) this.feedHmiMainMenuMetadata(v);
             }).catch(() => {});
-            px.getValue('coverArt', 4500).then((v) => {
-                if (!this._stopped && v) this.feedHmiCoverArt(v, false);
+            px.getValue('coverArt', 4000).then((v) => {
+                if (!this._stopped && v) this.feedHmiCoverArt(v, false, { fromPoll: true });
             }).catch(() => {});
         }
         const mpx = this._mpSub && this._mpSub.proxy;
@@ -589,19 +655,49 @@ class MediaTracker {
         }
     }
 
-    _loadCoverFile(filePath) {
-        if (!filePath || typeof filePath !== 'string' || filePath.length > 360) return;
-        const forTrack = this._activeTrackKey();
+    _loadCoverFile(filePath, attempt) {
+        const cleanPath = normCoverPath(filePath);
+        if (!cleanPath || cleanPath.length > 360) return;
+        const tryIdx = typeof attempt === 'number' ? attempt : 0;
+        this._mpCoverFile = cleanPath;
+        this._cancelFileRetry();
         // Do NOT bump _decodeSeq before fs.readFile succeeds, or a failing/missing CarPlay temp file
         // will cancel an in-flight SOME/IP HmiMediaState.coverArt decode!
-        fs.stat(filePath, (err, st) => {
-            if (err || !st || !st.isFile() || st.size < 16 || st.size > MAX_BYTES || this._stopped) return;
-            fs.readFile(filePath, (err2, buf) => {
-                if (err2 || !buf || buf.length < 16 || this._stopped) return;
-                const curTrack = this._activeTrackKey();
-                if (forTrack && curTrack && curTrack !== forTrack) return;
-                if (!this._needsCoverRecovery() && this._coverUpdatedAt > 0 && (Date.now() - this._coverUpdatedAt < 2000)) return;
-                this._applyCoverBytes('file:' + filePath, buf, true);
+        fs.stat(cleanPath, (err, st) => {
+            if (this._stopped || this._mpCoverFile !== cleanPath) return;
+            if (err || !st || !st.isFile() || st.size < 16 || st.size > MAX_BYTES) {
+                this._coverFileDiag = err
+                    ? ('file:' + (err.code || 'err'))
+                    : (!st || !st.isFile() ? 'file:notfile' : (st.size < 16 ? 'file:tiny' : 'file:tooBig'));
+                // CarPlay sometimes writes COVER_FILE slightly after currentItemMetadata arrives: retry gently
+                if (tryIdx < FILE_RETRY_DELAYS_MS.length && (!this.cover || this._needsCoverRecovery())) {
+                    this._fileRetryTimer = setTimeout(() => {
+                        this._fileRetryTimer = null;
+                        if (!this._stopped && this._mpCoverFile === cleanPath && (!this.cover || this._needsCoverRecovery())) {
+                            this._loadCoverFile(cleanPath, tryIdx + 1);
+                        }
+                    }, FILE_RETRY_DELAYS_MS[tryIdx]);
+                    if (this._fileRetryTimer && typeof this._fileRetryTimer.unref === 'function') {
+                        this._fileRetryTimer.unref();
+                    }
+                }
+                return;
+            }
+            fs.readFile(cleanPath, (err2, buf) => {
+                if (this._stopped || this._mpCoverFile !== cleanPath) return;
+                if (err2 || !buf || buf.length < 16) {
+                    this._coverFileDiag = 'file:' + (err2 ? (err2.code || 'readErr') : 'empty');
+                    return;
+                }
+                // Never cancel an in-flight HMI SOME/IP decode; never overwrite fresh HMI bytes for the same track
+                if (this._decodeTimer && this._pendingCoverSource === 'hmi') return;
+                const cur = this._activeTrackKey();
+                if (this._coverSource === 'hmi' && this.cover && this._coverBytesAt > 0 &&
+                    (Date.now() - this._coverBytesAt < 2000) && (!cur || !this._coverTrackKey || this._coverTrackKey === cur)) {
+                    return;
+                }
+                this._coverFileDiag = 'file:read(' + Math.max(1, Math.round(buf.length / 1024)) + 'KB)';
+                this._applyCoverBytes('file', buf, true, cleanPath);
             });
         });
     }
@@ -631,26 +727,32 @@ class MediaTracker {
         const nextKey = parsed.title + '|' + parsed.artist;
         this.hmiMeta = parsed;
         this.source = 'HMI';
-        // Drop stale CarPlayMedia metadata when user switched HMI to a different source/show
-        if (this.mpMeta && !this.mpPlaying &&
+        // Drop stale CarPlayMedia metadata ONLY when playerState explicitly reported not playing
+        if (this.mpMeta && this.mpPlaying === false &&
             this.mpMeta.artist !== parsed.title && this.mpMeta.artist !== parsed.artist &&
             this.mpMeta.title !== parsed.title) {
             this.mpMeta = null;
+            this._mpCoverFile = '';
         }
-        // If cover bytes already arrived just before initial mid-track metadata, bind them to this track
-        if (!prevKey && this.cover && !this._coverTrackKey && this._coverUpdatedAt > 0 && (now - this._coverUpdatedAt < 4000)) {
+        // If cover bytes already arrived just before metadata (common on BMW MGU track switches and startup!),
+        // bind them to this track so we NEVER treat valid art as stale!
+        const wallNow = Date.now();
+        const bytesAge = this._coverBytesAt > 0 ? (wallNow - this._coverBytesAt) : -1;
+        const recentBytes = bytesAge >= 0 && bytesAge < (prevKey ? 1800 : 5000);
+        if (recentBytes && (this.cover || this._decodeTimer)) {
             this._coverTrackKey = nextKey;
+            this._cancelCoverRetry();
         }
         if (prevKey && prevKey !== nextKey) {
             this.time = null;
             this.trackSinceMs = now;
-            this._scheduleCoverRefetch(true);
+            if (!recentBytes) this._scheduleCoverRefetch(true);
         } else if (!prevKey) {
             if (!this.trackSinceMs) this.trackSinceMs = now;
-            if (this._needsCoverRecovery()) this._scheduleCoverRefetch(true);
+            if (!recentBytes && this._needsCoverRecovery()) this._scheduleCoverRefetch(true);
         } else {
             if (!this.trackSinceMs) this.trackSinceMs = now;
-            if (!this.cover) this._scheduleCoverRefetch(false);
+            if (!this.cover && !recentBytes) this._scheduleCoverRefetch(false);
         }
     }
 
@@ -667,34 +769,66 @@ class MediaTracker {
         }
     }
 
-    feedHmiCoverArt(v, syncDecode) {
+    feedHmiCoverArt(v, syncDecode, opts) {
         if (!isObj(v)) return false;
-        if (v.sink === 1 || v.sink === 2 || v.sink === 'FOND_LEFT' || v.sink === 'FOND_RIGHT') return false;
+        const fromPoll = Boolean(opts && opts.fromPoll);
+        const sinkRaw = isObj(v.sink) ? (v.sink.name !== undefined ? v.sink.name : v.sink.value) : v.sink;
+        if (sinkRaw === 1 || sinkRaw === 2 || sinkRaw === 'FOND_LEFT' || sinkRaw === 'FOND_RIGHT') return false;
+
+        this._hmiCoverTotal++;
         const chunk = toBytesBuffer(v.coverArt);
         const cidRaw = normId(v.coverArtId);
         const trkRaw = normId(v.trackId);
         const cid = (cidRaw ? cidRaw : 'noid') + ':' + trkRaw;
-        const totalSize = typeof v.totalSize === 'number' && isFinite(v.totalSize) ? v.totalSize : (chunk ? chunk.length : 0);
+        const rawTotal = typeof v.totalSize === 'number' && isFinite(v.totalSize) ? v.totalSize : -1;
+        const totalSize = rawTotal > 0 ? rawTotal : (chunk && chunk.length >= 16 ? chunk.length : 0);
         const offset = typeof v.offset === 'number' && isFinite(v.offset) && v.offset >= 0 ? v.offset : 0;
 
         if (!chunk || chunk.length === 0 || totalSize <= 0) {
+            if (fromPoll) {
+                // CRITICAL: getValue('coverArt') often returns { totalSize: 0 } on BMW MGU.
+                // NEVER let an empty poll response wipe valid cover art or abort in-flight chunks!
+                if (!this.cover) this._coverDiag = 'poll:empty';
+                return false;
+            }
             if (totalSize === 0) {
+                const now = Date.now();
+                // Protect active multi-chunk transfers and pending decodes from transient empty frames
+                if (this._decodeTimer) return false;
+                if (this._chunkState && this._chunkState.written > 0 && (now - this._chunkState.startedAt < 4000)) return false;
+                // Protect valid CarPlay COVER_FILE artwork from empty HmiMediaState.coverArt frames
+                if (this._coverSource === 'file' && this.cover && this._mpCoverFile && this._coverFileLoaded === this._mpCoverFile) {
+                    return false;
+                }
+                // Protect freshly arrived startup / track-switch art from kit signals.watch fetchAll() empty replies
+                if (this.cover && this._startedAt > 0 && (now - this._startedAt < 5000)) return false;
+                if (this.cover && this._coverBytesAt > 0 && (now - this._coverBytesAt < 2500)) return false;
+
                 this._chunkState = null;
-                this.cover = null;
-                this.coverRev++;
-                // Never stamp _coverUpdatedAt on an empty/clear frame — schedule bounded recovery if track is active!
+                if (this.cover) {
+                    this.cover = null;
+                    this.coverRev++;
+                }
                 this._coverUpdatedAt = 0;
+                this._coverBytesAt = 0;
+                this._coverSource = '';
                 this._coverTrackKey = '';
-                if (this._activeTrackKey()) this._scheduleCoverRefetch(false);
+                this._coverDiag = 'hmi:empty';
+                // If CarPlayMedia already gave a COVER_FILE path, fall back to it gently
+                if (this._mpCoverFile) this._loadCoverFile(this._mpCoverFile, 0);
             }
             return false;
         }
-        if (totalSize > MAX_BYTES) return false;
+        if (totalSize > MAX_BYTES) {
+            this._coverDiag = 'hmi:tooBig(' + Math.round(totalSize / 1024) + 'KB)';
+            return false;
+        }
+        this._hmiCoverNonEmpty++;
 
         if (offset === 0 && chunk.length >= totalSize) {
             this._chunkState = null;
             const full = chunk.length === totalSize ? chunk : chunk.slice(0, totalSize);
-            return this._applyCoverBytes(cid, full, Boolean(syncDecode));
+            return this._applyCoverBytes('hmi', full, Boolean(syncDecode), '');
         }
 
         // Multi-chunk CoverArt reassembly: fresh transfer on offset === 0 or size/id change
@@ -704,6 +838,7 @@ class MediaTracker {
                 totalSize,
                 buf: Buffer.alloc(totalSize),
                 written: 0,
+                startedAt: Date.now(),
             };
         }
         const st = this._chunkState;
@@ -711,11 +846,12 @@ class MediaTracker {
         if (copyLen > 0) {
             chunk.copy(st.buf, offset, 0, copyLen);
             st.written = Math.max(st.written, offset + copyLen);
+            this._coverDiag = 'hmi:chunk(' + Math.round(st.written / 1024) + '/' + Math.round(st.totalSize / 1024) + 'KB)';
         }
         if (st.written >= st.totalSize) {
             const doneBuf = st.buf;
             this._chunkState = null;
-            return this._applyCoverBytes(cid, doneBuf, Boolean(syncDecode));
+            return this._applyCoverBytes('hmi', doneBuf, Boolean(syncDecode), '');
         }
         return false;
     }
@@ -760,15 +896,24 @@ class MediaTracker {
         } else if (!this.trackSinceMs) {
             this.trackSinceMs = now;
         }
-        if (!prevTrack && this.cover && !this._coverTrackKey && this._coverUpdatedAt > 0 && (now - this._coverUpdatedAt < 4000)) {
-            this._coverTrackKey = nextTrack;
+        const wallNow = Date.now();
+        const bytesAge = this._coverBytesAt > 0 ? (wallNow - this._coverBytesAt) : -1;
+        const recentBytes = bytesAge >= 0 && bytesAge < (prevTrack ? 1800 : 5000);
+        if (recentBytes && (this.cover || this._decodeTimer)) {
+            this._coverTrackKey = this._activeTrackKey() || nextTrack;
+            this._cancelCoverRetry();
         }
-        if (parsed.coverFile) {
-            this._loadCoverFile(parsed.coverFile);
+        const cleanCover = normCoverPath(parsed.coverFile);
+        if (cleanCover) {
+            const fileChanged = cleanCover !== this._coverFileLoaded;
+            this._mpCoverFile = cleanCover;
+            if (fileChanged || !this.cover || trackChanged) {
+                this._loadCoverFile(cleanCover, 0);
+            }
         }
         if (trackChanged || !prevTrack) {
-            if (this._needsCoverRecovery()) this._scheduleCoverRefetch(true);
-        } else if (!this.cover) {
+            if (!recentBytes && this._needsCoverRecovery()) this._scheduleCoverRefetch(true);
+        } else if (!this.cover && !recentBytes) {
             this._scheduleCoverRefetch(false);
         }
     }
@@ -941,6 +1086,9 @@ class MediaTracker {
             frac: elapsedSec / totalSec,
             cover: getDemoCover(),
             coverRev: 1,
+            coverSource: 'demo',
+            coverDiag: 'demo',
+            hmiCoverFrames: '1/1',
             trackSinceMs: 0,
             rawShape: 'DEMO',
             page: PAGES[this.pageIndex] || 'media',
@@ -1005,6 +1153,9 @@ class MediaTracker {
             frac: prog ? prog.frac : null,
             cover: active ? this.cover : null,
             coverRev: this.coverRev,
+            coverSource: active && this.cover ? this._coverSource : '',
+            coverDiag: this._coverDiag + (this._coverFileDiag ? (' | ' + this._coverFileDiag) : ''),
+            hmiCoverFrames: this._hmiCoverNonEmpty + '/' + this._hmiCoverTotal,
             trackSinceMs: this.trackSinceMs || now,
             rawShape: h ? h.shape : (m ? 'CarPlayMeta' : '--'),
             page: PAGES[this.pageIndex] || 'media',
@@ -1018,7 +1169,11 @@ class MediaTracker {
 
     start(ctx, log, opts) {
         this._stopped = false;
+        this._startedAt = Date.now();
         const o = opts || {};
+        if (Array.isArray(o.coverRetryDelaysMs) && o.coverRetryDelaysMs.length > 0) {
+            this._coverRetryDelays = o.coverRetryDelaysMs;
+        }
         if (!ctx || !ctx.signals || typeof ctx.signals.watch !== 'function') return;
 
         const addSub = (p, onReady) => {
@@ -1051,9 +1206,9 @@ class MediaTracker {
                 log
             ), (r) => {
                 this._hmiSub = r;
+                // kit signals.watch already runs fetchAll() on availability; only schedule gentle fallback if still missing
                 if (this._needsCoverRecovery()) {
-                    this._queryCoverArtNow();
-                    this._scheduleCoverRefetch(true);
+                    this._scheduleCoverRefetch(false);
                 }
             });
         } catch (e) { /* optional */ }
@@ -1071,8 +1226,7 @@ class MediaTracker {
             ), (r) => {
                 this._mpSub = r;
                 if (this._needsCoverRecovery()) {
-                    this._queryCoverArtNow();
-                    this._scheduleCoverRefetch(true);
+                    this._scheduleCoverRefetch(false);
                 }
             });
         } catch (e) { /* optional */ }
@@ -1100,6 +1254,8 @@ class MediaTracker {
             this._decodeTimer = null;
         }
         this._cancelCoverRetry();
+        this._cancelFileRetry();
+        this._pendingCoverSource = '';
         for (let i = 0; i < this._subs.length; i++) {
             const s = this._subs[i];
             try {
