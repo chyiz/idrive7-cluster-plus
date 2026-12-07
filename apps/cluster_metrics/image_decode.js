@@ -247,27 +247,31 @@ function pwl(pts, x) {
     return last[1];
 }
 
-// Homography-calibrated 1920x720 G30 right-wing Power % gauge face (verified against live 530e KOMBI4 photos):
-// Fills the pointed top-left eyebrow handle (x=1245..1356, y=91..122), smooth inner-left boomerang curve,
-// insets top & bottom edges ~2px cleanly inside the inner cyan rim (y=91..599), and extends the middle-right
-// curve out to x=1772 so it reaches the glowing cyan bezel cleanly around 20 / eDRIVE / 0 / READY / CHARGE.
+// Direct 112-intersection calibration-grid homography of the 1920x720 G30 right-wing gauge face
+// (measured against live 530e KOMBI4 calibration grid + clean wing photos):
+//   - Top-left eyebrow handle hugs x=1246..1384, y=92..122 cleanly inside the gray boomerang.
+//   - Upper-right extends smoothly to the inner cyan bezel rim (x=1445..1770, y=108..348).
+//   - Lower-right tracks the tighter lower cyan arc inward and rounds smoothly into the bottom corner (y=362..599).
+//   - Inner-left follows the steeper upper diagonal, rounded elbow (x=1533 at y=358), and lower diagonal (to x=1428).
 const WING_TOP_Y = [
-    [1245, 91], [1295, 94], [1350, 99], [1390, 104], [1430, 110],
-    [1470, 116], [1508, 123], [1545, 134], [1585, 151], [1625, 177],
-    [1665, 210], [1702, 240], [1740, 285], [1762, 325], [1772, 358],
+    [1246, 92], [1295, 95], [1345, 98], [1395, 103], [1445, 108],
+    [1495, 115], [1535, 124], [1568, 136], [1595, 150], [1626, 172],
+    [1658, 198], [1688, 226], [1716, 255], [1741, 285], [1760, 315],
+    [1770, 348],
 ];
 const WING_OUTER_X = [
-    [91, 1390], [104, 1390], [116, 1470], [123, 1508], [134, 1545],
-    [151, 1585], [177, 1625], [210, 1665], [240, 1702], [275, 1734],
-    [305, 1756], [335, 1769], [360, 1772], [385, 1768], [410, 1759],
-    [445, 1741], [485, 1717], [525, 1690], [560, 1660], [585, 1633],
-    [599, 1612],
+    [108, 1445], [115, 1495], [124, 1535], [136, 1568], [150, 1595],
+    [172, 1626], [198, 1658], [226, 1688], [255, 1716], [285, 1741],
+    [315, 1760], [348, 1770], [364, 1768], [395, 1754], [425, 1739],
+    [455, 1722], [485, 1704], [515, 1684], [545, 1662], [568, 1641],
+    [583, 1622], [593, 1602], [599, 1576],
 ];
 const WING_INNER_X = [
-    [91, 1245], [104, 1249], [117, 1255], [122, 1356], [136, 1372],
-    [164, 1392], [205, 1417], [250, 1444], [295, 1471], [335, 1496],
-    [360, 1505], [380, 1504], [415, 1493], [460, 1476], [520, 1455],
-    [575, 1437], [599, 1430],
+    [92, 1246], [100, 1249], [107, 1256], [111, 1304], [116, 1364],
+    [122, 1384], [130, 1396], [142, 1404], [170, 1419], [205, 1440],
+    [245, 1468], [285, 1497], [320, 1520], [342, 1530], [358, 1533],
+    [375, 1528], [400, 1516], [435, 1501], [480, 1482], [525, 1462],
+    [565, 1444], [599, 1429],
 ];
 const WING_BOTTOM_Y = 599;
 
@@ -336,7 +340,7 @@ function buildStockBackdrop(cover, cw, ch, opts) {
         const rowOut = y * cw;
         const vdy = (y - vy) / ryVig;
 
-        const inYBand = wy >= 91 && wy <= WING_BOTTOM_Y;
+        const inYBand = wy >= 92 && wy <= WING_BOTTOM_Y;
         const botAa = inYBand ? smoothstep(WING_BOTTOM_Y, WING_BOTTOM_Y - 3, wy) : 0;
         const innerX = inYBand ? pwl(WING_INNER_X, wy) : 9999;
         const outerX = inYBand ? pwl(WING_OUTER_X, wy) : -1;
