@@ -252,11 +252,17 @@ function pwl(pts, x) {
 
 // Direct 112-intersection calibration-grid homography of the 1920x720 G30 right-wing gauge face
 // (measured against live 530e KOMBI4 calibration grid + clean wing photos):
-//   - Top roof (WING_TOP_Y) runs cleanly from top-left eyebrow x=1246..1445 (joining WING_OUTER_X[0] without overlap).
-//   - Outer right (WING_OUTER_X) solely governs the full upper-right and lower-right cyan bezel arc (y=108..599).
-//   - Inner left (WING_INNER_X) follows the upper diagonal, rounded elbow (x=1533 at y=358), and lower diagonal (to x=1429).
+//   - Top roof (WING_TOP_Y, [x, y]): pan-handle top from tip x=1246..1445 (joining WING_OUTER_X[0]).
+//   - Pan handle underside (WING_HANDLE_BOTTOM_Y, [x, y]): pan-handle left tip & lower edge x=1246..1384
+//     (independent X->Y curve so horizontal/flat or angled pan-handle edits never conflict with inner left).
+//   - Outer right (WING_OUTER_X, [y, x]): full upper-right and lower-right cyan bezel arc (y=108..599).
+//   - Inner left (WING_INNER_X, [y, x]): upper-left diagonal (from neck 1384,122), rounded elbow (1533,358),
+//     and lower-left diagonal down to (1429,599).
 const WING_TOP_Y = [
     [1246, 92], [1295, 95], [1345, 98], [1395, 103], [1445, 108],
+];
+const WING_HANDLE_BOTTOM_Y = [
+    [1246, 92], [1249, 100], [1256, 107], [1304, 111], [1364, 116], [1384, 122],
 ];
 const WING_OUTER_X = [
     [108, 1445], [115, 1495], [124, 1535], [136, 1568], [150, 1595],
@@ -266,7 +272,6 @@ const WING_OUTER_X = [
     [583, 1622], [593, 1602], [599, 1576],
 ];
 const WING_INNER_X = [
-    [92, 1246], [100, 1249], [107, 1256], [111, 1304], [116, 1364],
     [122, 1384], [130, 1396], [142, 1404], [170, 1419], [205, 1440],
     [245, 1468], [285, 1497], [320, 1520], [342, 1530], [358, 1533],
     [375, 1528], [400, 1516], [435, 1501], [480, 1482], [525, 1462],
@@ -281,6 +286,7 @@ function clonePts(arr) {
 function cloneDefaultWingGeometry() {
     return {
         top: clonePts(WING_TOP_Y),
+        handleBottom: clonePts(WING_HANDLE_BOTTOM_Y),
         outer: clonePts(WING_OUTER_X),
         inner: clonePts(WING_INNER_X),
         bottomY: WING_BOTTOM_Y,
@@ -315,13 +321,40 @@ function sanitizeCurvePts(raw, minA, maxA, minB, maxB, fallback) {
 function normalizeWingGeometry(raw) {
     const r = (raw && typeof raw === 'object') ? raw : {};
     const topSrc = r.top || r.WING_TOP_Y;
+    let handleBotSrc = r.handleBottom || r.WING_HANDLE_BOTTOM_Y;
     const outerSrc = r.outer || r.WING_OUTER_X;
-    const innerSrc = r.inner || r.WING_INNER_X;
+    let innerSrc = r.inner || r.WING_INNER_X;
+    // Backwards compatibility: split leading pan-handle points out of legacy v0.9.10 WING_INNER_X files
+    if (!handleBotSrc && Array.isArray(innerSrc) && innerSrc.length >= 4) {
+        const leadHandle = [];
+        const restInner = [];
+        for (let i = 0; i < innerSrc.length; i++) {
+            const p = innerSrc[i];
+            if (!Array.isArray(p) || p.length < 2) continue;
+            const py = Number(p[0]);
+            const px = Number(p[1]);
+            if (isFinite(py) && isFinite(px) && py <= 122 && px <= 1384 && restInner.length === 0) {
+                leadHandle.push([px, py]);
+                if (py === 122 && px === 1384) restInner.push([py, px]);
+            } else {
+                restInner.push([py, px]);
+            }
+        }
+        if (leadHandle.length >= 2 && restInner.length >= 2) {
+            if (leadHandle[leadHandle.length - 1][0] !== restInner[0][1] ||
+                leadHandle[leadHandle.length - 1][1] !== restInner[0][0]) {
+                leadHandle.push([restInner[0][1], restInner[0][0]]);
+            }
+            handleBotSrc = leadHandle;
+            innerSrc = restInner;
+        }
+    }
     const botRaw = r.bottomY !== undefined ? r.bottomY : r.WING_BOTTOM_Y;
     const botNum = Number(botRaw);
     const bottomY = (isFinite(botNum) && botNum >= 520 && botNum <= 650) ? Math.round(botNum) : WING_BOTTOM_Y;
     return {
         top: sanitizeCurvePts(topSrc, 1220, 1795, 76, 460, WING_TOP_Y),
+        handleBottom: sanitizeCurvePts(handleBotSrc, 1220, 1540, 80, 240, WING_HANDLE_BOTTOM_Y),
         outer: sanitizeCurvePts(outerSrc, 80, 650, 1240, 1795, WING_OUTER_X),
         inner: sanitizeCurvePts(innerSrc, 76, 650, 1220, 1760, WING_INNER_X),
         bottomY,
@@ -335,6 +368,7 @@ let wingGeomIsCustom = false;
 function getWingGeometry() {
     return {
         top: clonePts(activeWingGeom.top),
+        handleBottom: clonePts(activeWingGeom.handleBottom),
         outer: clonePts(activeWingGeom.outer),
         inner: clonePts(activeWingGeom.inner),
         bottomY: activeWingGeom.bottomY,
@@ -360,9 +394,10 @@ function resetWingGeometry() {
 function serializeWingGeometry(geom) {
     const g = geom ? normalizeWingGeometry(geom) : activeWingGeom;
     return {
-        version: 1,
+        version: 2,
         savedAt: new Date().toISOString(),
         WING_TOP_Y: clonePts(g.top),
+        WING_HANDLE_BOTTOM_Y: clonePts(g.handleBottom),
         WING_OUTER_X: clonePts(g.outer),
         WING_INNER_X: clonePts(g.inner),
         WING_BOTTOM_Y: g.bottomY,
@@ -396,38 +431,102 @@ function saveWingGeometryFile(filePath, mirrorPath) {
     return { ok: saved.length > 0, paths: saved };
 }
 
+function buildWingMaskMeta(g) {
+    let minTopY = g.outer[0][0];
+    for (let i = 0; i < g.top.length; i++) {
+        if (g.top[i][1] < minTopY) minTopY = g.top[i][1];
+    }
+    const hb = g.handleBottom;
+    const hx0 = hb[0][0];
+    const hxE = hb[hb.length - 1][0];
+    const hyE = hb[hb.length - 1][1];
+    let hyMax = hyE;
+    for (let i = 0; i < hb.length; i++) {
+        if (hb[i][1] > hyMax) hyMax = hb[i][1];
+    }
+    const iy0 = g.inner[0][0];
+    const ix0 = g.inner[0][1];
+    return {
+        minY: minTopY,
+        botY: g.bottomY,
+        topEndX: g.top[g.top.length - 1][0],
+        topEndY: g.top[g.top.length - 1][1],
+        outerTopY: g.outer[0][0],
+        outerTopX: g.outer[0][1],
+        hx0,
+        hxE,
+        hyE,
+        hyMax,
+        iy0,
+        ix0,
+        seamX: Math.max(hxE, ix0),
+    };
+}
+
+function evalWingTopY(g, m, wx) {
+    if (wx <= m.topEndX) return pwl(g.top, wx);
+    if (m.outerTopX > m.topEndX && wx < m.outerTopX) {
+        return m.topEndY + (m.outerTopY - m.topEndY) * ((wx - m.topEndX) / (m.outerTopX - m.topEndX));
+    }
+    return m.outerTopY;
+}
+
+function evalWingLeftMask(g, m, wx, wy, innerX) {
+    // Fast path for pixels well inside the main wing body (right of pan-handle seam)
+    if (wx > m.seamX + 2.0) {
+        if (wy < m.iy0) return 1.0;
+        return smoothstep(innerX - 1.5, innerX + 2.0, wx);
+    }
+    // Pan-handle underside + left tip region
+    let handleVal = 0;
+    if (wx >= m.hx0 - 1.5 && wy <= Math.max(m.hyMax, m.iy0) + 2.5) {
+        const tipAa = smoothstep(m.hx0 - 1.5, m.hx0 + 2.0, wx);
+        let hBotY;
+        if (wx <= m.hxE) {
+            hBotY = pwl(g.handleBottom, wx);
+        } else if (m.ix0 > m.hxE) {
+            hBotY = m.hyE + (m.iy0 - m.hyE) * ((wx - m.hxE) / (m.ix0 - m.hxE));
+        } else {
+            hBotY = m.hyE;
+        }
+        handleVal = tipAa * smoothstep(hBotY + 1.5, hBotY - 2.0, wy);
+    }
+    const t = smoothstep(m.seamX - 1.5, m.seamX + 2.0, wx);
+    if (wy < m.iy0) {
+        return (1 - t) * handleVal + t;
+    }
+    const wingLeftVal = smoothstep(innerX - 1.5, innerX + 2.0, wx);
+    return Math.max((1 - t) * handleVal, wingLeftVal);
+}
+
 function paintWingMaskPreview(cv, ox, oy, fillRgba) {
     const g = activeWingGeom;
+    const m = buildWingMaskMeta(g);
     const x0 = typeof ox === 'number' ? ox : 1244;
     const y0 = typeof oy === 'number' ? oy : 88;
     const col = Array.isArray(fillRgba) ? fillRgba : [56, 189, 248, 108];
     const r = col[0], gr = col[1], b = col[2], peakA = col[3] !== undefined ? col[3] : 108;
-    const minY = Math.min(g.top[0][1], g.inner[0][0], g.outer[0][0]);
-    const topEndX = g.top[g.top.length - 1][0];
-    const outerTopY = g.outer[0][0];
-    const botY = g.bottomY;
     const out = cv.d;
     const cw = cv.w;
     const ch = cv.h;
 
     for (let y = 0; y < ch; y++) {
         const wy = y0 + y;
-        if (wy < minY || wy > botY) continue;
-        const botAa = smoothstep(botY, botY - 3, wy);
+        if (wy < m.minY || wy > m.botY) continue;
+        const botAa = smoothstep(m.botY, m.botY - 3, wy);
         const innerX = pwl(g.inner, wy);
         const outerX = pwl(g.outer, wy);
-        const innerFadeLo = innerX - 1.5;
-        const innerFadeHi = innerX + 2.0;
         const rowOut = y * cw;
         for (let x = 0; x < cw; x++) {
             const wx = x0 + x;
-            if (wx < innerFadeLo || wx > outerX) continue;
-            const topY = wx <= topEndX ? pwl(g.top, wx) : outerTopY;
+            if (wx > outerX) continue;
+            const topY = evalWingTopY(g, m, wx);
             if (wy < topY) continue;
+            const leftMask = evalWingLeftMask(g, m, wx, wy, innerX);
+            if (leftMask <= 0.005) continue;
             const topAa = smoothstep(topY, topY + 3, wy);
             const rightAa = smoothstep(outerX, outerX - 3, wx);
-            const innerFade = smoothstep(innerFadeLo, innerFadeHi, wx);
-            const mask = topAa * botAa * rightAa * innerFade;
+            const mask = topAa * botAa * rightAa * leftMask;
             if (mask <= 0.005) continue;
             const oo = (rowOut + x) * 4;
             out[oo] = r;
@@ -498,58 +597,55 @@ function buildStockBackdrop(cover, cw, ch, opts) {
     const peakArtAlpha = 98;
     const rxVig = 124;
     const ryVig = 148;
-    const minY = Math.min(g.top[0][1], g.inner[0][0], g.outer[0][0]);
-    const topEndX = g.top[g.top.length - 1][0];
-    const outerTopY = g.outer[0][0];
-    const botY = g.bottomY;
+    const m = buildWingMaskMeta(g);
 
     for (let y = 0; y < ch; y++) {
         const wy = oy + y;
         const rowOut = y * cw;
         const vdy = (y - vy) / ryVig;
 
-        const inYBand = wy >= minY && wy <= botY;
-        const botAa = inYBand ? smoothstep(botY, botY - 3, wy) : 0;
+        const inYBand = wy >= m.minY && wy <= m.botY;
+        const botAa = inYBand ? smoothstep(m.botY, m.botY - 3, wy) : 0;
         const innerX = inYBand ? pwl(g.inner, wy) : 9999;
         const outerX = inYBand ? pwl(g.outer, wy) : -1;
-        const innerFadeLo = innerX - 1.5;
-        const innerFadeHi = innerX + 2.0;
 
         for (let x = 0; x < cw; x++) {
             const wx = ox + x;
 
             let artR = 0, artG = 0, artB = 0, artA = 0;
-            if (inYBand && wx >= innerFadeLo && wx <= outerX) {
-                const topY = wx <= topEndX ? pwl(g.top, wx) : outerTopY;
+            if (inYBand && wx <= outerX) {
+                const topY = evalWingTopY(g, m, wx);
                 if (wy >= topY) {
-                    const topAa = smoothstep(topY, topY + 3, wy);
-                    const rightAa = smoothstep(outerX, outerX - 3, wx);
-                    const innerFade = smoothstep(innerFadeLo, innerFadeHi, wx);
-                    const mask = topAa * botAa * rightAa * innerFade;
-                    if (mask > 0.005) {
-                        const sx = Math.max(0, Math.min(s - 1, (wx - artX0World) * srcSpanX));
-                        const sy = Math.max(0, Math.min(sh - 1, (wy - artY0World) * srcSpanY));
-                        const ix0 = Math.floor(sx);
-                        const iy0 = Math.floor(sy);
-                        const ix1 = Math.min(s - 1, ix0 + 1);
-                        const iy1 = Math.min(sh - 1, iy0 + 1);
-                        const fx = sx - ix0;
-                        const fy = sy - iy0;
+                    const leftMask = evalWingLeftMask(g, m, wx, wy, innerX);
+                    if (leftMask > 0.005) {
+                        const topAa = smoothstep(topY, topY + 3, wy);
+                        const rightAa = smoothstep(outerX, outerX - 3, wx);
+                        const mask = topAa * botAa * rightAa * leftMask;
+                        if (mask > 0.005) {
+                            const sx = Math.max(0, Math.min(s - 1, (wx - artX0World) * srcSpanX));
+                            const sy = Math.max(0, Math.min(sh - 1, (wy - artY0World) * srcSpanY));
+                            const ix0 = Math.floor(sx);
+                            const iy0 = Math.floor(sy);
+                            const ix1 = Math.min(s - 1, ix0 + 1);
+                            const iy1 = Math.min(sh - 1, iy0 + 1);
+                            const fx = sx - ix0;
+                            const fy = sy - iy0;
 
-                        const o00 = (iy0 * s + ix0) * 3;
-                        const o10 = (iy0 * s + ix1) * 3;
-                        const o01 = (iy1 * s + ix0) * 3;
-                        const o11 = (iy1 * s + ix1) * 3;
+                            const o00 = (iy0 * s + ix0) * 3;
+                            const o10 = (iy0 * s + ix1) * 3;
+                            const o01 = (iy1 * s + ix0) * 3;
+                            const o11 = (iy1 * s + ix1) * 3;
 
-                        const w00 = (1 - fx) * (1 - fy);
-                        const w10 = fx * (1 - fy);
-                        const w01 = (1 - fx) * fy;
-                        const w11 = fx * fy;
+                            const w00 = (1 - fx) * (1 - fy);
+                            const w10 = fx * (1 - fy);
+                            const w01 = (1 - fx) * fy;
+                            const w11 = fx * fy;
 
-                        artR = blurred[o00] * w00 + blurred[o10] * w10 + blurred[o01] * w01 + blurred[o11] * w11;
-                        artG = blurred[o00 + 1] * w00 + blurred[o10 + 1] * w10 + blurred[o01 + 1] * w01 + blurred[o11 + 1] * w11;
-                        artB = blurred[o00 + 2] * w00 + blurred[o10 + 2] * w10 + blurred[o01 + 2] * w01 + blurred[o11 + 2] * w11;
-                        artA = peakArtAlpha * mask;
+                            artR = blurred[o00] * w00 + blurred[o10] * w10 + blurred[o01] * w01 + blurred[o11] * w11;
+                            artG = blurred[o00 + 1] * w00 + blurred[o10 + 1] * w10 + blurred[o01 + 1] * w01 + blurred[o11 + 1] * w11;
+                            artB = blurred[o00 + 2] * w00 + blurred[o10 + 2] * w10 + blurred[o01 + 2] * w01 + blurred[o11 + 2] * w11;
+                            artA = peakArtAlpha * mask;
+                        }
                     }
                 }
             }
@@ -588,6 +684,7 @@ module.exports = {
     MAX_BYTES,
     MAX_SIDE,
     WING_TOP_Y,
+    WING_HANDLE_BOTTOM_Y,
     WING_OUTER_X,
     WING_INNER_X,
     WING_BOTTOM_Y,
