@@ -252,15 +252,11 @@ function pwl(pts, x) {
 
 // Direct 112-intersection calibration-grid homography of the 1920x720 G30 right-wing gauge face
 // (measured against live 530e KOMBI4 calibration grid + clean wing photos):
-//   - Top-left eyebrow handle hugs x=1246..1384, y=92..122 cleanly inside the gray boomerang.
-//   - Upper-right extends smoothly to the inner cyan bezel rim (x=1445..1770, y=108..348).
-//   - Lower-right tracks the tighter lower cyan arc inward and rounds smoothly into the bottom corner (y=362..599).
-//   - Inner-left follows the steeper upper diagonal, rounded elbow (x=1533 at y=358), and lower diagonal (to x=1428).
+//   - Top roof (WING_TOP_Y) runs cleanly from top-left eyebrow x=1246..1445 (joining WING_OUTER_X[0] without overlap).
+//   - Outer right (WING_OUTER_X) solely governs the full upper-right and lower-right cyan bezel arc (y=108..599).
+//   - Inner left (WING_INNER_X) follows the upper diagonal, rounded elbow (x=1533 at y=358), and lower diagonal (to x=1429).
 const WING_TOP_Y = [
     [1246, 92], [1295, 95], [1345, 98], [1395, 103], [1445, 108],
-    [1495, 115], [1535, 124], [1568, 136], [1595, 150], [1626, 172],
-    [1658, 198], [1688, 226], [1716, 255], [1741, 285], [1760, 315],
-    [1770, 348],
 ];
 const WING_OUTER_X = [
     [108, 1445], [115, 1495], [124, 1535], [136, 1568], [150, 1595],
@@ -406,7 +402,9 @@ function paintWingMaskPreview(cv, ox, oy, fillRgba) {
     const y0 = typeof oy === 'number' ? oy : 88;
     const col = Array.isArray(fillRgba) ? fillRgba : [56, 189, 248, 108];
     const r = col[0], gr = col[1], b = col[2], peakA = col[3] !== undefined ? col[3] : 108;
-    const minY = Math.min(g.top[0][1], g.inner[0][1], g.outer[0][1]);
+    const minY = Math.min(g.top[0][1], g.inner[0][0], g.outer[0][0]);
+    const topEndX = g.top[g.top.length - 1][0];
+    const outerTopY = g.outer[0][0];
     const botY = g.bottomY;
     const out = cv.d;
     const cw = cv.w;
@@ -424,7 +422,7 @@ function paintWingMaskPreview(cv, ox, oy, fillRgba) {
         for (let x = 0; x < cw; x++) {
             const wx = x0 + x;
             if (wx < innerFadeLo || wx > outerX) continue;
-            const topY = pwl(g.top, wx);
+            const topY = wx <= topEndX ? pwl(g.top, wx) : outerTopY;
             if (wy < topY) continue;
             const topAa = smoothstep(topY, topY + 3, wy);
             const rightAa = smoothstep(outerX, outerX - 3, wx);
@@ -500,7 +498,9 @@ function buildStockBackdrop(cover, cw, ch, opts) {
     const peakArtAlpha = 98;
     const rxVig = 124;
     const ryVig = 148;
-    const minY = Math.min(g.top[0][1], g.inner[0][1], g.outer[0][1]);
+    const minY = Math.min(g.top[0][1], g.inner[0][0], g.outer[0][0]);
+    const topEndX = g.top[g.top.length - 1][0];
+    const outerTopY = g.outer[0][0];
     const botY = g.bottomY;
 
     for (let y = 0; y < ch; y++) {
@@ -520,7 +520,7 @@ function buildStockBackdrop(cover, cw, ch, opts) {
 
             let artR = 0, artG = 0, artB = 0, artA = 0;
             if (inYBand && wx >= innerFadeLo && wx <= outerX) {
-                const topY = pwl(g.top, wx);
+                const topY = wx <= topEndX ? pwl(g.top, wx) : outerTopY;
                 if (wy >= topY) {
                     const topAa = smoothstep(topY, topY + 3, wy);
                     const rightAa = smoothstep(outerX, outerX - 3, wx);
