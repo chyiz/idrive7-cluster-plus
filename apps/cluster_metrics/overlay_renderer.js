@@ -1986,8 +1986,7 @@ class OverlayRenderer {
         }
 
         if (!hasMedia) {
-            drawTextClean(cv, 'No Media Playing', fgCx, 338, 30, COL.mediaSub, { font: 'bold', align: 'center' });
-            drawTextClean(cv, 'Press BC for Trip Info', fgCx, 376, 21, COL.tagGray, { font: 'label', align: 'center' });
+            drawTextClean(cv, 'No Media Playing', fgCx, 344, 30, COL.mediaSub, { font: 'bold', align: 'center' });
             return;
         }
 
