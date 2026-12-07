@@ -4802,11 +4802,11 @@ function inBox(x, y, box) {
                 assert(reloaded && reloaded.isCustom === true, 'loadWingGeometryFile must restore custom flag');
                 assert.strictEqual(reloaded.outer[0][1], origOuter0[1] + 5, 'reloaded outer X must match saved file');
 
-                // Reset button restores defaults
-                hu.ui.comp('CAL_RESET').emit('action', {});
-            } finally {
-                if (hu.ctx && typeof hu.ctx.stop === 'function') hu.ctx.stop();
-            }
+                    // Reset button restores defaults
+                    hu.ui.comp('CAL_RESET').emit('action', {});
+                } finally {
+                    if (hu.ctx && typeof hu.ctx.stop === 'function') hu.ctx.stop();
+                }
         } finally {
             imgMod.resetWingGeometry();
             if (prevSock !== undefined) process.env.CLUSTER_METRICS_SOCKET = prevSock; else delete process.env.CLUSTER_METRICS_SOCKET;
@@ -4814,6 +4814,124 @@ function inBox(x, y, box) {
             try { fs.unlinkSync('/tmp/cluster_metrics_backdrop.json'); } catch (e) {}
             fs.rmSync(tmpDir, { recursive: true, force: true });
         }
+    });
+
+    /* 32. HUD Navigation Alert Tiers, Waze-Style Segmented Traffic Pill & Sanitized Duration Readout */
+    await test('HUD alerts sanitize 10k/100k ms/sentinel delays, enforce pill_only for traffic & render Waze-style segmented traffic pill', () => {
+        const haMod = require(path.join(APP_DIR, 'hud_alert_tracker'));
+        const navMod = require(path.join(APP_DIR, 'nav_tracker'));
+        const { drawHudTrafficPill, drawHudAlertStandalonePill, drawHudNav } = require(path.join(APP_DIR, 'hud_nav_renderer'));
+
+        // 1. Duration decoder: fixes 10k/100k ms & UInt32 sentinel readouts!
+        assert.strictEqual(haMod.decodeNaviDelaySec({ timebase: { name: 'MILLISECONDS', value: 1 }, duration: 600000 }), 600,
+            'enum-object MILLISECONDS 600000 must decode to 600s (+10 min), NOT +10000 min');
+        assert.strictEqual(haMod.decodeNaviDelaySec(600000), 600, 'raw unlabeled 600000 ms must auto-scale to 600s');
+        assert.strictEqual(haMod.decodeNaviDelaySec(6000000), 6000, 'raw unlabeled 6000000 ms must auto-scale to 6000s (1h 40m)');
+        assert.strictEqual(haMod.decodeNaviDelaySec(0xFFFFFFFF), 0, 'UInt32 invalid sentinel 0xFFFFFFFF must be rejected');
+        assert.strictEqual(haMod.decodeNaviDelaySec(65535), 0, 'UInt16 invalid sentinel 65535 must be rejected');
+        assert.strictEqual(haMod.formatDelayMin(420, true), '+7m');
+        assert.strictEqual(haMod.formatDelayMin(4500, true), '+1h 15m');
+        assert.strictEqual(haMod.formatDelayMin(600000, false), '', 'implausible >4h duration must never format');
+
+        // 2. Presentation tiers across all navigation alert types
+        ['traffic', 'roadwork', 'slippery', 'bump', 'toll', 'yield'].forEach((ic) => {
+            assert.strictEqual(haMod.classifyAlertPresentation(ic, 'amber', ic), 'pill_only', ic + ' must be pill_only');
+        });
+        ['accident', 'hazard', 'stop', 'rail', 'camera', 'school', 'pedestrian', 'curve_left', 'curve_right', 'curve_s'].forEach((ic) => {
+            assert.strictEqual(haMod.classifyAlertPresentation(ic, 'amber', ic), 'flash_then_pill', ic + ' must be flash_then_pill');
+        });
+        assert.strictEqual(haMod.classifyAlertPresentation('roadwork', 'red', 'Road closed ahead'), 'flash_then_pill',
+            'road closed must elevate to flash_then_pill');
+
+        // 3. GuidanceEventList trafficEvent + TrafficFlowItem + ms-delay decoding
+        const evReply = {
+            GuidanceEventListError: 0,
+            viewContent: [{
+                eventsInView: [
+                    {
+                        trafficEvent: {
+                            uid: 901,
+                            distanceToDestination: 5000,
+                            length: 2900,
+                            isInsideEvent: true,
+                            delay: 480000, // 8 min erroneously in ms!
+                            formattedDistance: { distance: '0', unit: 'MILE_US', rawDistance: 0 },
+                            formattedLength: { distance: '1.8', unit: 'MILE_US', rawDistance: 2900 },
+                            description: { elements: [{ text: 'Traffic jam on I-280 N' }] },
+                        },
+                    },
+                    { trafficFlowItem: { distanceToDestination: 4800, length: 700, flowStatus: 'ORANGE' } },
+                    { trafficFlowItem: { distanceToDestination: 4100, length: 900, flowStatus: 'RED' } },
+                    { trafficFlowItem: { distanceToDestination: 3200, length: 800, flowStatus: 'RED' } },
+                    { trafficFlowItem: { distanceToDestination: 2400, length: 500, flowStatus: 'YELLOW' } },
+                ],
+            }],
+        };
+        const decEv = navMod.decodeEvents(evReply);
+        assert.strictEqual(decEv.alerts.length, 1);
+        const ta = decEv.alerts[0];
+        assert.strictEqual(ta.icon, 'traffic');
+        assert.strictEqual(ta.presentation, 'pill_only', 'traffic jam must be pill_only');
+        assert.strictEqual(ta.subtitle, '+8 min', '480000ms delay must normalize to +8 min');
+        assert(ta.traffic && ta.traffic.delayText === '+8m' && ta.traffic.lengthDist === '1.8' && ta.traffic.lengthUnit === 'mi');
+        assert.deepStrictEqual(ta.traffic.segments, ['orange', 'red', 'red', 'yellow'],
+            'TrafficFlowItem sequence must populate real BMW per-section traffic bar colors');
+
+        // 4. OverlayRenderer: traffic jam NEVER shows large alert card (cruising OR nav); critical alert collapses to pill after 2.5s!
+        const r = new OverlayRenderer({ allowPanel: true });
+        const mkModel = (alert, hasTurn) => ({
+            units: unitsMod.US_PRESET,
+            profile: { vehicleType: 'phev', engineOn: false, mode: 'ev_drive', isEv: true, isCold: false, coldCeilingRpm: null, alert: null },
+            efficiency: { instantEff: null, heroText: '---', unit: 'mi/kWh', isEv: true, isDfco: false, isCoasting: false },
+            telemetry: {
+                speedKmh: 35, hvSoc: 60, gear: 3, stage: 'D', program: 'D', driveMode: 'hybrid',
+                media: { active: false, bcStep: 0 },
+                hudNav: hasTurn ? {
+                    routeActive: true, guide: 'BMW', miniMapActive: false, wocHudShowing: false,
+                    show: { kind: 'branch', dir: 'RIGHT', dist: '1.2', unit: 'mi', road: 'Page Mill Rd', exitBadge: '20', shields: [{ kind: 'interstate', num: '280' }] },
+                } : { routeActive: false, guide: 'NONE', miniMapActive: false, wocHudShowing: false, show: null },
+                hudAlerts: { yieldHud: false, safetyYield: false, activeAlert: alert },
+            },
+            summary: {},
+        });
+
+        // 4a. Traffic jam while cruising (no route): pill ONLY, NEVER large card!
+        const jamAlert = Object.assign({}, ta, { traffic: Object.assign({}, ta.traffic, { progressFrac: 0.35 }) });
+        r.render(mkModel(jamAlert, false), { enabled: true, hudEnabled: true }, 10000);
+        assert.strictEqual(r.lastSummary.showHudAlertCard, false, 'traffic jam must NEVER trigger large alert card while cruising');
+        assert.strictEqual(r.lastSummary.showHudAlertPillOnly, true, 'traffic jam while cruising must render standalone compact traffic pill');
+        // Verify bottom half of hud_nav (y > 60) is completely transparent (only top pill drawn!)
+        const hudCv = r.layers.hud_nav.cv;
+        let lowerLit = 0;
+        for (let y = 70; y < hudCv.h; y++) {
+            for (let x = 0; x < hudCv.w; x++) {
+                if (hudCv.d[(y * hudCv.w + x) * 4 + 3] > 0) lowerLit++;
+            }
+        }
+        assert.strictEqual(lowerLit, 0, 'standalone traffic pill must leave lower HUD completely clear');
+        // Verify segmented bar has colored pixels along y = 32..38
+        let barRed = 0;
+        for (let x = 20; x < hudCv.w - 20; x++) {
+            const o = (35 * hudCv.w + x) * 4;
+            if (hudCv.d[o + 3] > 200 && hudCv.d[o] > 200 && hudCv.d[o + 1] < 100) barRed++;
+        }
+        assert(barRed >= 20, 'Waze-style traffic bar must paint vivid red congestion section pixels');
+
+        // 4b. Traffic jam during active turn nav: coexists cleanly above turn arrow (NEVER large card!)
+        r.render(mkModel(jamAlert, true), { enabled: true, hudEnabled: true }, 10200);
+        assert.strictEqual(r.lastSummary.showHudAlertCard, false, 'traffic jam must NEVER take over active turn navigation');
+        assert.strictEqual(r.lastSummary.showHudAlertCoexist, true, 'traffic jam must coexist cleanly above turn arrow');
+
+        // 4c. Critical speed camera while cruising: flashes large card at t=0, collapses to compact pill at t=3000ms!
+        const camAlert = {
+            id: 'gel:cam:77', source: 'guidance_event_list', icon: 'camera', title: 'SPEED CAMERA',
+            subtitle: '', dist: '400', unit: 'ft', metres: 120, severity: 'red', presentation: 'flash_then_pill', inside: false, priority: 94,
+        };
+        r.render(mkModel(camAlert, false), { enabled: true, hudEnabled: true }, 20000);
+        assert.strictEqual(r.lastSummary.showHudAlertCard, true, 'speed camera must flash large alert card initially');
+        r.render(mkModel(camAlert, false), { enabled: true, hudEnabled: true }, 23000);
+        assert.strictEqual(r.lastSummary.showHudAlertCard, false, 'speed camera must collapse after 2.5s even while cruising');
+        assert.strictEqual(r.lastSummary.showHudAlertPillOnly, true, 'collapsed cruising speed camera must show compact pill');
     });
 
     console.log('\nAll ' + passed + ' tests passed.');
