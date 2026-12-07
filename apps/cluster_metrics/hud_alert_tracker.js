@@ -156,22 +156,106 @@ function decodeNaviDistance(raw) {
     };
 }
 
+const MAX_PLAUSIBLE_DELAY_SEC = 4 * 3600; // 4h cap prevents raw ms / UInt32 sentinel 10k-100k readouts
+
+function unwrapEnumVal(v) {
+    if (isObj(v)) return v.name !== undefined ? v.name : v.value;
+    return v;
+}
+
 function decodeNaviDelaySec(raw) {
-    if (isNum(raw) && raw > 0) return raw;
+    if (isNum(raw)) {
+        if (raw <= 0) return 0;
+        if (raw >= 0xFFFF0000 || raw >= 2147483640 || raw === 65535) return 0;
+        // Raw millisecond values (e.g. 600000 for 10 min) sit above 6h-in-sec (21600) up to 6h-in-ms
+        const sec = (raw > 21600 && raw <= 21600000) ? (raw / 1000) : raw;
+        return (sec >= 60 && sec <= MAX_PLAUSIBLE_DELAY_SEC) ? sec : 0;
+    }
     if (!isObj(raw)) return 0;
     if (raw.valid === false) return 0;
     const d = Number(raw.duration);
-    if (!isFinite(d) || d <= 0) return 0;
-    const tb = typeof raw.timebase === 'string' ? raw.timebase.toUpperCase().trim() : raw.timebase;
-    if (tb === 1 || tb === 'MILLISECONDS') return d / 1000;
-    if (tb === 3 || tb === 'MINUTES') return d * 60;
-    if (tb === 4 || tb === 'HOURS') return d * 3600;
-    return d;
+    if (!isFinite(d) || d <= 0 || d >= 0xFFFF0000 || d >= 2147483640 || d === 65535) return 0;
+    const rawTb = unwrapEnumVal(raw.timebase);
+    const tb = typeof rawTb === 'string' ? rawTb.toUpperCase().trim() : rawTb;
+    let sec;
+    if (tb === 1 || tb === 'MILLISECONDS' || tb === 'MS') sec = d / 1000;
+    else if (tb === 2 || tb === 'SECONDS' || tb === 'SEC') sec = (d > 21600 && d <= 21600000) ? (d / 1000) : d;
+    else if (tb === 3 || tb === 'MINUTES' || tb === 'MIN') sec = d * 60;
+    else if (tb === 4 || tb === 'HOURS' || tb === 'HR') sec = d * 3600;
+    else sec = (d > 21600 && d <= 21600000) ? (d / 1000) : d;
+    return (sec >= 60 && sec <= MAX_PLAUSIBLE_DELAY_SEC) ? sec : 0;
 }
 
-function formatDelayMin(delaySec) {
-    if (!isNum(delaySec) || delaySec < 60) return '';
-    return '+' + Math.round(delaySec / 60) + ' min';
+function formatDelayMin(delaySec, compact) {
+    if (!isNum(delaySec) || delaySec < 60 || delaySec > MAX_PLAUSIBLE_DELAY_SEC) return '';
+    const mins = Math.round(delaySec / 60);
+    if (mins >= 60) {
+        const h = Math.floor(mins / 60);
+        const m = mins % 60;
+        return m > 0 ? ('+' + h + 'h ' + m + 'm') : ('+' + h + 'h');
+    }
+    return compact ? ('+' + mins + 'm') : ('+' + mins + ' min');
+}
+
+function normalizeFlowToken(raw) {
+    const u = unwrapEnumVal(raw);
+    if (u === 5 || u === 'RED') return 'red';
+    if (u === 4 || u === 'ORANGE') return 'orange';
+    if (u === 3 || u === 'YELLOW') return 'yellow';
+    if (u === 2 || u === 'GREEN') return 'green';
+    return '';
+}
+
+function buildTrafficSegments(opts) {
+    const o = opts || {};
+    if (Array.isArray(o.segments) && o.segments.length >= 2) {
+        const cleaned = [];
+        for (let i = 0; i < o.segments.length; i++) {
+            const tok = typeof o.segments[i] === 'string' && /^(?:green|yellow|orange|red|dark_red)$/.test(o.segments[i])
+                ? o.segments[i]
+                : normalizeFlowToken(o.segments[i]);
+            if (tok) cleaned.push(tok);
+        }
+        if (cleaned.length >= 2) return cleaned.slice(0, 10);
+    }
+    const flow = normalizeFlowToken(o.flow);
+    const delaySec = isNum(o.delaySec) ? o.delaySec : 0;
+    const lenM = isNum(o.lengthM) && o.lengthM > 0 ? o.lengthM : 0;
+    const avgKmh = isNum(o.avgSpeedKmh) && o.avgSpeedKmh > 0 ? o.avgSpeedKmh : null;
+    const delayPerKm = (lenM >= 200 && delaySec > 0) ? (delaySec / (lenM / 1000)) : 0;
+
+    if (flow === 'red' || (avgKmh !== null && avgKmh <= 12) || delayPerKm >= 180 || delaySec >= 600) {
+        return ['orange', 'red', 'dark_red', 'dark_red', 'red', 'orange'];
+    }
+    if (flow === 'orange' || (avgKmh !== null && avgKmh <= 30) || delayPerKm >= 90 || delaySec >= 180) {
+        return ['yellow', 'orange', 'red', 'red', 'orange', 'yellow'];
+    }
+    if (flow === 'green') {
+        return ['green', 'yellow', 'yellow', 'green'];
+    }
+    return ['yellow', 'yellow', 'orange', 'orange', 'yellow', 'green'];
+}
+
+/**
+ * Presentation tier classification across all HUD road/nav alert types:
+ *   - 'flash_then_pill': immediate safety/enforcement hazards (2.5s attention card -> compact pill)
+ *   - 'pill_only': persistent/non-critical road & traffic conditions (always compact pill, never large card)
+ */
+function classifyAlertPresentation(icon, severity, title) {
+    const ic = String(icon || '').toLowerCase();
+    const t = safeStr(title).toLowerCase();
+    if (/wrong.?way|ghost|accident|crash|collision|stopped vehicle|stalled|road closed|blocked|emergency|fire/.test(t)) {
+        return 'flash_then_pill';
+    }
+    if (ic === 'accident' || ic === 'hazard' || ic === 'stop' || ic === 'rail' ||
+        ic === 'camera' || ic === 'school' || ic === 'pedestrian' ||
+        ic === 'curve_left' || ic === 'curve_right' || ic === 'curve_s') {
+        return 'flash_then_pill';
+    }
+    if (ic === 'traffic' || ic === 'roadwork' || ic === 'slippery' || ic === 'bump' || ic === 'toll' || ic === 'yield') {
+        return 'pill_only';
+    }
+    return severity === 'red' ? 'flash_then_pill' : 'pill_only';
 }
 
 function inferIconFromText(text) {
@@ -261,12 +345,12 @@ const FORESIGHT_NATIVE_ROUTINE = {
 };
 
 const FORESIGHT_RENDER_MAP = {
-    SPEED_BUMB: { icon: 'bump', title: 'SPEED BUMP', severity: 'amber', priority: 84 },
-    ANDREASKREUZ: { icon: 'rail', title: 'RAIL CROSSING', severity: 'amber', priority: 85 },
-    ZEBRASTREIFEN: { icon: 'pedestrian', title: 'CROSSWALK', severity: 'amber', priority: 82 },
-    MAUTSTELLE: { icon: 'toll', title: 'TOLL BOOTH', severity: 'amber', priority: 75 },
-    STOPPSCHILD: { icon: 'stop', title: 'STOP AHEAD', severity: 'red', priority: 88 },
-    VORFAHRT_GEWAEHREN: { icon: 'yield', title: 'YIELD AHEAD', severity: 'amber', priority: 80 },
+    SPEED_BUMB: { icon: 'bump', title: 'SPEED BUMP', severity: 'amber', priority: 84, presentation: 'pill_only' },
+    ANDREASKREUZ: { icon: 'rail', title: 'RAIL CROSSING', severity: 'amber', priority: 85, presentation: 'flash_then_pill' },
+    ZEBRASTREIFEN: { icon: 'pedestrian', title: 'CROSSWALK', severity: 'amber', priority: 82, presentation: 'flash_then_pill' },
+    MAUTSTELLE: { icon: 'toll', title: 'TOLL BOOTH', severity: 'amber', priority: 75, presentation: 'pill_only' },
+    STOPPSCHILD: { icon: 'stop', title: 'STOP AHEAD', severity: 'red', priority: 88, presentation: 'flash_then_pill' },
+    VORFAHRT_GEWAEHREN: { icon: 'yield', title: 'YIELD AHEAD', severity: 'amber', priority: 80, presentation: 'pill_only' },
 };
 
 function normalizeForesightEvent(raw) {
@@ -379,8 +463,13 @@ function decodeTrafficPopupArgs(args, sourceName) {
     const loc1 = msg ? safeStr(msg.primaryLocationName) : '';
     const loc2 = msg ? safeStr(msg.secondaryLocationName) : '';
     const decDist = msg ? decodeNaviDistance(msg.distanceToEvent) : { metres: null, dist: null, unit: null };
+    const decLen = msg ? decodeNaviDistance(msg.eventLength) : { metres: null, dist: null, unit: null };
     const rawDist = decDist.metres;
     const delaySec = msg ? decodeNaviDelaySec(msg.eventDelay) : 0;
+    const avgSpdObj = msg && isObj(msg.averageSpeed) && msg.averageSpeed.valid !== false ? msg.averageSpeed : null;
+    const avgSpdKmh = avgSpdObj && isNum(avgSpdObj.value) && avgSpdObj.value > 0 && avgSpdObj.value < 300
+        ? (String(unwrapEnumVal(avgSpdObj.unit) || '').toUpperCase().indexOf('MPH') >= 0 ? avgSpdObj.value * 1.60934 : avgSpdObj.value)
+        : null;
 
     const title = eventName || cause;
     if (!title) {
@@ -389,7 +478,9 @@ function decodeTrafficPopupArgs(args, sourceName) {
     const combined = title + ' ' + cause;
     const icon = inferIconFromText(combined);
     const severity = inferSeverityFromText(combined, icon);
-    const delayTxt = formatDelayMin(delaySec);
+    const presentation = classifyAlertPresentation(icon, severity, combined);
+    const delayTxt = formatDelayMin(delaySec, false);
+    const delayCompact = formatDelayMin(delaySec, true);
     let subtitle = '';
     if (eventName && cause && cause.toLowerCase() !== eventName.toLowerCase()) {
         subtitle = cause;
@@ -399,13 +490,24 @@ function decodeTrafficPopupArgs(args, sourceName) {
     if (delayTxt) {
         subtitle = subtitle ? (delayTxt + '  ' + subtitle) : delayTxt;
     }
+    const inside = rawDist !== null && rawDist <= 30;
+    const traffic = icon === 'traffic' ? {
+        lengthM: decLen.metres,
+        lengthDist: decLen.dist,
+        lengthUnit: decLen.unit,
+        delaySec,
+        delayText: delayCompact || delayTxt,
+        segments: buildTrafficSegments({ delaySec, lengthM: decLen.metres, avgSpeedKmh: avgSpdKmh }),
+        progressFrac: inside ? 0.15 : 0,
+    } : null;
 
     return {
         show: true,
         action: 'render',
         raw,
         alert: {
-            id: sourceName + ':' + title + ':' + subtitle,
+            // Stable ID without mutable delay/subtitle so live updates never re-trigger the 2.5s attention flash
+            id: sourceName + ':' + icon + ':' + title,
             source: sourceName,
             icon,
             title,
@@ -414,8 +516,10 @@ function decodeTrafficPopupArgs(args, sourceName) {
             unit: decDist.unit,
             metres: rawDist,
             severity,
-            inside: rawDist !== null && rawDist <= 30,
-            priority: severity === 'red' ? 98 : 92,
+            presentation,
+            inside,
+            traffic,
+            priority: severity === 'red' ? 98 : (icon === 'traffic' ? 76 : 90),
         },
     };
 }
@@ -511,6 +615,7 @@ class HudAlertTracker {
         // Recreated popup & foresight alert states
         this._trafficPopup = null; // { alert, untilMs }
         this._foresight = null;    // { alert, untilMs }
+        this._trafficSpans = Object.create(null); // alertId -> max observed lengthM for live Waze-style progress
 
         // Unseen/opaque yield slots (each auto-expires so a missed clear can never stick!)
         this._yields = Object.create(null); // source -> { reason, untilMs, sig }
@@ -710,6 +815,7 @@ class HudAlertTracker {
             unit: null,
             metres: df.distM,
             severity: (df.distM !== null && df.distM <= 150) ? 'red' : df.spec.severity,
+            presentation: df.spec.presentation || classifyAlertPresentation(df.spec.icon, df.spec.severity, df.spec.title),
             inside: df.distM !== null && df.distM <= 25,
             priority: df.spec.priority,
         };
@@ -936,10 +1042,45 @@ class HudAlertTracker {
         });
 
         const best = Object.assign({}, candidates[0]);
+        if (!best.presentation) {
+            best.presentation = classifyAlertPresentation(best.icon, best.severity, best.title);
+        }
         if ((!best.dist || !best.unit) && isNum(best.metres)) {
             const fd = formatDistanceFromMetres(best.metres, units);
             best.dist = fd.dist;
             best.unit = fd.unit;
+        }
+        if (best.icon === 'traffic') {
+            const tr = Object.assign({}, best.traffic || {});
+            if ((!tr.lengthDist || !tr.lengthUnit) && isNum(tr.lengthM) && tr.lengthM > 0) {
+                const fl = formatDistanceFromMetres(tr.lengthM, units);
+                tr.lengthDist = fl.dist;
+                tr.lengthUnit = fl.unit;
+            }
+            if (isNum(tr.lengthM) && tr.lengthM > 0) {
+                const spanKey = best.id || 'traffic';
+                const prevMax = this._trafficSpans[spanKey] || 0;
+                const maxLen = Math.max(prevMax, tr.lengthM);
+                this._trafficSpans[spanKey] = maxLen;
+                if (best.inside && maxLen > 0) {
+                    tr.progressFrac = Math.max(0.06, Math.min(0.96, 1 - (tr.lengthM / maxLen)));
+                } else {
+                    tr.progressFrac = 0;
+                }
+            } else if (!isNum(tr.progressFrac)) {
+                tr.progressFrac = best.inside ? 0.25 : 0;
+            }
+            if (!Array.isArray(tr.segments) || tr.segments.length < 2) {
+                tr.segments = buildTrafficSegments({
+                    flow: tr.flow,
+                    delaySec: tr.delaySec,
+                    lengthM: tr.lengthM,
+                });
+            }
+            if (!tr.delayText && isNum(tr.delaySec) && tr.delaySec >= 60) {
+                tr.delayText = formatDelayMin(tr.delaySec, true);
+            }
+            best.traffic = tr;
         }
         return best;
     }
@@ -1151,6 +1292,10 @@ module.exports = {
     decodeTrafficPopupArgs,
     decodeNaviDistance,
     decodeNaviDelaySec,
+    formatDelayMin,
+    normalizeFlowToken,
+    buildTrafficSegments,
+    classifyAlertPresentation,
     decodeConnectedRoadCondition,
     decodeAdasHazard,
     decodeActiveCheckControl,
@@ -1160,4 +1305,5 @@ module.exports = {
     HORIZON_ALERT_M,
     HORIZON_TRAFFIC_M,
     HORIZON_FORESIGHT_M,
+    MAX_PLAUSIBLE_DELAY_SEC,
 };

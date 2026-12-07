@@ -34,7 +34,7 @@ const {
 } = require('./units');
 const {
     NW: HUD_NAV_W, NH: HUD_NAV_H, ROAD_W: HUD_ROAD_W, ROAD_H: HUD_ROAD_H,
-    drawHudNav, drawHudRoadBanner, drawHudAlertCard, drawHudAlertBanner,
+    drawHudNav, drawHudRoadBanner, drawHudAlertCard, drawHudAlertBanner, drawHudAlertStandalonePill,
     hudNavKey, hudRoadKey, hudAlertKey,
 } = require('./hud_nav_renderer');
 const {
@@ -848,15 +848,18 @@ class OverlayRenderer {
             hasNavTurn && hn.show.dir !== 'STRAIGHT_ON' &&
             typeof nextTurnM === 'number' && isFinite(nextTurnM) && nextTurnM <= HUD_TURN_IMMINENT_M
         );
-        const hudAlertFlashing = Boolean(hudNavAlert && hasNavTurn && alertInFlash && !turnImminent);
+        // Presentation tiers:
+        //   - 'pill_only' (traffic jams, roadworks, slippery/weather, bumps, tolls, yield): NEVER show the
+        //     large alert card — render directly in the compact pill whether navigating or cruising.
+        //   - 'flash_then_pill' (accidents, hazards, stop, rail, crosswalk, sharp curve, speed camera, school):
+        //     show the large attention card briefly for 2.5s (unless turn <= 100m), then collapse to compact pill
+        //     (even when cruising without an active route so no alert ever stays stuck as a large card!).
+        const isPillOnly = Boolean(hudNavAlert && hudNavAlert.presentation === 'pill_only');
+        const hudAlertFlashing = Boolean(hudNavAlert && !isPillOnly && alertInFlash && !turnImminent);
 
-        // Two-phase HUD alert presentation during active navigation:
-        //   - Row 1 (hud_road) stays 100% exclusive to the road name, exit badge & highway shields.
-        //   - Phase 1 (0..2.5s, turn > 100m): briefly flash the borderless full alert card in hud_nav.
-        //   - Phase 2 (after 2.5s, or imminent <= 100m turn): restore turn+lanes in hud_nav with compact
-        //     alert pill seated at the top of hud_nav and scaled-down turn arrow below it.
         const showOwnHudNav = Boolean(hasNavTurn && !hudAlertFlashing);
-        const showHudAlertCard = Boolean(hudNavAlert && (!hasNavTurn || hudAlertFlashing));
+        const showHudAlertCard = Boolean(hudNavAlert && hudAlertFlashing);
+        const showHudAlertPillOnly = Boolean(hudNavAlert && !hasNavTurn && !hudAlertFlashing);
         const showHudAlertCoexist = Boolean(hudNavAlert && showOwnHudNav);
         const showHudAlertBanner = false;
         const showHudRoad = Boolean(hasRoadInfo);
@@ -1122,7 +1125,7 @@ class OverlayRenderer {
             belowSpeedLine1, belowSpeedLine2, showBelowSpeed,
             iceChargeActive, iceChargeKw, iceChargeLit,
             panelAllowed, showHud, showOwnHudNav, showHudRoad, showHudTopRow, showHudHeadway, hudHeadwayMode,
-            showHudAlertCard, showHudAlertBanner, showHudAlertCoexist, hudAlertFlashing, hudNavAlert, hudContend, hudYieldedToAlert,
+            showHudAlertCard, showHudAlertPillOnly, showHudAlertBanner, showHudAlertCoexist, hudAlertFlashing, hudNavAlert, hudContend, hudYieldedToAlert,
             showHvSocGauge, showCabinTemp,
             wocHudOverlay, hudYieldedToNav, hudYieldReason,
             showFallbackMap: showMapOverlay, showMapOverlay, clusterSlotMode,
@@ -1573,8 +1576,8 @@ class OverlayRenderer {
             this._setVisible('hud_headway', false);
         }
 
-        // 2c. HUD RIGHT-SIDE NAVIGATION OR ROAD-ALERT CARD (264x232 at x=412..676, y=140..372)
-        if (showOwnHudNav || showHudAlertCard) {
+        // 2c. HUD RIGHT-SIDE NAVIGATION OR ROAD-ALERT CARD / COMPACT PILL (264x232 at x=412..676, y=140..372)
+        if (showOwnHudNav || showHudAlertCard || showHudAlertPillOnly) {
             const navX = clamp(HUD_NAV_BASE.x + hx, 406, 680 - HUD_NAV_W);
             const baseNavY = showHudTopRow ? HUD_NAV_BASE.y : 116;
             const navY = clamp(baseNavY + hy, showHudTopRow ? (hudTopY + HUD_ROAD_H + 1) : 100, 380 - HUD_NAV_H);
@@ -1584,11 +1587,15 @@ class OverlayRenderer {
             });
             const nk = showHudAlertCard
                 ? ('A:' + hudAlertKey(hudNavAlert) + '|f=' + (alertInFlash ? 1 : 0) + '|p=' + (alertPulseDim ? 1 : 0))
-                : ('N:' + hudNavKey(hn.show) + '|hr=' + (showHudTopRow ? 1 : 0) +
-                    (showHudAlertCoexist ? ('|ca=' + hudAlertKey(hudNavAlert) + '|p=' + (alertPulseDim ? 1 : 0)) : ''));
+                : (showHudAlertPillOnly
+                    ? ('P:' + hudAlertKey(hudNavAlert))
+                    : ('N:' + hudNavKey(hn.show) + '|hr=' + (showHudTopRow ? 1 : 0) +
+                        (showHudAlertCoexist ? ('|ca=' + hudAlertKey(hudNavAlert) + '|p=' + (alertPulseDim ? 1 : 0)) : '')));
             if (nk !== this.lastHudNavKey || !lHudNav.prevBuf) {
                 if (showHudAlertCard) {
                     drawHudAlertCard(lHudNav.cv, hudNavAlert, { flashing: alertInFlash, pulseDim: alertPulseDim });
+                } else if (showHudAlertPillOnly) {
+                    drawHudAlertStandalonePill(lHudNav.cv, hudNavAlert, { pulseDim: false });
                 } else {
                     drawHudNav(lHudNav.cv, hn.show, {
                         hideRoad: showHudTopRow,
@@ -2051,9 +2058,10 @@ class OverlayRenderer {
             cv.circle(sx, sy, 2.5, [255, 255, 255, 255]);
         }
 
-        // 4. Compact center coordinate badge clear of all 4 edges (world x=1510..1690, y=288..396)
-        const bx = 1522 - x0;
-        const by = 290 - y0;
+        // 4. Compact coordinate badge parked in the completely open left pocket (world x=1254..1430, y=300..396)
+        //    so it NEVER covers any of the 4 editable contour curves or active control point!
+        const bx = 1254 - x0;
+        const by = 300 - y0;
         const bw = 176;
         const bh = 96;
         const bcx = bx + Math.round(bw / 2);
