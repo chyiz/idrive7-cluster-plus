@@ -4735,6 +4735,9 @@ function inBox(x, y, box) {
             const base = imgMod.getWingGeometry();
             const origOuterLen = base.outer.length;
             const origOuter0 = base.outer[0].slice();
+            const origInner0 = base.inner[0].slice();
+            const origHandleBotLen = base.handleBottom.length;
+            const origHandleBot3 = base.handleBottom[3].slice();
 
             // 1. Live renderer preview on right_widget when backdropCal.active is true
             const r = new OverlayRenderer({ allowPanel: true });
@@ -4753,6 +4756,33 @@ function inBox(x, y, box) {
             // Verify yellow crosshair ring around point 0 (world 1445, 108 -> local 201, 20)
             const pxOff = ((origOuter0[0] - 88) * rw.w + (origOuter0[1] - 1244)) * 4;
             assert(rw.d[pxOff + 3] === 255 && rw.d[pxOff] > 200, 'active control point crosshair must be bright opaque white/yellow');
+
+            // Verify 5-edge pan-handle & neck seam mask math (no seam dip at x=1384, y=110; filled handle at 1310,103; clear below at 1310,130)
+            const maskCv = new Canvas(536, 520);
+            imgMod.paintWingMaskPreview(maskCv, 1244, 88, [56, 189, 248, 200]);
+            const maskAlphaAt = (wx, wy) => maskCv.d[((wy - 88) * maskCv.w + (wx - 1244)) * 4 + 3];
+            assert(maskAlphaAt(1310, 103) >= 180, 'pan handle interior must be filled cleanly');
+            assert.strictEqual(maskAlphaAt(1310, 130), 0, 'area below pan handle must remain completely transparent');
+            assert(maskAlphaAt(1384, 110) >= 190, 'pan handle to main wing seam must have zero alpha dip');
+
+            // Verify flat horizontal pan-handle underside editing works without X/Y clamping fights
+            const flatGeom = imgMod.getWingGeometry();
+            flatGeom.handleBottom[3][1] = 118;
+            flatGeom.handleBottom[4][1] = 118;
+            const normFlat = imgMod.setWingGeometry(flatGeom, true);
+            assert.strictEqual(normFlat.handleBottom[3][1], 118, 'horizontal pan handle point 3 Y must stay exact');
+            assert.strictEqual(normFlat.handleBottom[4][1], 118, 'horizontal pan handle point 4 Y must stay exact');
+
+            // Verify legacy v0.9.10 calibration JSON without WING_HANDLE_BOTTOM_Y upgrades cleanly
+            const legacy = imgMod.normalizeWingGeometry({
+                WING_TOP_Y: base.top,
+                WING_OUTER_X: base.outer,
+                WING_INNER_X: [[92, 1246], [100, 1249], [111, 1304], [122, 1384], [358, 1533], [599, 1429]],
+                WING_BOTTOM_Y: 599,
+            });
+            assert(legacy.handleBottom.length >= 4 && legacy.inner[0][0] === 122,
+                'legacy JSON without WING_HANDLE_BOTTOM_Y must auto-split pan-handle underside');
+            imgMod.resetWingGeometry();
 
             // 2. End-to-end BACKDROP_CAL RHMI screen inside hu-stub.js
             const builtRoot = path.join(ROOT, 'dist', 'cluster_metrics');
@@ -4780,10 +4810,19 @@ function inBox(x, y, box) {
                 // Add a control point, then remove it
                 hu.ui.comp('CAL_ADD_PT').emit('action', {});
                 hu.ui.comp('CAL_DEL_PT').emit('action', {});
-                // Cycle step size (5 -> 15 -> 1) and switch edge (outer -> top -> inner -> bottom -> outer)
-                hu.ui.comp('CAL_STEP').emit('action', {});
+                // Switch to Inner Left (outer -> inner) and nudge X-5 on Inner Left Pt 1
                 hu.ui.comp('CAL_CURVE').emit('action', {});
+                hu.ui.comp('CAL_X_MINUS').emit('action', {});
+                // Switch to Top & Handle Top (inner -> top), then Pan Handle Bottom (top -> handleBottom)
+                hu.ui.comp('CAL_CURVE').emit('action', {});
+                hu.ui.comp('CAL_CURVE').emit('action', {});
+                // Advance to Pt 4 (index 3) of Pan Handle Bottom and nudge Y+5
                 hu.ui.comp('CAL_PT_NEXT').emit('action', {});
+                hu.ui.comp('CAL_PT_NEXT').emit('action', {});
+                hu.ui.comp('CAL_PT_NEXT').emit('action', {});
+                hu.ui.comp('CAL_Y_PLUS').emit('action', {});
+                // Cycle step size (5 -> 15)
+                hu.ui.comp('CAL_STEP').emit('action', {});
                 // Save calibration JSON file into dataDir
                 hu.ui.comp('CAL_SAVE').emit('action', {});
                 await wait(60);
@@ -4794,6 +4833,11 @@ function inBox(x, y, box) {
                     'saved WING_OUTER_X must preserve count after add+delete');
                 assert.strictEqual(savedJson.WING_OUTER_X[0][1], origOuter0[1] + 5, 'saved outer point X must reflect +5 nudge');
                 assert.strictEqual(savedJson.WING_OUTER_X[0][0], origOuter0[0] + 5, 'saved outer point Y must reflect +5 nudge');
+                assert.strictEqual(savedJson.WING_INNER_X[0][1], origInner0[1] - 5, 'saved inner-left point X must reflect -5 nudge');
+                assert(Array.isArray(savedJson.WING_HANDLE_BOTTOM_Y) && savedJson.WING_HANDLE_BOTTOM_Y.length === origHandleBotLen,
+                    'saved JSON must include WING_HANDLE_BOTTOM_Y array');
+                assert.strictEqual(savedJson.WING_HANDLE_BOTTOM_Y[3][1], origHandleBot3[1] + 5,
+                    'saved pan-handle underside point Y must reflect +5 nudge');
 
                 // Reload test: reset in memory, then load from file and verify exact coordinates restored
                 imgMod.resetWingGeometry();
@@ -4801,12 +4845,14 @@ function inBox(x, y, box) {
                 const reloaded = imgMod.loadWingGeometryFile(calPath);
                 assert(reloaded && reloaded.isCustom === true, 'loadWingGeometryFile must restore custom flag');
                 assert.strictEqual(reloaded.outer[0][1], origOuter0[1] + 5, 'reloaded outer X must match saved file');
+                assert.strictEqual(reloaded.inner[0][1], origInner0[1] - 5, 'reloaded inner-left X must match saved file');
+                assert.strictEqual(reloaded.handleBottom[3][1], origHandleBot3[1] + 5, 'reloaded pan-handle underside Y must match saved file');
 
-                    // Reset button restores defaults
-                    hu.ui.comp('CAL_RESET').emit('action', {});
-                } finally {
-                    if (hu.ctx && typeof hu.ctx.stop === 'function') hu.ctx.stop();
-                }
+                // Reset button restores defaults
+                hu.ui.comp('CAL_RESET').emit('action', {});
+            } finally {
+                if (hu.ctx && typeof hu.ctx.stop === 'function') hu.ctx.stop();
+            }
         } finally {
             imgMod.resetWingGeometry();
             if (prevSock !== undefined) process.env.CLUSTER_METRICS_SOCKET = prevSock; else delete process.env.CLUSTER_METRICS_SOCKET;

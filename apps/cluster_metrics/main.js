@@ -27,11 +27,12 @@ const {
 const { formatTemp, formatSpeed } = require('./units');
 const { DEFAULT_WIDGET_ORDER, WIDGET_META, normalizeWidgetOrder, moveWidgetInOrder, isWidgetEnabled } = require('./media_tracker');
 
-const CAL_CURVES = ['outer', 'top', 'inner', 'bottom'];
+const CAL_CURVES = ['outer', 'inner', 'top', 'handleBottom', 'bottom'];
 const CAL_CURVE_LABELS = {
-    top: 'Top Edge',
     outer: 'Outer Right',
     inner: 'Inner Left',
+    top: 'Top & Handle Top',
+    handleBottom: 'Pan Handle Bottom',
     bottom: 'Bottom Edge',
 };
 const CAL_STEPS = [1, 2, 5, 15];
@@ -467,13 +468,17 @@ mgu.run({
                 const p = wg.top[Math.max(0, Math.min(wg.top.length - 1, idx))];
                 return p ? { x: p[0], y: p[1], count: wg.top.length } : { x: 1246, y: 92, count: 0 };
             }
+            if (curve === 'handleBottom') {
+                const p = wg.handleBottom[Math.max(0, Math.min(wg.handleBottom.length - 1, idx))];
+                return p ? { x: p[0], y: p[1], count: wg.handleBottom.length } : { x: 1246, y: 92, count: 0 };
+            }
             if (curve === 'outer') {
                 const p = wg.outer[Math.max(0, Math.min(wg.outer.length - 1, idx))];
                 return p ? { x: p[1], y: p[0], count: wg.outer.length } : { x: 1445, y: 108, count: 0 };
             }
             if (curve === 'inner') {
                 const p = wg.inner[Math.max(0, Math.min(wg.inner.length - 1, idx))];
-                return p ? { x: p[1], y: p[0], count: wg.inner.length } : { x: 1246, y: 92, count: 0 };
+                return p ? { x: p[1], y: p[0], count: wg.inner.length } : { x: 1384, y: 122, count: 0 };
             }
             return { x: 1500, y: wg.bottomY, count: 1 };
         }
@@ -523,15 +528,20 @@ mgu.run({
             const c = cal.curve || 'outer';
             if (c === 'bottom') {
                 wg.bottomY = Math.max(520, Math.min(650, wg.bottomY + dy));
-            } else if (c === 'top') {
-                const i = Math.max(0, Math.min(wg.top.length - 1, cal.pointIdx));
-                const nextX = Math.max(1220, Math.min(1795, wg.top[i][0] + dx));
-                const nextY = Math.max(76, Math.min(460, wg.top[i][1] + dy));
-                wg.top[i] = [nextX, nextY];
+            } else if (c === 'top' || c === 'handleBottom') {
+                const arr = wg[c];
+                const i = Math.max(0, Math.min(arr.length - 1, cal.pointIdx));
+                const maxX = c === 'handleBottom' ? 1540 : 1795;
+                const minY = c === 'handleBottom' ? 80 : 76;
+                const maxY = c === 'handleBottom' ? 240 : 460;
+                const nextX = Math.max(1220, Math.min(maxX, arr[i][0] + dx));
+                const nextY = Math.max(minY, Math.min(maxY, arr[i][1] + dy));
+                arr[i] = [nextX, nextY];
                 const updated = setWingGeometry(wg, true);
-                let found = i;
-                for (let k = 0; k < updated.top.length; k++) {
-                    if (updated.top[k][0] === nextX && updated.top[k][1] === nextY) { found = k; break; }
+                const uArr = updated[c];
+                let found = Math.min(i, uArr.length - 1);
+                for (let k = 0; k < uArr.length; k++) {
+                    if (uArr[k][0] === nextX && uArr[k][1] === nextY) { found = k; break; }
                 }
                 cal.pointIdx = found;
                 cal.saved = false;

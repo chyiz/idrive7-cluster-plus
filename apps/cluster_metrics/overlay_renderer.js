@@ -1930,7 +1930,8 @@ class OverlayRenderer {
             }
         };
         const wg = getWingGeometry();
-        tracePts(wg.top, outerCol);
+        tracePts(wg.top, [56, 214, 255, 255]);
+        tracePts(wg.handleBottom, [251, 146, 60, 255]);
         tracePts(wg.outer.map((p) => [p[1], p[0]]), outerCol);
         const lastInner = wg.inner[wg.inner.length - 1];
         const lastOuter = wg.outer[wg.outer.length - 1];
@@ -1969,9 +1970,9 @@ class OverlayRenderer {
 
     /**
      * Live Interactive Backdrop Curve Calibration Overlay (536x520 at world 1244..1780, 88..608):
-     *   - Renders the exact live translucent wing fill mask + color-coded contour edges (Top cyan,
-     *     Outer magenta, Inner amber, Bottom green) + control point handles & pulsing target crosshair
-     *     so every pixel adjustment from the iDrive rotary UI is immediately visible on the cluster.
+     *   - Renders the exact live translucent wing fill mask + all 5 color-coded editable edges
+     *     (Outer Right magenta, Inner Left gold, Top & Handle Top cyan, Pan Handle Bottom coral, Bottom green)
+     *     + visible control point handles on every edge & high-contrast target crosshair on the active point.
      */
     _paintRightBackdropCal(cv, cal, ox, oy) {
         cv.clear(COL.clear);
@@ -1985,31 +1986,48 @@ class OverlayRenderer {
         // 1. Live translucent wing mask fill using exact buildStockBackdrop mask math
         paintWingMaskPreview(cv, x0, y0, [56, 189, 248, 108]);
 
-        // 2. Color-coded boundary curves (active curve bold 3px, inactive subtle 1.5px)
+        // 2. All 5 color-coded boundary curves (inactive edges show subtle handle dots; active edge drawn bold on top)
         const topWorld = wg.top.map((p) => [p[0], p[1]]);
+        const handleBotWorld = wg.handleBottom.map((p) => [p[0], p[1]]);
         const outerWorld = wg.outer.map((p) => [p[1], p[0]]);
         const innerWorld = wg.inner.map((p) => [p[1], p[0]]);
         const botLeftX = innerWorld.length ? innerWorld[innerWorld.length - 1][0] : 1429;
         const botRightX = outerWorld.length ? outerWorld[outerWorld.length - 1][0] : 1576;
         const botWorld = [[botLeftX, wg.bottomY], [botRightX, wg.bottomY]];
 
-        const drawCurve = (worldPts, isSel, colActive, colDim) => {
-            if (!worldPts || worldPts.length < 2) return;
-            const local = worldPts.map((p) => [p[0] - x0, p[1] - y0]);
-            cv.polyline(local, isSel ? 3.0 : 1.5, isSel ? colActive : colDim);
-            if (!isSel) return;
+        const curveDefs = [
+            { id: 'top', pts: topWorld, col: [56, 214, 255, 255], dim: [56, 214, 255, 165], showDots: true },
+            { id: 'handleBottom', pts: handleBotWorld, col: [251, 146, 60, 255], dim: [251, 146, 60, 165], showDots: true },
+            { id: 'outer', pts: outerWorld, col: [255, 82, 218, 255], dim: [255, 82, 218, 165], showDots: true },
+            { id: 'inner', pts: innerWorld, col: [255, 214, 68, 255], dim: [255, 214, 68, 165], showDots: true },
+            { id: 'bottom', pts: botWorld, col: [74, 222, 128, 255], dim: [74, 222, 128, 165], showDots: false },
+        ];
+
+        const drawCurve = (def, isSel) => {
+            if (!def.pts || def.pts.length < 2) return;
+            const local = def.pts.map((p) => [p[0] - x0, p[1] - y0]);
+            cv.polyline(local, isSel ? 3.0 : 1.7, isSel ? def.col : def.dim);
+            if (!def.showDots) return;
             for (let i = 0; i < local.length; i++) {
                 const lx = local[i][0];
                 const ly = local[i][1];
-                cv.circle(lx, ly, 4.5, [0, 0, 0, 220]);
-                cv.circle(lx, ly, 3.0, [255, 255, 255, 255]);
+                if (isSel) {
+                    cv.circle(lx, ly, 4.5, [0, 0, 0, 220]);
+                    cv.circle(lx, ly, 3.0, [255, 255, 255, 255]);
+                } else {
+                    cv.circle(lx, ly, 2.8, [0, 0, 0, 165]);
+                    cv.circle(lx, ly, 1.8, def.col);
+                }
             }
         };
 
-        drawCurve(topWorld, activeCurve === 'top', [56, 214, 255, 255], [56, 214, 255, 130]);
-        drawCurve(outerWorld, activeCurve === 'outer', [255, 82, 218, 255], [255, 82, 218, 130]);
-        drawCurve(innerWorld, activeCurve === 'inner', [255, 214, 68, 255], [255, 214, 68, 130]);
-        drawCurve(botWorld, activeCurve === 'bottom', [74, 222, 128, 255], [74, 222, 128, 130]);
+        // Draw inactive curves first, active curve on top so shared corners remain crisp
+        for (let i = 0; i < curveDefs.length; i++) {
+            if (curveDefs[i].id !== activeCurve) drawCurve(curveDefs[i], false);
+        }
+        for (let i = 0; i < curveDefs.length; i++) {
+            if (curveDefs[i].id === activeCurve) drawCurve(curveDefs[i], true);
+        }
 
         // 3. Highlight active control point with high-contrast yellow ring + crosshair target
         let selWorld = null;
@@ -2018,12 +2036,19 @@ class OverlayRenderer {
         let curveLabel = 'OUTER RIGHT';
         let curveHex = '#ff66e0';
         if (activeCurve === 'top') {
-            curveLabel = 'TOP EDGE';
+            curveLabel = 'HANDLE TOP';
             curveHex = '#38d6ff';
             selCount = topWorld.length;
             const i = clamp(ptIdx, 0, Math.max(0, selCount - 1));
             selNum = i + 1;
             selWorld = topWorld[i];
+        } else if (activeCurve === 'handleBottom') {
+            curveLabel = 'HANDLE BOT';
+            curveHex = '#fb923c';
+            selCount = handleBotWorld.length;
+            const i = clamp(ptIdx, 0, Math.max(0, selCount - 1));
+            selNum = i + 1;
+            selWorld = handleBotWorld[i];
         } else if (activeCurve === 'inner') {
             curveLabel = 'INNER LEFT';
             curveHex = '#ffd644';
