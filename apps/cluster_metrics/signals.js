@@ -1506,7 +1506,17 @@ class GearboxTracker {
             slipRpm = Math.round(measuredRpm - expectedLockedRpm);
         }
 
-        // 2. Shift detection & timing
+        // 2. Shift detection & timing (prefer exact event-edge hardware duration when available)
+        const hws = d.hwShift;
+        if (hws && typeof hws.durationMs === 'number' && hws.durationMs >= 60 && hws.durationMs <= 1200) {
+            const hFrom = hws.from || this._prevGear;
+            const hTo = hws.to || gear;
+            const hAt = typeof hws.atMs === 'number' ? hws.atMs : now;
+            if (hFrom && hTo && hFrom !== hTo && (!this.lastShift || hAt > (this.lastShift.atMs || 0))) {
+                this.lastShift = { from: hFrom, to: hTo, durationMs: Math.round(hws.durationMs), atMs: hAt };
+                this._shiftActive = false;
+            }
+        }
         if (engagement === 'shifting' && this._prevEng !== 'shifting') {
             this._shiftActive = true;
             this._shiftFrom = this._prevGear || gear;
@@ -2325,6 +2335,21 @@ class SignalHub {
             },
         });
 
+        const noteLiveGear = (gr) => {
+            if (gr === undefined) return;
+            const prevG = this.live.gear;
+            this.live.gear = gr;
+            if (typeof gr === 'number' && gr >= 1 && gr <= 8 && this.live.gbxHwShift) {
+                const hs = this.live.gbxHwShift;
+                if (Date.now() - hs.atMs < 500 && (hs.to === null || hs.to === hs.from) && hs.from !== gr) {
+                    hs.to = gr;
+                } else if (Date.now() - hs.atMs < 500 && hs.from === null && typeof prevG === 'number' && prevG >= 1 && prevG <= 8 && prevG !== gr) {
+                    hs.from = prevG;
+                    hs.to = gr;
+                }
+            }
+        };
+
         watch('de.bmw.infrastructure.VehicleInformation', {
             statusGearboxDrive: (v) => {
                 if (!v || typeof v !== 'object') return;
@@ -2332,7 +2357,7 @@ class SignalHub {
                 const gr = gearOf(v.statusActualGearDrive);
                 const pg = programOf(v);
                 if (st !== undefined) this.live.stage = st;
-                if (gr !== undefined) this.live.gear = gr;
+                noteLiveGear(gr);
                 if (pg !== undefined) this.live.program = pg;
                 markReal();
             },
@@ -2340,7 +2365,7 @@ class SignalHub {
                 const sel = selectionOf(v && v.statusGearSelectionDrive);
                 if (!sel) return;
                 if (sel.stage !== undefined) this.live.stage = sel.stage;
-                if (sel.gear !== undefined) this.live.gear = sel.gear;
+                noteLiveGear(sel.gear);
                 markReal();
             },
         });
@@ -2966,13 +2991,36 @@ class SignalHub {
             WheelMomentDrive4: (v) => {
                 const dec = decodePositiveEngagement(v);
                 if (dec.state !== null) {
+                    const nowEng = Date.now();
+                    const prevEng = this.live.gbxEngagement;
+                    if (dec.state === 'shifting' && prevEng !== 'shifting') {
+                        this.live.gbxShiftStartMs = nowEng;
+                        this.live.gbxShiftFromGear = (typeof this.live.gear === 'number' && this.live.gear >= 1 && this.live.gear <= 8)
+                            ? this.live.gear : null;
+                    } else if (dec.state === 'locked' && prevEng === 'shifting' && this.live.gbxShiftStartMs > 0) {
+                        const dur = Math.round(nowEng - this.live.gbxShiftStartMs);
+                        if (dur >= 60 && dur <= 1200) {
+                            this.live.gbxHwShift = {
+                                from: this.live.gbxShiftFromGear,
+                                to: (typeof this.live.gear === 'number' && this.live.gear >= 1 && this.live.gear <= 8) ? this.live.gear : null,
+                                durationMs: dur,
+                                atMs: nowEng,
+                            };
+                        }
+                        this.live.gbxShiftStartMs = 0;
+                    }
                     this.live.gbxEngagement = dec.state;
-                    this.live.gbxEngT = Date.now();
+                    this.live.gbxEngT = nowEng;
                     markReal();
                 }
                 if (dec.rearAxleRpm !== null) this.live.rearAxleRpm = dec.rearAxleRpm;
             },
-        }, () => { this.live.gbxEngagement = undefined; this.live.rearAxleRpm = undefined; });
+        }, () => {
+            this.live.gbxEngagement = undefined;
+            this.live.rearAxleRpm = undefined;
+            this.live.gbxShiftStartMs = 0;
+            this.live.gbxHwShift = null;
+        });
 
         this._setDynSub('sportPt', wantPerformance, 'de.bmw.infotainment.drivingexcitement.FES', '1', {
             displaySportPowertrain: (v) => {
@@ -3932,6 +3980,7 @@ class SignalHub {
             sportTorqueNm: (sportFresh && typeof l.sportTorqueNm === 'number') ? l.sportTorqueNm : null,
             hvKw,
             engagement: engFresh ? l.gbxEngagement : null,
+            hwShift: l.gbxHwShift || null,
             sailing: l.sailing === true,
             gLat: l.gLat !== undefined ? l.gLat : null,
             gLong,
