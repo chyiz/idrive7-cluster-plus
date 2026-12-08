@@ -1268,15 +1268,16 @@ class OverlayRenderer {
                 const lRw = this._ensureOrLocal('right_widget', Object.assign({ target: 'panel', visible: true, z: 11 }, rwRect));
                 const wg = getWingGeometry();
                 if (rightWidgetPage === 'backdrop_cal') {
+                    const calCoverRev = (media && media.cover) ? (media.coverRev || 1) : 0;
                     const rwKey = 'CAL|' + [
-                        rwRect.x, rwRect.y, wg.rev,
+                        rwRect.x, rwRect.y, wg.rev, calCoverRev,
                         backdropCal.curve || 'outer',
                         backdropCal.pointIdx || 0,
                         backdropCal.step || 5,
                         backdropCal.saved ? 1 : 0,
                     ].join('|');
                     if (rwKey !== this.lastRightWidgetKey || !lRw.prevBuf) {
-                        this._paintRightBackdropCal(lRw.cv, backdropCal, rwRect.x, rwRect.y);
+                        this._paintRightBackdropCal(lRw.cv, backdropCal, rwRect.x, rwRect.y, media);
                         this.lastRightWidgetKey = rwKey;
                     }
                 } else if (rightWidgetPage === 'cal_grid') {
@@ -1970,11 +1971,12 @@ class OverlayRenderer {
 
     /**
      * Live Interactive Backdrop Curve Calibration Overlay (536x520 at world 1244..1780, 88..608):
-     *   - Renders the exact live translucent wing fill mask + all 5 color-coded editable edges
-     *     (Outer Right magenta, Inner Left gold, Top & Handle Top cyan, Pan Handle Bottom coral, Bottom green)
-     *     + visible control point handles on every edge & high-contrast target crosshair on the active point.
+     *   - Uses the live playing album artwork (when available) or a light cyan tint at high transparency
+     *     so the stock gauge border shines clearly right through the mask.
+     *   - Uniform slim 1.25px curves across all 5 edges (no heavy bolding on the active edge) +
+     *     slim open-center hairline reticle so the exact target border pixel stays unobstructed.
      */
-    _paintRightBackdropCal(cv, cal, ox, oy) {
+    _paintRightBackdropCal(cv, cal, ox, oy, media) {
         cv.clear(COL.clear);
         const x0 = typeof ox === 'number' ? ox : RIGHT_WIDGET_BASE.x;
         const y0 = typeof oy === 'number' ? oy : RIGHT_WIDGET_BASE.y;
@@ -1983,10 +1985,25 @@ class OverlayRenderer {
         const ptIdx = (cal && typeof cal.pointIdx === 'number') ? cal.pointIdx : 0;
         const step = (cal && typeof cal.step === 'number') ? cal.step : 5;
 
-        // 1. Live translucent wing mask fill using exact buildStockBackdrop mask math
-        paintWingMaskPreview(cv, x0, y0, [56, 189, 248, 108]);
+        // 1. High-transparency live wing mask using currently playing cover art (or light cyan fallback)
+        const liveCover = (media && media.cover && media.cover.d && media.cover.w && media.cover.h) ? media.cover : null;
+        if (liveCover) {
+            const bgBuf = buildStockBackdrop(liveCover, cv.w, cv.h, {
+                ox: x0,
+                oy: y0,
+                peakAlpha: 56,
+                noVignette: true,
+            });
+            if (bgBuf && bgBuf.length === cv.d.length) {
+                bgBuf.copy(cv.d);
+            } else {
+                paintWingMaskPreview(cv, x0, y0, [56, 189, 248, 44]);
+            }
+        } else {
+            paintWingMaskPreview(cv, x0, y0, [56, 189, 248, 44]);
+        }
 
-        // 2. All 5 color-coded boundary curves (inactive edges show subtle handle dots; active edge drawn bold on top)
+        // 2. All 5 color-coded boundary curves at uniform slim 1.25px width (zero bolding on active edge)
         const topWorld = wg.top.map((p) => [p[0], p[1]]);
         const handleBotWorld = wg.handleBottom.map((p) => [p[0], p[1]]);
         const outerWorld = wg.outer.map((p) => [p[1], p[0]]);
@@ -1996,32 +2013,32 @@ class OverlayRenderer {
         const botWorld = [[botLeftX, wg.bottomY], [botRightX, wg.bottomY]];
 
         const curveDefs = [
-            { id: 'top', pts: topWorld, col: [56, 214, 255, 255], dim: [56, 214, 255, 165], showDots: true },
-            { id: 'handleBottom', pts: handleBotWorld, col: [251, 146, 60, 255], dim: [251, 146, 60, 165], showDots: true },
-            { id: 'outer', pts: outerWorld, col: [255, 82, 218, 255], dim: [255, 82, 218, 165], showDots: true },
-            { id: 'inner', pts: innerWorld, col: [255, 214, 68, 255], dim: [255, 214, 68, 165], showDots: true },
-            { id: 'bottom', pts: botWorld, col: [74, 222, 128, 255], dim: [74, 222, 128, 165], showDots: false },
+            { id: 'top', pts: topWorld, col: [56, 214, 255, 215], dim: [56, 214, 255, 145], showDots: true },
+            { id: 'handleBottom', pts: handleBotWorld, col: [251, 146, 60, 215], dim: [251, 146, 60, 145], showDots: true },
+            { id: 'outer', pts: outerWorld, col: [255, 82, 218, 215], dim: [255, 82, 218, 145], showDots: true },
+            { id: 'inner', pts: innerWorld, col: [255, 214, 68, 215], dim: [255, 214, 68, 145], showDots: true },
+            { id: 'bottom', pts: botWorld, col: [74, 222, 128, 215], dim: [74, 222, 128, 145], showDots: false },
         ];
 
         const drawCurve = (def, isSel) => {
             if (!def.pts || def.pts.length < 2) return;
             const local = def.pts.map((p) => [p[0] - x0, p[1] - y0]);
-            cv.polyline(local, isSel ? 3.0 : 1.7, isSel ? def.col : def.dim);
+            cv.polyline(local, 1.25, isSel ? def.col : def.dim);
             if (!def.showDots) return;
             for (let i = 0; i < local.length; i++) {
                 const lx = local[i][0];
                 const ly = local[i][1];
                 if (isSel) {
-                    cv.circle(lx, ly, 4.5, [0, 0, 0, 220]);
-                    cv.circle(lx, ly, 3.0, [255, 255, 255, 255]);
+                    cv.circle(lx, ly, 2.3, [0, 0, 0, 175]);
+                    cv.circle(lx, ly, 1.4, [255, 255, 255, 235]);
                 } else {
-                    cv.circle(lx, ly, 2.8, [0, 0, 0, 165]);
-                    cv.circle(lx, ly, 1.8, def.col);
+                    cv.circle(lx, ly, 1.9, [0, 0, 0, 130]);
+                    cv.circle(lx, ly, 1.1, def.col);
                 }
             }
         };
 
-        // Draw inactive curves first, active curve on top so shared corners remain crisp
+        // Draw inactive curves first, active curve on top with the same slim hairline stroke
         for (let i = 0; i < curveDefs.length; i++) {
             if (curveDefs[i].id !== activeCurve) drawCurve(curveDefs[i], false);
         }
@@ -2029,7 +2046,7 @@ class OverlayRenderer {
             if (curveDefs[i].id === activeCurve) drawCurve(curveDefs[i], true);
         }
 
-        // 3. Highlight active control point with high-contrast yellow ring + crosshair target
+        // 3. Highlight active control point with a slim open-center hairline reticle (center pixel stays unobstructed!)
         let selWorld = null;
         let selCount = 1;
         let selNum = 1;
@@ -2070,28 +2087,34 @@ class OverlayRenderer {
         }
 
         if (selWorld) {
-            const sx = selWorld[0] - x0;
-            const sy = selWorld[1] - y0;
-            // High-visibility crosshair + concentric target ring
-            cv.fillRect(Math.round(sx - 15), Math.round(sy - 1), 31, 3, [0, 0, 0, 225]);
-            cv.fillRect(Math.round(sx - 1), Math.round(sy - 15), 3, 31, [0, 0, 0, 225]);
-            cv.fillRect(Math.round(sx - 13), Math.round(sy), 27, 1, [255, 255, 255, 255]);
-            cv.fillRect(Math.round(sx), Math.round(sy - 13), 1, 27, [255, 255, 255, 255]);
-            cv.circle(sx, sy, 9.5, [0, 0, 0, 220]);
-            cv.circle(sx, sy, 8.0, [255, 232, 64, 255]);
-            cv.circle(sx, sy, 4.5, [0, 0, 0, 235]);
-            cv.circle(sx, sy, 2.5, [255, 255, 255, 255]);
+            const sx = Math.round(selWorld[0] - x0);
+            const sy = Math.round(selWorld[1] - y0);
+            // Slim 1px open-center crosshair ticks outside the target ring (gap r=0..6 keeps target border clear)
+            const tickGap = 6;
+            const tickLen = 6;
+            // Subtle 1px shadow offsets for crisp visibility on bright or dark backgrounds
+            cv.fillRect(sx - tickGap - tickLen, sy + 1, tickLen, 1, [0, 0, 0, 150]);
+            cv.fillRect(sx + tickGap + 1, sy + 1, tickLen, 1, [0, 0, 0, 150]);
+            cv.fillRect(sx + 1, sy - tickGap - tickLen, 1, tickLen, [0, 0, 0, 150]);
+            cv.fillRect(sx + 1, sy + tickGap + 1, 1, tickLen, [0, 0, 0, 150]);
+            // Crisp 1px bright white crosshair ticks
+            cv.fillRect(sx - tickGap - tickLen, sy, tickLen, 1, [255, 255, 255, 245]);
+            cv.fillRect(sx + tickGap + 1, sy, tickLen, 1, [255, 255, 255, 245]);
+            cv.fillRect(sx, sy - tickGap - tickLen, 1, tickLen, [255, 255, 255, 245]);
+            cv.fillRect(sx, sy + tickGap + 1, 1, tickLen, [255, 255, 255, 245]);
+            // Slim 1.2px open yellow reticle ring centered symmetrically on exact pixel (sx, sy)
+            cv.arc(sx + 0.5, sy + 0.5, 5.4, 6.3, 0, 360, [0, 0, 0, 140]);
+            cv.arc(sx + 0.5, sy + 0.5, 4.3, 5.5, 0, 360, [255, 232, 64, 245]);
         }
 
-        // 4. Compact coordinate badge parked in the completely open left pocket (world x=1254..1430, y=300..396)
-        //    so it NEVER covers any of the 4 editable contour curves or active control point!
+        // 4. Compact translucent coordinate badge parked in the open left pocket (world x=1254..1430, y=300..396)
         const bx = 1254 - x0;
         const by = 300 - y0;
         const bw = 176;
         const bh = 96;
         const bcx = bx + Math.round(bw / 2);
-        cv.roundRect(bx, by, bw, bh, 10, [8, 14, 24, 215]);
-        cv.strokeRoundRect(bx, by, bw, bh, 10, 1.5, [120, 185, 235, 190]);
+        cv.roundRect(bx, by, bw, bh, 10, [8, 14, 24, 180]);
+        cv.strokeRoundRect(bx, by, bw, bh, 10, 1.2, [120, 185, 235, 155]);
         drawTextOutline(cv, curveLabel + (selCount > 1 ? (' ' + selNum + '/' + selCount) : ''), bcx, by + 23, 15, curveHex, { font: 'bold', align: 'center' });
         const coordLine = activeCurve === 'bottom'
             ? ('Y ' + wg.bottomY)
