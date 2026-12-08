@@ -431,15 +431,21 @@ function fillSlantBar(cv, x0, y, w, h, fillW, col) {
     }
 }
 
-function blitCoverArt(cv, ox, oy, cover, radius) {
-    const side = cover.w;
+function blitCoverArt(cv, ox, oy, cover, radius, targetSide) {
+    const srcSide = cover.w;
+    const side = (typeof targetSide === 'number' && targetSide > 16) ? Math.round(targetSide) : srcSide;
     const src = cover.d;
     const dst = cv.d;
     const rad = radius || 10;
+    const scale = side === srcSide ? 1 : ((srcSide - 1) / Math.max(1, side - 1));
     for (let y = 0; y < side; y++) {
         const dy = y < rad ? (rad - 0.5 - y) : (y >= side - rad ? (y - (side - rad - 0.5)) : 0);
         const py = oy + y;
         if (py < 0 || py >= cv.h) continue;
+        const sy = scale === 1 ? y : (y * scale);
+        const iy0 = Math.floor(sy);
+        const iy1 = Math.min(srcSide - 1, iy0 + 1);
+        const fy = sy - iy0;
         for (let x = 0; x < side; x++) {
             const dx = x < rad ? (rad - 0.5 - x) : (x >= side - rad ? (x - (side - rad - 0.5)) : 0);
             let cov = 1;
@@ -450,23 +456,44 @@ function blitCoverArt(cv, ox, oy, cover, radius) {
             }
             const px = ox + x;
             if (px < 0 || px >= cv.w) continue;
-            const so = (y * side + x) * 4;
-            const sa = Math.round(src[so + 3] * cov);
+            let sr, sg, sb, srcA;
+            if (scale === 1) {
+                const so = (y * srcSide + x) * 4;
+                sr = src[so]; sg = src[so + 1]; sb = src[so + 2]; srcA = src[so + 3];
+            } else {
+                const sx = x * scale;
+                const ix0 = Math.floor(sx);
+                const ix1 = Math.min(srcSide - 1, ix0 + 1);
+                const fx = sx - ix0;
+                const o00 = (iy0 * srcSide + ix0) * 4;
+                const o10 = (iy0 * srcSide + ix1) * 4;
+                const o01 = (iy1 * srcSide + ix0) * 4;
+                const o11 = (iy1 * srcSide + ix1) * 4;
+                const w00 = (1 - fx) * (1 - fy);
+                const w10 = fx * (1 - fy);
+                const w01 = (1 - fx) * fy;
+                const w11 = fx * fy;
+                sr = Math.round(src[o00] * w00 + src[o10] * w10 + src[o01] * w01 + src[o11] * w11);
+                sg = Math.round(src[o00 + 1] * w00 + src[o10 + 1] * w10 + src[o01 + 1] * w01 + src[o11 + 1] * w11);
+                sb = Math.round(src[o00 + 2] * w00 + src[o10 + 2] * w10 + src[o01 + 2] * w01 + src[o11 + 2] * w11);
+                srcA = Math.round(src[o00 + 3] * w00 + src[o10 + 3] * w10 + src[o01 + 3] * w01 + src[o11 + 3] * w11);
+            }
+            const sa = Math.round(srcA * cov);
             if (sa <= 0) continue;
             const doff = (py * cv.w + px) * 4;
             if (sa >= 254) {
-                dst[doff] = src[so];
-                dst[doff + 1] = src[so + 1];
-                dst[doff + 2] = src[so + 2];
+                dst[doff] = sr;
+                dst[doff + 1] = sg;
+                dst[doff + 2] = sb;
                 dst[doff + 3] = 255;
             } else {
                 const inv = 255 - sa;
                 const da = dst[doff + 3];
                 const outA = sa + Math.round((da * inv) / 255);
                 if (outA > 0) {
-                    dst[doff] = Math.round((src[so] * sa + ((dst[doff] * da * inv) / 255)) / outA);
-                    dst[doff + 1] = Math.round((src[so + 1] * sa + ((dst[doff + 1] * da * inv) / 255)) / outA);
-                    dst[doff + 2] = Math.round((src[so + 2] * sa + ((dst[doff + 2] * da * inv) / 255)) / outA);
+                    dst[doff] = Math.round((sr * sa + ((dst[doff] * da * inv) / 255)) / outA);
+                    dst[doff + 1] = Math.round((sg * sa + ((dst[doff + 1] * da * inv) / 255)) / outA);
+                    dst[doff + 2] = Math.round((sb * sa + ((dst[doff + 2] * da * inv) / 255)) / outA);
                     dst[doff + 3] = outA;
                 }
             }
@@ -1306,15 +1333,18 @@ class OverlayRenderer {
                     const remKey = media && typeof media.remainSec === 'number' ? Math.ceil(media.remainSec) : -1;
                     const totKey = media && typeof media.totalSec === 'number' ? Math.floor(media.totalSec) : -1;
                     const tElapsed = media ? Math.max(0, now - (media.trackSinceMs || 0)) : 0;
+                    const showAlbumOpt = Boolean(s.mediaShowAlbum === true);
+                    const hasAlbumLine = Boolean(showAlbumOpt && media && media.active && media.album);
+                    const titleSizes = hasAlbumLine ? [36, 33, 30, 28] : [42, 38, 35, 32];
                     const titleInfo = (media && media.active && media.title)
-                        ? paginateTitle(lRw.cv, media.title, 392, [42, 38, 35, 32], 32, tElapsed)
+                        ? paginateTitle(lRw.cv, media.title, hasAlbumLine ? 390 : 392, titleSizes, titleSizes[titleSizes.length - 1], tElapsed)
                         : null;
-                    const rwKey = 'M|' + rwRect.x + ',' + rwRect.y + '|wg' + wg.rev + '|' + (media
-                        ? [media.active ? 1 : 0, media.playing ? 1 : 0, media.title, media.artist, media.coverRev,
-                            titleInfo ? titleInfo.page : 0, remKey, totKey].join('|')
+                    const rwKey = 'M|' + rwRect.x + ',' + rwRect.y + '|wg' + wg.rev + '|a' + (hasAlbumLine ? 1 : 0) + '|' + (media
+                        ? [media.active ? 1 : 0, media.playing ? 1 : 0, media.title, media.artist, hasAlbumLine ? (media.album || '') : '',
+                            media.coverRev, titleInfo ? titleInfo.page : 0, remKey, totKey].join('|')
                         : 'none');
                     if (rwKey !== this.lastRightWidgetKey || !lRw.prevBuf) {
-                        this._paintRightMedia(lRw.cv, media, titleInfo, rwRect.x, rwRect.y);
+                        this._paintRightMedia(lRw.cv, media, titleInfo, rwRect.x, rwRect.y, { showAlbum: hasAlbumLine });
                         this.lastRightWidgetKey = rwKey;
                     }
                 } else if (rightWidgetPage === 'consumption' || rightWidgetPage === 'efficiency') {
@@ -2127,40 +2157,43 @@ class OverlayRenderer {
     /**
      * Re-implemented OEM-scale Right-Wing Media Playback Widget (536x520 at 1244,88):
      *   - Gauge-edge translucent album-art backdrop filling the right-wing face cleanly (y=91..599, out to x=1772)
-     *   - Enlarged 176x176 album artwork centered vertically at world (1376, 186) -> (1552, 362) for balanced margins
-     *   - Track title (42 -> 38 -> 35 -> 32px bold) + artist (31 -> 28 -> 25px) below artwork
-     *   - Compact right-aligned remaining/PAUSED time (22px) above a '/' forward-slash cyan progress bar (356x12)
+     *   - Default 2-line layout: 176x176 artwork + Title (42..32px) + Artist (31..25px)
+     *   - Optional 3-line layout (when mediaShowAlbum is enabled & album is available): slightly more compact
+     *     152x152 artwork + Title (36..28px) + Artist (26..22px) + Album (21..17px) while keeping the progress
+     *     bar and page dots locked to the exact same bottom anchor.
      */
-    _paintRightMedia(cv, media, titleInfoPre, ox, oy) {
+    _paintRightMedia(cv, media, titleInfoPre, ox, oy, opts) {
         cv.clear(COL.clear);
-        const coverSide = COVER_SIDE; // 176
-        const coverX = 132; // world x = 1244 + 132 = 1376
-        const coverY = 98;  // world y = 88 + 98 = 186 -> 362 (balanced top/bottom margins inside wing)
-        const fgCx = coverX + Math.round(coverSide / 2); // 220 (world x = 1464)
-
+        const o = opts || {};
         const hasMedia = Boolean(media && media.active && media.title);
+        const showAlbum = Boolean(o.showAlbum && hasMedia && media.album);
+        const fgCx = 220; // world x = 1464
+        const coverSide = showAlbum ? 156 : COVER_SIDE; // 156 when showing 3 lines, 176 default
+        const coverX = fgCx - Math.round(coverSide / 2); // 142 (album) or 132 (default)
+        const coverY = showAlbum ? 86 : 98;
         const cover = hasMedia ? media.cover : null;
 
-        if (cover && cover.d && cover.w === coverSide && cover.h === coverSide) {
+        if (cover && cover.d && cover.w > 0 && cover.h > 0) {
             const bgBuf = buildStockBackdrop(cover, cv.w, cv.h, {
                 ox: typeof ox === 'number' ? ox : 1244,
                 oy: typeof oy === 'number' ? oy : 88,
                 vx: fgCx,
-                vy: 274,
+                vy: showAlbum ? 270 : 274,
             });
             if (bgBuf && bgBuf.length === cv.d.length) {
                 bgBuf.copy(cv.d);
             }
-            blitCoverArt(cv, coverX, coverY, cover, 4);
+            blitCoverArt(cv, coverX, coverY, cover, 4, coverSide);
         } else {
-            paintRadialGlow(cv, fgCx, coverY + Math.round(coverSide / 2), 138, [56, 178, 246], hasMedia ? 38 : 24);
+            paintRadialGlow(cv, fgCx, coverY + Math.round(coverSide / 2), showAlbum ? 128 : 138, [56, 178, 246], hasMedia ? 38 : 24);
             cv.roundRect(coverX, coverY, coverSide, coverSide, 4, COL.tileBg);
             cv.strokeRoundRect(coverX, coverY, coverSide, coverSide, 4, 2, COL.tileRim);
-            cv.roundRect(fgCx - 29, coverY + 98, 26, 22, 11, COL.icyBlue);
-            cv.roundRect(fgCx + 7, coverY + 90, 26, 22, 11, COL.icyBlue);
-            cv.fillRect(fgCx - 8, coverY + 52, 5, 56, COL.icyBlue);
-            cv.fillRect(fgCx + 28, coverY + 46, 5, 54, COL.icyBlue);
-            cv.fillRect(fgCx - 8, coverY + 46, 41, 8, COL.icyBlue);
+            const k = coverSide / COVER_SIDE;
+            cv.roundRect(Math.round(fgCx - 29 * k), Math.round(coverY + 98 * k), Math.round(26 * k), Math.round(22 * k), Math.round(11 * k), COL.icyBlue);
+            cv.roundRect(Math.round(fgCx + 7 * k), Math.round(coverY + 90 * k), Math.round(26 * k), Math.round(22 * k), Math.round(11 * k), COL.icyBlue);
+            cv.fillRect(Math.round(fgCx - 8 * k), Math.round(coverY + 52 * k), Math.max(4, Math.round(5 * k)), Math.round(56 * k), COL.icyBlue);
+            cv.fillRect(Math.round(fgCx + 28 * k), Math.round(coverY + 46 * k), Math.max(4, Math.round(5 * k)), Math.round(54 * k), COL.icyBlue);
+            cv.fillRect(Math.round(fgCx - 8 * k), Math.round(coverY + 46 * k), Math.round(41 * k), Math.max(6, Math.round(8 * k)), COL.icyBlue);
         }
 
         if (!hasMedia) {
@@ -2168,15 +2201,23 @@ class OverlayRenderer {
             return;
         }
 
-        const tInfo = titleInfoPre || paginateTitle(cv, media.title, 392, [42, 38, 35, 32], 32, 0);
+        const titleSizes = showAlbum ? [36, 33, 30, 28] : [42, 38, 35, 32];
+        const tInfo = titleInfoPre || paginateTitle(cv, media.title, showAlbum ? 390 : 392, titleSizes, titleSizes[titleSizes.length - 1], 0);
         if (tInfo && tInfo.text) {
-            drawTextClean(cv, tInfo.text, fgCx, 338, tInfo.size, COL.white, { font: 'bold', align: 'center' });
+            drawTextClean(cv, tInfo.text, fgCx, showAlbum ? 296 : 338, tInfo.size, COL.white, { font: 'bold', align: 'center' });
         }
 
         const subRaw = media.artist || media.source || '';
         if (subRaw) {
-            const aFit = fitTextLine(cv, subRaw, 388, [31, 28, 25], 'label');
-            drawTextClean(cv, aFit.text, fgCx, 382, aFit.size, '#dde3ec', { font: 'label', align: 'center' });
+            const aFit = fitTextLine(cv, subRaw, showAlbum ? 384 : 388, showAlbum ? [26, 24, 22] : [31, 28, 25], 'label');
+            drawTextClean(cv, aFit.text, fgCx, showAlbum ? 336 : 382, aFit.size, '#dde3ec', { font: 'label', align: 'center' });
+        }
+
+        if (showAlbum) {
+            const alFit = fitTextLine(cv, media.album, 376, [22, 20, 18], 'label');
+            if (alFit.text) {
+                drawTextClean(cv, alFit.text, fgCx, 372, alFit.size, '#a6b9cf', { font: 'label', align: 'center' });
+            }
         }
 
         const barW = 356;
@@ -2190,7 +2231,7 @@ class OverlayRenderer {
             const fillW = Math.max(barH + 2, Math.round(barW * frac));
             const rem = typeof media.remainSec === 'number' ? Math.max(0, media.remainSec) : Math.max(0, media.totalSec - media.elapsedSec);
             const remLabel = media.playing === false ? ('PAUSED  -' + formatDuration(rem)) : ('-' + formatDuration(rem));
-            drawTextClean(cv, remLabel, barX1, 426, 22, media.playing === false ? COL.amber : '#e4eaf2', { font: 'label', align: 'right' });
+            drawTextClean(cv, remLabel, barX1, showAlbum ? 424 : 426, showAlbum ? 21 : 22, media.playing === false ? COL.amber : '#e4eaf2', { font: 'label', align: 'right' });
 
             fillSlantBar(cv, barX0, barY, barW, barH, barW, COL.progTrack);
             fillSlantBar(cv, barX0, barY, barW, barH, fillW, media.playing === false ? [255, 179, 71, 255] : [69, 214, 255, 255]);

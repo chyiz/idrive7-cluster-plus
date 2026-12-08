@@ -4828,6 +4828,37 @@ function inBox(x, y, box) {
             assert(sNm.cover && sNm.cover.d[1] > 140 && sNm.cover.d[2] < 100, 'mismatch re-probe must load BT cover art');
             mtNoMenu.stop();
 
+            // 6. Optional Media widget album name line (mediaShowAlbum disabled by default in app.json; resized layout when enabled)
+            const appCfg = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'app.json'), 'utf8'));
+            const albumSetting = (appCfg.settings || []).find((st) => st.key === 'mediaShowAlbum');
+            assert(albumSetting && albumSetting.default === false, 'mediaShowAlbum setting must exist and default to false');
+            const mr = new OverlayRenderer({ allowPanel: true });
+            const demoCov = require(path.join(APP_DIR, 'media_tracker')).getDemoCover();
+            const mediaModel = {
+                units: unitsMod.US_PRESET,
+                profile: { vehicleType: 'phev', engineOn: false, mode: 'ev_drive', isEv: true, isCold: false, coldCeilingRpm: null, alert: null },
+                efficiency: { instantEff: null, heroText: '---', unit: 'mi/kWh', isEv: true, isDfco: false, isCoasting: false },
+                telemetry: {
+                    speedKmh: 0, hvSoc: 60, gear: 0, stage: 'P', program: 'D', driveMode: 'hybrid',
+                    media: {
+                        active: true, playing: true, source: 'CarPlay',
+                        title: 'Midnight City', artist: 'M83', album: "Hurry Up, We're Dreaming",
+                        elapsedSec: 75, totalSec: 208, remainSec: 133, frac: 75 / 208,
+                        cover: demoCov, coverRev: 1, bcStep: 0,
+                    },
+                },
+                summary: {},
+            };
+            mr.render(mediaModel, { enabled: true, widgetMedia: true, mediaShowAlbum: false }, 1000);
+            const bufNoAlbum = Buffer.from(mr.layers.right_widget.cv.d);
+            mr.render(mediaModel, { enabled: true, widgetMedia: true, mediaShowAlbum: true }, 1050);
+            const bufWithAlbum = Buffer.from(mr.layers.right_widget.cv.d);
+            assert(!bufNoAlbum.equals(bufWithAlbum), 'enabling mediaShowAlbum must render the resized 3-line Media widget layout');
+            // Verify resized 156x156 cover art top edge at y=86..94 is opaque (vs translucent backdrop in default y=98 layout)
+            const topCoverOff = (90 * 536 + 220) * 4;
+            assert.strictEqual(bufWithAlbum[topCoverOff + 3], 255, 'album-enabled layout must raise resized 156x156 cover to y=86');
+            assert(bufNoAlbum[topCoverOff + 3] < 200, 'default layout keeps cover starting at y=98 (translucent backdrop at y=90)');
+
             mt.stop();
         } finally {
             fs.rmSync(tmpDir, { recursive: true, force: true });
