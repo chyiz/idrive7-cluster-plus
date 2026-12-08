@@ -501,6 +501,7 @@ class MediaTracker {
         this._menuById = Object.create(null); // menuEntryId -> { id, name, sid, info }
         this._activeMenuEntryId = '';
         this._mpSwitchSeq = 0;
+        this._lastMismatchedMpInstance = '';
         this._watchCtx = null;
         this._watchLog = null;
         this._probeTimer = null;
@@ -896,9 +897,10 @@ class MediaTracker {
         this.activeSourceId = sid;
         this._sourceConfirmed = true;
         if (prev && prev !== sid) {
-            // Active source switched (e.g. CarPlay -> Bluetooth / USB / Radio): never keep stale cover or mpMeta!
+            // Active source switched (e.g. CarPlay -> Bluetooth / USB / Radio): never keep stale cover, mpMeta, or PAUSED state!
             this.mpMeta = null;
             this.mpPlaying = null;
+            this.playing = true;
             this._mpCoverFile = '';
             this._coverFileDiag = '';
             this.time = null;
@@ -961,9 +963,10 @@ class MediaTracker {
         const changed = Boolean(prev && prev !== entryId);
         this._activeMenuEntryId = entryId;
         if (changed) {
-            // Active HMI source switched (e.g. CarPlay -> Bluetooth / USB / Radio): clear stale player immediately!
+            // Active HMI source switched (e.g. CarPlay -> Bluetooth / USB / Radio): clear stale player & PAUSED state immediately!
             this.mpMeta = null;
             this.mpPlaying = null;
+            this.playing = true;
             this._mpCoverFile = '';
             this._coverFileDiag = '';
             this.time = null;
@@ -1034,12 +1037,24 @@ class MediaTracker {
 
     _switchMediaPlayer(instName) {
         const nextInst = typeof instName === 'string' ? instName.trim() : '';
-        if (nextInst === this.activeMpInstance && (nextInst === '' || this._mpSub)) return;
+        if (nextInst === this.activeMpInstance && (nextInst === '' || this._mpSub)) {
+            if (nextInst && this._mpSub && this._mpSub.proxy && typeof this._mpSub.proxy.getValue === 'function') {
+                const reSeq = this._mpSwitchSeq;
+                Promise.resolve(this._mpSub.proxy.getValue('playerState', 2000)).then((st) => {
+                    if (!this._stopped && reSeq === this._mpSwitchSeq && this.activeMpInstance === nextInst && st !== null && st !== undefined) {
+                        this.feedMediaPlayerState(st, Date.now(), nextInst);
+                    }
+                }).catch(() => {});
+            }
+            return;
+        }
         const seq = ++this._mpSwitchSeq;
         this._shutdownMpSub();
         this.activeMpInstance = nextInst;
+        if (nextInst) this._lastMismatchedMpInstance = '';
         this.mpMeta = null;
         this.mpPlaying = null;
+        this.playing = true;
         this._mpCoverFile = '';
         this._coverFileDiag = '';
         if (this._coverSource === 'file') {
@@ -1062,7 +1077,7 @@ class MediaTracker {
                         if (seq === this._mpSwitchSeq) this.feedMediaPlayerTime(v, Date.now());
                     },
                     playerState: (v) => {
-                        if (seq === this._mpSwitchSeq) this.feedMediaPlayerState(v, Date.now());
+                        if (seq === this._mpSwitchSeq) this.feedMediaPlayerState(v, Date.now(), nextInst);
                     },
                 },
                 this._watchLog
@@ -1120,9 +1135,14 @@ class MediaTracker {
                 for (let i = 0; i < entry.info.instances.length; i++) pref.push(entry.info.instances[i]);
             }
             // Put non-current instances ahead of the mismatched one so CarPlay -> BT hits ExternalDeviceBtA first!
+            const staleInst = this.activeMpInstance || this._lastMismatchedMpInstance;
+            if (this.activeMpInstance && (!this.mpMeta || !this._mpMatchesHmi(this.mpMeta, this.hmiMeta))) {
+                this._lastMismatchedMpInstance = this.activeMpInstance;
+                this._switchMediaPlayer('');
+            }
             for (let i = 0; i < FALLBACK_MP_INSTANCES.length; i++) {
                 const inst = FALLBACK_MP_INSTANCES[i];
-                if (inst !== this.activeMpInstance && pref.indexOf(inst) < 0) pref.push(inst);
+                if (inst !== staleInst && pref.indexOf(inst) < 0) pref.push(inst);
             }
             this._probeFallbackMediaPlayers(pref, Boolean(forceNow));
         }, delay);
@@ -1168,6 +1188,8 @@ class MediaTracker {
             let matchedWon = false;
             let probeSub = null;
             let timer = null;
+            let pendingState = null;
+            let pendingTime = null;
 
             const closeSub = (s) => {
                 if (!s) return;
@@ -1187,9 +1209,14 @@ class MediaTracker {
                     this._mpSwitchSeq++;
                     this._shutdownMpSub();
                     this.activeMpInstance = inst;
+                    this._lastMismatchedMpInstance = '';
+                    this.mpPlaying = null;
+                    this.playing = true;
                     if (probeSub) this._mpSub = probeSub;
                     const lbl = friendlySourceLabel(inst, '', 'MEDIA_PLAYER');
                     if (lbl) this.source = lbl;
+                    if (pendingTime !== null) this.feedMediaPlayerTime(pendingTime, Date.now());
+                    if (pendingState !== null) this.feedMediaPlayerState(pendingState, Date.now(), inst);
                     return;
                 }
                 closeSub(probeSub);
@@ -1219,10 +1246,20 @@ class MediaTracker {
                             }
                         },
                         currentItemTime: (v) => {
-                            if (!this._stopped && this.activeMpInstance === inst) this.feedMediaPlayerTime(v, Date.now());
+                            if (this._stopped) return;
+                            if (matchedWon && this.activeMpInstance === inst) {
+                                this.feedMediaPlayerTime(v, Date.now());
+                            } else if (!settled && runSeq === this._probeRunSeq) {
+                                pendingTime = v;
+                            }
                         },
                         playerState: (v) => {
-                            if (!this._stopped && this.activeMpInstance === inst) this.feedMediaPlayerState(v, Date.now());
+                            if (this._stopped) return;
+                            if (matchedWon && this.activeMpInstance === inst) {
+                                this.feedMediaPlayerState(v, Date.now(), inst);
+                            } else if (!settled && runSeq === this._probeRunSeq) {
+                                pendingState = v;
+                            }
                         },
                     },
                     this._watchLog
@@ -1278,15 +1315,14 @@ class MediaTracker {
         this.hmiMeta = parsed;
         if (!this.source) this.source = 'HMI';
         const wallNow = Date.now();
-        // Drop stale MediaPlayer metadata & cover when HMI switched to a different source/track (e.g. CarPlay -> Bluetooth)
+        // Drop stale MediaPlayer metadata, subscription & cover when HMI switched to a different source/track (e.g. CarPlay -> Bluetooth)
         const mpMatches = this._mpMatchesHmi(this.mpMeta, parsed);
         if (this.mpMeta && !mpMatches && (this.mpPlaying === false || (prevKey && prevKey !== nextKey && (wallNow - this.mpUpdatedAt > 2000)))) {
-            this.mpMeta = null;
-            this._mpCoverFile = '';
-            if (this._coverSource === 'file') {
-                this._clearActiveCover('src:stale');
-            }
-            const curLbl = friendlySourceLabel(this.activeMpInstance, '', 'MEDIA_PLAYER');
+            const staleInst = this.activeMpInstance;
+            if (staleInst) this._lastMismatchedMpInstance = staleInst;
+            const curLbl = friendlySourceLabel(staleInst, '', 'MEDIA_PLAYER');
+            // Unsubscribe the stale outgoing player immediately so late PAUSE/STOP events cannot poison the new source
+            this._switchMediaPlayer('');
             if (curLbl && this.source === curLbl) {
                 const entry = this._activeMenuEntryId ? this._menuById[this._activeMenuEntryId] : null;
                 this.source = (entry && entry.info && entry.info.label) || 'HMI';
@@ -1417,16 +1453,22 @@ class MediaTracker {
         return false;
     }
 
-    feedMediaPlayerState(v, nowMs) {
+    feedMediaPlayerState(v, nowMs, instName) {
         const now = typeof nowMs === 'number' ? nowMs : Date.now();
+        if (instName && this.activeMpInstance && instName !== this.activeMpInstance) return;
         const raw = isObj(v) ? (v.name !== undefined ? v.name : v.value) : v;
-        let playing = this.playing;
+        let playing = null;
         if (typeof raw === 'number') {
-            if (raw === 1) playing = true;
+            if (raw === 1 || raw === 4 || raw === 5) playing = true;
             else if (raw === 2 || raw === 3) playing = false;
         } else if (typeof raw === 'string') {
-            if (/(^|_)PLAY$/i.test(raw)) playing = true;
+            if (/(^|_)PLAY$|FAST_(?:FORWARD|BACKWARD)/i.test(raw)) playing = true;
             else if (/PAUSE|STOP/i.test(raw)) playing = false;
+        }
+        if (playing === null) return;
+        // Ignore PAUSE/STOP from a MediaPlayer instance whose track does not match active HMI metadata
+        if (playing === false && this.hmiMeta && this.mpMeta && !this._mpMatchesHmi(this.mpMeta, this.hmiMeta)) {
+            return;
         }
         this.mpPlaying = playing;
         if (playing !== this.playing) {
