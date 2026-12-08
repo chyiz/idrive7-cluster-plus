@@ -4864,9 +4864,33 @@ function inBox(x, y, box) {
             assert.strictEqual(r.lastSummary.rightWidgetPage, 'backdrop_cal', 'backdropCal.active must switch right_widget to backdrop_cal');
             const rw = r.layers.right_widget && r.layers.right_widget.cv;
             assert(rw, 'backdrop_cal must render right_widget canvas');
-            // Verify yellow crosshair ring around point 0 (world 1445, 108 -> local 201, 20)
-            const pxOff = ((origOuter0[0] - 88) * rw.w + (origOuter0[1] - 1244)) * 4;
-            assert(rw.d[pxOff + 3] === 255 && rw.d[pxOff] > 200, 'active control point crosshair must be bright opaque white/yellow');
+            // Verify slim open-center crosshair ring (r~5) and tick (dx=+9) around point 0 (world 1445, 108 -> local 201, 20)
+            const ptLx = origOuter0[1] - 1244;
+            const ptLy = origOuter0[0] - 88;
+            const ringOff = (ptLy * rw.w + (ptLx + 5)) * 4;
+            const tickOff = (ptLy * rw.w + (ptLx + 9)) * 4;
+            assert(rw.d[ringOff + 3] > 180 && rw.d[ringOff] > 200 && rw.d[ringOff + 1] > 180,
+                'slim open yellow target ring must be visible at radius 5');
+            assert(rw.d[tickOff + 3] > 220 && rw.d[tickOff] > 220,
+                'slim 1px white crosshair tick must be visible outside the open ring');
+            // Verify high-transparency fallback tint so stock gauge border stays clearly visible behind mask
+            const midOff = ((350 - 88) * rw.w + (1620 - 1244)) * 4;
+            assert(rw.d[midOff + 3] >= 30 && rw.d[midOff + 3] <= 55,
+                'calibration fallback mask must be highly transparent (<=55 alpha), got ' + rw.d[midOff + 3]);
+
+            // Verify live currently playing album art is used as translucent calibration backdrop when available
+            const redCover = { w: 176, h: 176, d: Buffer.alloc(176 * 176 * 4) };
+            for (let i = 0; i < 176 * 176; i++) {
+                redCover.d[i * 4] = 230; redCover.d[i * 4 + 1] = 45; redCover.d[i * 4 + 2] = 40; redCover.d[i * 4 + 3] = 255;
+            }
+            const artCalModel = Object.assign({}, baseModel, {
+                telemetry: Object.assign({}, baseModel.telemetry, {
+                    media: { active: true, title: 'Test', artist: 'Band', cover: redCover, coverRev: 2, bcStep: 0 },
+                }),
+            });
+            r.render(artCalModel, { enabled: true }, Date.now() + 50);
+            assert(rw.d[midOff + 3] >= 40 && rw.d[midOff + 3] <= 64 && rw.d[midOff] > 180 && rw.d[midOff + 2] < 80,
+                'live album art must render as translucent calibration backdrop inside wing mask');
 
             // Verify 5-edge pan-handle & neck seam mask math (no seam dip at x=1384, y=110; filled handle at 1310,103; clear below at 1310,130)
             const maskCv = new Canvas(536, 520);

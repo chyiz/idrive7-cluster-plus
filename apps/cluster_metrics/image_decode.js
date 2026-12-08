@@ -552,8 +552,13 @@ function buildStockBackdrop(cover, cw, ch, opts) {
     const oy = typeof o.oy === 'number' ? o.oy : 88;
     const vx = typeof o.vx === 'number' ? o.vx : 220; // foreground cover & text local center (world 1464)
     const vy = typeof o.vy === 'number' ? o.vy : 252; // foreground local vertical center
-    const cacheKey = [cw, ch, ox, oy, vx, vy, wingGeomRev].join(':');
+    const peakArtAlpha = (typeof o.peakAlpha === 'number' && isFinite(o.peakAlpha))
+        ? Math.max(10, Math.min(255, Math.round(o.peakAlpha)))
+        : 98;
+    const noVignette = Boolean(o.noVignette);
+    const cacheKey = [cw, ch, ox, oy, vx, vy, peakArtAlpha, noVignette ? 1 : 0, wingGeomRev].join(':');
     if (cover._backdrop && cover._backdropKey === cacheKey) return cover._backdrop;
+    if (cover._backdropAlt && cover._backdropAltKey === cacheKey) return cover._backdropAlt;
 
     const s = cover.w;
     const sh = cover.h;
@@ -594,7 +599,6 @@ function buildStockBackdrop(cover, cw, ch, opts) {
     const artY0World = 344 - Math.round(artH / 2);
     const srcSpanX = (s - 1) / artW;
     const srcSpanY = (sh - 1) / artH;
-    const peakArtAlpha = 98;
     const rxVig = 124;
     const ryVig = 148;
     const m = buildWingMaskMeta(g);
@@ -650,10 +654,13 @@ function buildStockBackdrop(cover, cw, ch, opts) {
                 }
             }
 
-            // Compact local dark shadow behind foreground cover, title, artist, and bar ONLY (never darkens outer wing edges!)
-            const vdx = (x - vx) / rxVig;
-            const vDist = Math.sqrt(vdx * vdx + vdy * vdy);
-            const vigFade = (vDist < 1 && wx >= 1276) ? smoothstep(1.0, 0.25, vDist) : 0;
+            // Compact local dark shadow behind foreground cover, title, artist, and bar ONLY (skipped in calibration mode!)
+            let vigFade = 0;
+            if (!noVignette) {
+                const vdx = (x - vx) / rxVig;
+                const vDist = Math.sqrt(vdx * vdx + vdy * vdy);
+                if (vDist < 1 && wx >= 1276) vigFade = smoothstep(1.0, 0.25, vDist);
+            }
 
             if (artA <= 0.5 && vigFade <= 0.005) continue;
 
@@ -675,8 +682,13 @@ function buildStockBackdrop(cover, cw, ch, opts) {
         }
     }
 
-    cover._backdrop = out;
-    cover._backdropKey = cacheKey;
+    if (noVignette || peakArtAlpha !== 98) {
+        cover._backdropAlt = out;
+        cover._backdropAltKey = cacheKey;
+    } else {
+        cover._backdrop = out;
+        cover._backdropKey = cacheKey;
+    }
     return out;
 }
 
