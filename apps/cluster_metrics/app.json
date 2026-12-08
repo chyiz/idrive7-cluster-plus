@@ -201,8 +201,9 @@
       "currentTimeZone": "rs"
     },
     "de.bmw.infotainment.hmi.hmimediastate.HmiMediaState": {
-      "_optional": "active media title, artist, playback position, and JPEG/PNG album art across CarPlay/Bluetooth/USB/Radio",
+      "_optional": "active media title, artist, playback position, active source menu, and JPEG/PNG album art across CarPlay/Bluetooth/USB/Radio",
       "_instances": "HMI_CID",
+      "menu": "rs",
       "playerMetadata": "rs",
       "mainMenuMetadata": "rs",
       "trackProgress": "rs",
