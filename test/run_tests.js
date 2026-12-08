@@ -4866,7 +4866,7 @@ function inBox(x, y, box) {
     await test('HUD alerts sanitize 10k/100k ms/sentinel delays, enforce pill_only for traffic & render Waze-style segmented traffic pill', () => {
         const haMod = require(path.join(APP_DIR, 'hud_alert_tracker'));
         const navMod = require(path.join(APP_DIR, 'nav_tracker'));
-        const { drawHudTrafficPill, drawHudAlertStandalonePill, drawHudNav } = require(path.join(APP_DIR, 'hud_nav_renderer'));
+        const { drawHudTrafficPill, measureHudTrafficPillHeight, drawHudAlertStandalonePill, drawHudNav } = require(path.join(APP_DIR, 'hud_nav_renderer'));
 
         // 1. Duration decoder: fixes 10k/100k ms & UInt32 sentinel readouts!
         assert.strictEqual(haMod.decodeNaviDelaySec({ timebase: { name: 'MILLISECONDS', value: 1 }, duration: 600000 }), 600,
@@ -4920,8 +4920,66 @@ function inBox(x, y, box) {
         assert.strictEqual(ta.presentation, 'pill_only', 'traffic jam must be pill_only');
         assert.strictEqual(ta.subtitle, '+8 min', '480000ms delay must normalize to +8 min');
         assert(ta.traffic && ta.traffic.delayText === '+8m' && ta.traffic.lengthDist === '1.8' && ta.traffic.lengthUnit === 'mi');
-        assert.deepStrictEqual(ta.traffic.segments, ['orange', 'red', 'red', 'yellow'],
-            'TrafficFlowItem sequence must populate real BMW per-section traffic bar colors');
+        assert.deepStrictEqual(ta.traffic.segments, [
+            { flow: 'orange', weight: 700 },
+            { flow: 'red', weight: 900 },
+            { flow: 'red', weight: 800 },
+            { flow: 'yellow', weight: 500 },
+        ], 'TrafficFlowItem sequence must preserve real BMW per-section lengths & colors');
+
+        // 3b. Summary-only TrafficEvent (no TrafficFlowItem) must NOT fabricate fake 6 segments -> text-only pill!
+        const summaryEvReply = {
+            GuidanceEventListError: 0,
+            viewContent: [{
+                eventsInView: [{
+                    trafficEvent: {
+                        uid: 902,
+                        distanceToDestination: 5000,
+                        length: 2400,
+                        isInsideEvent: false,
+                        delay: 420,
+                        formattedDistance: { distance: '0.4', unit: 'MILE_US', rawDistance: 640 },
+                        formattedLength: { distance: '1.5', unit: 'MILE_US', rawDistance: 2400 },
+                        description: { elements: [{ text: 'Traffic ahead' }] },
+                    },
+                }],
+            }],
+        };
+        const decSummary = navMod.decodeEvents(summaryEvReply);
+        assert.strictEqual(decSummary.alerts.length, 1);
+        assert.strictEqual(decSummary.alerts[0].traffic.segments, null,
+            'summary traffic event without TrafficFlowItem must NOT fabricate fake segments');
+        assert.strictEqual(measureHudTrafficPillHeight(decSummary.alerts[0]), 42,
+            'summary traffic alert without per-section flow must use compact 42px text-only pill');
+        assert.strictEqual(measureHudTrafficPillHeight({
+            icon: 'traffic', title: 'TRAFFIC', dist: '0.5', unit: 'mi', metres: 800, severity: 'amber', inside: false, traffic: {},
+        }), 30, 'minimal distance-only traffic alert must use ultra-compact 30px 1-row text pill');
+
+        // 3c. TrafficWidget.trafficLineForActiveGuidedRoute enriches summary alert with real length-weighted spans
+        const hat = new haMod.HudAlertTracker({ disableFileLog: true });
+        hat.feedTrafficLine({
+            ccpDistanceToHorizont: 10000,
+            length: 12000,
+            items: [
+                { trafficFlow: { startDistanceToHorizont: 10000, endDistanceToHorizont: 9360, levelOfService: 'FREE_TRAFFIC_FLOW' } },
+                { trafficFlow: { startDistanceToHorizont: 9360, endDistanceToHorizont: 9000, levelOfService: 'HEAVY_TRAFFIC' } },
+                { trafficFlow: { startDistanceToHorizont: 9000, endDistanceToHorizont: 7600, levelOfService: 'STATIONARY_TRAFFIC' } },
+                { trafficFlow: { startDistanceToHorizont: 7600, endDistanceToHorizont: 7000, levelOfService: 'SLOW_TRAFFIC' } },
+            ],
+        }, 50000);
+        const snapEnriched = hat.snapshot(50100, {
+            units: unitsMod.US_PRESET,
+            hudNav: { routeActive: true, navAlerts: [decSummary.alerts[0]], unknownEvents: [], hudSlots: '' },
+        });
+        assert(snapEnriched.activeAlert && snapEnriched.activeAlert.traffic && Array.isArray(snapEnriched.activeAlert.traffic.segments),
+            'TrafficWidget.trafficLineForActiveGuidedRoute must enrich summary alert with real flow spans');
+        assert.deepStrictEqual(snapEnriched.activeAlert.traffic.segments, [
+            { flow: 'yellow', weight: 360 },
+            { flow: 'dark_red', weight: 1400 },
+            { flow: 'orange', weight: 600 },
+        ], 'matched TrafficWidget flow spans must trim leading green and keep exact meter weights');
+        assert.strictEqual(measureHudTrafficPillHeight(snapEnriched.activeAlert), 54,
+            'enriched per-section traffic alert must use 54px continuous ribbon bar pill');
 
         // 4. OverlayRenderer: traffic jam NEVER shows large alert card (cruising OR nav); critical alert collapses to pill after 2.5s!
         const r = new OverlayRenderer({ allowPanel: true });
@@ -4970,18 +5028,47 @@ function inBox(x, y, box) {
         }
         assert(barRed >= 20, 'Waze-style traffic bar must paint vivid red congestion section pixels');
 
-        // Verify approaching traffic with advance warning starts with GREEN lead-in, while no-distance starts in yellow/orange/red
+        // Verify approaching traffic with advance warning starts with GREEN lead-in, continuous ribbon has ZERO dark seams,
+        // and weights are genuinely length-proportional (200m yellow vs 1800m red -> red far wider than yellow)
         const appCv = new Canvas(264, 232);
         drawHudAlertStandalonePill(appCv, {
             icon: 'traffic', title: 'TRAFFIC', dist: '0.4', unit: 'mi', metres: 640, severity: 'amber', inside: false, presentation: 'pill_only',
-            traffic: { lengthM: 2800, lengthDist: '1.8', lengthUnit: 'mi', delayText: '7 min', segments: ['yellow', 'orange', 'red', 'red'], progressFrac: 0 },
+            traffic: {
+                lengthM: 2000, lengthDist: '1.2', lengthUnit: 'mi', delayText: '7 min',
+                segments: [{ flow: 'yellow', weight: 200 }, { flow: 'red', weight: 1800 }],
+                progressFrac: 0,
+            },
         });
         let leadGreen = 0;
         for (let x = 24; x < 54; x++) {
             const o = (30 * appCv.w + x) * 4;
             if (appCv.d[o + 3] > 200 && appCv.d[o + 1] > 180 && appCv.d[o] < 100) leadGreen++;
         }
-        assert(leadGreen >= 18, 'approaching traffic pill with advance warning must start bar with green lead-in');
+        assert(leadGreen >= 18, 'approaching traffic pill with advance warning must start ribbon with green lead-in');
+        let darkSeams = 0, propYel = 0, propRed = 0;
+        for (let x = 26; x < 240; x++) {
+            const o = (30 * appCv.w + x) * 4;
+            const rr = appCv.d[o], gg = appCv.d[o + 1], bb = appCv.d[o + 2];
+            if (rr < 50 && gg < 50 && bb < 60) darkSeams++;
+            if (rr > 200 && gg > 170 && bb < 70) propYel++;
+            if (rr > 200 && gg < 90 && bb < 90) propRed++;
+        }
+        assert.strictEqual(darkSeams, 0, 'continuous traffic ribbon must have zero artificial 1px dark divider gaps');
+        assert(propRed > propYel * 5, 'proportional ribbon must render 1800m red section >5x wider than 200m yellow section');
+
+        // Verify compact text-only pill (no segments) stays <= 44px tall and leaves y >= 46 completely clear
+        const txtCv = new Canvas(264, 232);
+        drawHudAlertStandalonePill(txtCv, {
+            icon: 'traffic', title: 'TRAFFIC', dist: '0.4', unit: 'mi', metres: 640, severity: 'amber', inside: false, presentation: 'pill_only',
+            traffic: { lengthM: 2400, lengthDist: '1.5', lengthUnit: 'mi', delayText: '7 min', segments: null, severityLevel: 'orange' },
+        });
+        let belowTextPill = 0;
+        for (let y = 46; y < 80; y++) {
+            for (let x = 0; x < txtCv.w; x++) {
+                if (txtCv.d[(y * txtCv.w + x) * 4 + 3] > 0) belowTextPill++;
+            }
+        }
+        assert.strictEqual(belowTextPill, 0, 'text-only traffic pill must be compact 42px high with zero pixels below y=45');
 
         const noDistCv = new Canvas(264, 232);
         drawHudAlertStandalonePill(noDistCv, {

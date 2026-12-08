@@ -279,6 +279,11 @@
         "popupMessage"
       ]
     },
+    "de.bmw.infotainment.navigation.trafficwidget.TrafficWidget": {
+      "_optional": "per-section route traffic flow spans for proportional HUD traffic ribbon",
+      "_instances": "Main_Instance",
+      "trafficLineForActiveGuidedRoute": "rs"
+    },
     "de.bmw.infotainment.navigation.foresight.connected.ConnectedForesight": {
       "_optional": "connected road condition hazard broadcasts for HUD auto-yield and logging",
       "_broadcasts": [

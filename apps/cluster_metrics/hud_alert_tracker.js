@@ -199,41 +199,119 @@ function formatDelayMin(delaySec, compact) {
 
 function normalizeFlowToken(raw) {
     const u = unwrapEnumVal(raw);
-    if (u === 5 || u === 'RED') return 'red';
-    if (u === 4 || u === 'ORANGE') return 'orange';
-    if (u === 3 || u === 'YELLOW') return 'yellow';
-    if (u === 2 || u === 'GREEN') return 'green';
+    if (u === 7 || u === 6 || u === 'STATIONARY_TRAFFIC' || u === 'NO_TRAFFIC_FLOW' || u === 'DARK_RED') return 'dark_red';
+    if (u === 5 || u === 'RED' || u === 'QUEUING_TRAFFIC') return 'red';
+    if (u === 4 || u === 'ORANGE' || u === 'SLOW_TRAFFIC') return 'orange';
+    if (u === 3 || u === 'YELLOW' || u === 'HEAVY_TRAFFIC') return 'yellow';
+    if (u === 2 || u === 'GREEN' || u === 'FREE_TRAFFIC_FLOW') return 'green';
     return '';
 }
 
-function buildTrafficSegments(opts) {
-    const o = opts || {};
-    if (Array.isArray(o.segments) && o.segments.length >= 2) {
-        const cleaned = [];
-        for (let i = 0; i < o.segments.length; i++) {
-            const tok = typeof o.segments[i] === 'string' && /^(?:green|yellow|orange|red|dark_red)$/.test(o.segments[i])
-                ? o.segments[i]
-                : normalizeFlowToken(o.segments[i]);
-            if (tok) cleaned.push(tok);
+function normalizeTrafficSegments(rawSegs) {
+    if (!Array.isArray(rawSegs) || rawSegs.length < 2) return null;
+    const cleaned = [];
+    for (let i = 0; i < rawSegs.length; i++) {
+        const entry = rawSegs[i];
+        let tok = '';
+        let weight = 1;
+        if (isObj(entry)) {
+            const f = entry.flow !== undefined ? entry.flow : (entry.flowStatus !== undefined ? entry.flowStatus : entry.levelOfService);
+            tok = typeof f === 'string' && /^(?:green|yellow|orange|red|dark_red)$/.test(f) ? f : normalizeFlowToken(f);
+            const wRaw = entry.weight !== undefined ? entry.weight : (entry.len !== undefined ? entry.len : entry.length);
+            if (isNum(wRaw) && wRaw > 0) weight = wRaw;
+        } else {
+            tok = typeof entry === 'string' && /^(?:green|yellow|orange|red|dark_red)$/.test(entry)
+                ? entry
+                : normalizeFlowToken(entry);
         }
-        if (cleaned.length >= 2) return cleaned.slice(0, 10);
+        if (tok) cleaned.push({ flow: tok, weight });
     }
+    return cleaned.length >= 2 ? cleaned.slice(0, 14) : null;
+}
+
+function classifyTrafficSeverity(opts) {
+    const o = opts || {};
     const flow = normalizeFlowToken(o.flow);
+    if (flow === 'dark_red' || flow === 'red' || flow === 'orange' || flow === 'yellow') return flow;
     const delaySec = isNum(o.delaySec) ? o.delaySec : 0;
     const lenM = isNum(o.lengthM) && o.lengthM > 0 ? o.lengthM : 0;
     const avgKmh = isNum(o.avgSpeedKmh) && o.avgSpeedKmh > 0 ? o.avgSpeedKmh : null;
     const delayPerKm = (lenM >= 200 && delaySec > 0) ? (delaySec / (lenM / 1000)) : 0;
 
-    if (flow === 'red' || (avgKmh !== null && avgKmh <= 12) || delayPerKm >= 180 || delaySec >= 600) {
-        return ['orange', 'red', 'dark_red', 'dark_red', 'red', 'orange'];
+    if ((avgKmh !== null && avgKmh <= 6) || delayPerKm >= 300) return 'dark_red';
+    if ((avgKmh !== null && avgKmh <= 15) || delayPerKm >= 180 || delaySec >= 600) return 'red';
+    if ((avgKmh !== null && avgKmh <= 32) || delayPerKm >= 90 || delaySec >= 180) return 'orange';
+    return 'yellow';
+}
+
+function buildTrafficSegments(opts) {
+    const o = opts || {};
+    return normalizeTrafficSegments(o.segments);
+}
+
+/**
+ * Decode BMW TrafficWidget.trafficLineForActiveGuidedRoute into ordered, length-weighted
+ * flow spans ahead of the car (startDistanceToHorizont / endDistanceToHorizont + levelOfService).
+ */
+function decodeTrafficLine(v) {
+    if (!isObj(v) || !Array.isArray(v.items) || !v.items.length) return null;
+    const ccp = isNum(v.ccpDistanceToHorizont) ? v.ccpDistanceToHorizont
+        : (isNum(v.ccpDistanceToHorizon) ? v.ccpDistanceToHorizon : null);
+    const totalLen = isNum(v.length) && v.length > 0 ? v.length : null;
+    // Detect coordinate direction: horizon-countdown (ccp near totalLen, decreasing to 0) vs forward-from-start
+    const increasingAhead = (ccp !== null && totalLen !== null) ? (ccp <= totalLen * 0.5) : false;
+    const spans = [];
+    for (let i = 0; i < v.items.length; i++) {
+        const it = v.items[i];
+        const tf = isObj(it) && isObj(it.trafficFlow) ? it.trafficFlow : (isObj(it) && it.levelOfService !== undefined ? it : null);
+        if (!tf) continue;
+        const flow = normalizeFlowToken(tf.levelOfService);
+        if (!flow) continue;
+        const s0 = isNum(tf.startDistanceToHorizont) ? tf.startDistanceToHorizont : tf.startDistanceToHorizon;
+        const e0 = isNum(tf.endDistanceToHorizont) ? tf.endDistanceToHorizont : tf.endDistanceToHorizon;
+        if (!isNum(s0) || !isNum(e0)) continue;
+        let nearM;
+        let farM;
+        if (ccp !== null) {
+            if (increasingAhead) {
+                nearM = Math.min(s0, e0) - ccp;
+                farM = Math.max(s0, e0) - ccp;
+            } else {
+                nearM = ccp - Math.max(s0, e0);
+                farM = ccp - Math.min(s0, e0);
+            }
+        } else {
+            nearM = Math.min(s0, e0);
+            farM = Math.max(s0, e0);
+        }
+        if (farM <= 0) continue;
+        const clippedNear = Math.max(0, nearM);
+        const spanLen = farM - clippedNear;
+        if (spanLen < 10) continue;
+        spans.push({ flow, nearM: clippedNear, farM, len: Math.round(spanLen) });
     }
-    if (flow === 'orange' || (avgKmh !== null && avgKmh <= 30) || delayPerKm >= 90 || delaySec >= 180) {
-        return ['yellow', 'orange', 'red', 'red', 'orange', 'yellow'];
+    if (!spans.length) return null;
+    spans.sort((a, b) => a.nearM - b.nearM);
+    return { ccp, length: totalLen, spans };
+}
+
+function matchTrafficLineSegments(line, alertMetres, lengthM) {
+    if (!line || !Array.isArray(line.spans) || line.spans.length < 2) return null;
+    const startM = isNum(alertMetres) && alertMetres > 0 ? alertMetres : 0;
+    const hasWindow = isNum(lengthM) && lengthM > 0;
+    const winStart = Math.max(0, startM - 300);
+    const winEnd = hasWindow ? (startM + lengthM + 300) : (startM + 8000);
+    const matched = [];
+    for (let i = 0; i < line.spans.length; i++) {
+        const sp = line.spans[i];
+        if (sp.farM < winStart || sp.nearM > winEnd) continue;
+        matched.push(sp);
     }
-    if (flow === 'green') {
-        return ['green', 'yellow', 'yellow', 'green'];
-    }
-    return ['yellow', 'yellow', 'orange', 'orange', 'yellow', 'green'];
+    // Trim leading/trailing pure-green spans outside the jam itself so the approach strip isn't duplicated
+    while (matched.length > 0 && matched[0].flow === 'green') matched.shift();
+    while (matched.length > 0 && matched[matched.length - 1].flow === 'green') matched.pop();
+    if (matched.length < 2) return null;
+    return matched.slice(0, 12).map((sp) => ({ flow: sp.flow, weight: Math.max(20, sp.len) }));
 }
 
 /**
@@ -497,7 +575,8 @@ function decodeTrafficPopupArgs(args, sourceName) {
         lengthUnit: decLen.unit,
         delaySec,
         delayText: delayCompact || delayTxt,
-        segments: buildTrafficSegments({ delaySec, lengthM: decLen.metres, avgSpeedKmh: avgSpdKmh }),
+        segments: null,
+        severityLevel: classifyTrafficSeverity({ delaySec, lengthM: decLen.metres, avgSpeedKmh: avgSpdKmh }),
         progressFrac: inside ? 0.15 : 0,
     } : null;
 
@@ -628,6 +707,8 @@ class HudAlertTracker {
         this._lastNotifySig = '';
         this._lastUnknownNavSig = '';
         this._lastIgnoredTrafficSig = '';
+        this._trafficLine = null;
+        this._trafficLineAt = -Infinity;
 
         // Counters & summary for Diagnostics UI
         this.stats = {
@@ -899,6 +980,18 @@ class HudAlertTracker {
         this._setYield('adas_hazard', reason, UNSEEN_YIELD_TTL_MS, now, hz.raw, true);
     }
 
+    feedTrafficLine(v, nowMs) {
+        const now = isNum(nowMs) ? nowMs : Date.now();
+        const dec = decodeTrafficLine(v);
+        if (dec) {
+            this._trafficLine = dec;
+            this._trafficLineAt = now;
+        } else {
+            this._trafficLine = null;
+            this._trafficLineAt = -Infinity;
+        }
+    }
+
     feedCheckControl(v, nowMs) {
         const now = isNum(nowMs) ? nowMs : Date.now();
         const cc = decodeActiveCheckControl(v);
@@ -1070,8 +1163,16 @@ class HudAlertTracker {
             } else if (!isNum(tr.progressFrac)) {
                 tr.progressFrac = best.inside ? 0.25 : 0;
             }
-            if (!Array.isArray(tr.segments) || tr.segments.length < 2) {
-                tr.segments = buildTrafficSegments({
+            tr.segments = normalizeTrafficSegments(tr.segments);
+            if (!tr.segments && this._trafficLine && (now - this._trafficLineAt) <= 30000) {
+                tr.segments = matchTrafficLineSegments(
+                    this._trafficLine,
+                    best.inside ? 0 : best.metres,
+                    tr.lengthM
+                );
+            }
+            if (!tr.severityLevel) {
+                tr.severityLevel = classifyTrafficSeverity({
                     flow: tr.flow,
                     delaySec: tr.delaySec,
                     lengthM: tr.lengthM,
@@ -1261,6 +1362,11 @@ class HudAlertTracker {
         addBroadcast('its', 'de.bmw.infotainment.navigation.trafficits.ITSTraffic', 'Main_Instance', 'popupMessage', (args) => {
             this.feedItsPopup(args, Date.now());
         });
+
+        // 7. TrafficWidget per-section route flow spans (enriches active traffic pill with real proportional ribbon)
+        addWatch('tw', 'de.bmw.infotainment.navigation.trafficwidget.TrafficWidget', 'Main_Instance', {
+            trafficLineForActiveGuidedRoute: (v) => this.feedTrafficLine(v, Date.now()),
+        });
     }
 
     stop() {
@@ -1294,7 +1400,11 @@ module.exports = {
     decodeNaviDelaySec,
     formatDelayMin,
     normalizeFlowToken,
+    normalizeTrafficSegments,
+    classifyTrafficSeverity,
     buildTrafficSegments,
+    decodeTrafficLine,
+    matchTrafficLineSegments,
     classifyAlertPresentation,
     decodeConnectedRoadCondition,
     decodeAdasHazard,
