@@ -4741,6 +4741,8 @@ function inBox(x, y, box) {
                                     { key: 'COVER_FILE', value: { stringValue: cpFile } },
                                 ]), 10);
                             } else if (inst === 'ExternalDeviceBtA') {
+                                // Emit playerState(PLAY=1) BEFORE currentItemMetadata (real MGU getValue order!)
+                                setTimeout(() => handlers.playerState && handlers.playerState(1), 5);
                                 setTimeout(() => handlers.currentItemMetadata([
                                     { key: 'TITLE', value: { stringValue: 'BT Real Track' } },
                                     { key: 'ARTIST', value: { stringValue: 'BT Real Artist' } },
@@ -4771,6 +4773,9 @@ function inBox(x, y, box) {
             assert(sSw.cover && sSw.cover.d[2] > 200, 'initial CarPlay art loaded');
 
             // Switch live from CarPlay -> Bluetooth without MediaSource firing!
+            // Simulate CarPlay emitting PLAYER_STATE_PAUSE (3) right as audio focus shifts away!
+            mtLiveSwitch.feedMediaPlayerState(3, Date.now());
+            assert.strictEqual(mtLiveSwitch.snapshot(Date.now(), false).playing, false, 'CarPlay pause sets playing=false');
             swHmi.menu({ selectedEntryId: 202 });
             swHmi.playerMetadata({
                 menuEntry: 202, firstLineText: 'BT Real Album', firstLineType: 2, secondLineText: 'BT Real Artist', secondLineType: 1,
@@ -4778,10 +4783,27 @@ function inBox(x, y, box) {
             await new Promise((res) => setTimeout(res, 120));
             sSw = mtLiveSwitch.snapshot(Date.now(), false);
             assert.strictEqual(sSw.source, 'Bluetooth', 'source must switch from CarPlay to Bluetooth immediately');
+            assert.strictEqual(sSw.playing, true, 'stale CarPlay PAUSED state must NEVER stick after switching to playing Bluetooth');
             assert.strictEqual(sSw.activeMpInstance, 'ExternalDeviceBtA', 'must probe and lock onto ExternalDeviceBtA');
             assert.strictEqual(sSw.title, 'BT Real Track', 'BT title must be real track, NOT album name');
             assert.strictEqual(sSw.album, 'BT Real Album', 'BT album must be preserved in snapshot.album');
             assert(sSw.cover && sSw.cover.d[1] > 140 && sSw.cover.d[2] < 100, 'BT green cover must replace CarPlay blue cover');
+
+            // Verify delayed trackProgress NEVER prematurely clears an explicit PAUSE from the active player
+            mtLiveSwitch.feedMediaPlayerState(3, 10000, 'ExternalDeviceBtA');
+            mtLiveSwitch.feedHmiProgress({ elapsed: 40, total: 210, hasProgress: true }, 10000);
+            assert.strictEqual(mtLiveSwitch.snapshot(10100, false).playing, false);
+            mtLiveSwitch.feedHmiProgress({ elapsed: 42, total: 210, hasProgress: true }, 12000);
+            assert.strictEqual(mtLiveSwitch.snapshot(12100, false).playing, false,
+                'delayed trackProgress tick must NOT clear an explicit PAUSED state');
+            // PLAYER_STATE_UNKNOWN (0) also leaves explicit PAUSED intact; only explicit PLAY (1) resumes
+            mtLiveSwitch.feedMediaPlayerState(0, 12200, 'ExternalDeviceBtA');
+            assert.strictEqual(mtLiveSwitch.snapshot(12250, false).playing, false, 'PLAYER_STATE_UNKNOWN must not override PAUSED');
+            mtLiveSwitch.feedMediaPlayerState(1, 12300, 'ExternalDeviceBtA');
+            assert.strictEqual(mtLiveSwitch.snapshot(12350, false).playing, true, 'explicit PLAYER_STATE_PLAY resumes playing=true');
+            // Stale CarPlayMedia instance emitting PAUSE must be ignored once Bluetooth is active
+            mtLiveSwitch.feedMediaPlayerState(3, 12400, 'CarPlayMedia');
+            assert.strictEqual(mtLiveSwitch.snapshot(12450, false).playing, true, 'late PAUSE from outgoing CarPlayMedia must be ignored');
             mtLiveSwitch.stop();
 
             // 5b. Even when BOTH MediaSource AND HmiMediaState.menu are completely silent, live CarPlay -> BT mismatch re-probes!
@@ -4802,6 +4824,8 @@ function inBox(x, y, box) {
                                     { key: 'COVER_FILE', value: { stringValue: cpFile } },
                                 ]), 10);
                             } else if (inst === 'ExternalDeviceBtA') {
+                                // Emit playerState(PLAY=1) BEFORE currentItemMetadata (real MGU getValue order!)
+                                setTimeout(() => handlers.playerState && handlers.playerState(1), 5);
                                 setTimeout(() => handlers.currentItemMetadata([
                                     { key: 'TITLE', value: { stringValue: 'BT Rescue Song' } },
                                     { key: 'ARTIST', value: { stringValue: 'BT Rescue Artist' } },
