@@ -636,9 +636,9 @@ function drawHudNav(cv, m, opts) {
     if (coAlert) {
         const pillMaxW = cv.w - 12;
         if (isCoTraffic) {
-            const pw = Math.min(pillMaxW, 252);
+            const pw = measureHudTrafficPillWidth(cv, coAlert, pillMaxW);
             const px = Math.max(6, Math.round((cv.w - pw) / 2));
-            drawHudTrafficPill(cv, coAlert, px, 2, { pulseDim: Boolean(o.pulseDim), maxW: pillMaxW });
+            drawHudTrafficPill(cv, coAlert, px, 2, { pulseDim: Boolean(o.pulseDim), maxW: pillMaxW, width: pw });
         } else {
             const pw = measureHudAlertPill(cv, coAlert, pillMaxW);
             const px = Math.max(6, Math.round((cv.w - pw) / 2));
@@ -1205,24 +1205,128 @@ function measureHudTrafficPillHeight(alert) {
     return 30;
 }
 
+function measureTrafficHeaderParts(cv, alert, info, withDot) {
+    const sz = 15;
+    const dotPad = withDot ? 12 : 0;
+    if (alert.inside) {
+        const w = cv.textWidth('In traffic', sz, ROPTS);
+        return { mode: 'inside', p1: 'In traffic', p2: '', w1: w, w2: 0, gap: 0, totalW: dotPad + w, dotPad };
+    }
+    if (info.distFull) {
+        const p1 = 'Traffic';
+        const p2 = 'in ' + info.distFull;
+        const w1 = cv.textWidth(p1, sz, ROPTS);
+        const w2 = cv.textWidth(p2, sz, ROPTS);
+        const gap = 5;
+        return { mode: 'approach', p1, p2, w1, w2, gap, totalW: dotPad + w1 + gap + w2, dotPad };
+    }
+    const p1 = 'Traffic';
+    const p2 = 'ahead';
+    const w1 = cv.textWidth(p1, sz, ROPTS);
+    const w2 = cv.textWidth(p2, sz, ROPTS);
+    const gap = 5;
+    return { mode: 'ahead', p1, p2, w1, w2, gap, totalW: dotPad + w1 + gap + w2, dotPad };
+}
+
+function measureTrafficBottomParts(cv, alert, info, maxTextW) {
+    const sz = 14;
+    const len = info.lenFull;
+    const delay = info.delayRaw;
+    if (len && delay) {
+        const p1 = len;
+        const p2 = delay;
+        const suffix = alert.inside ? 'left' : '';
+        const w1 = cv.textWidth(p1, sz, ROPTS);
+        const w2 = cv.textWidth(p2, sz, ROPTS);
+        const wS = suffix ? cv.textWidth(suffix, sz, ROPTS) : 0;
+        const sepW = 14; // space + crisp circular dot + space
+        const sGap = suffix ? 5 : 0;
+        return { kind: 'pair', p1, p2, suffix, w1, w2, wS, sepW, sGap, totalW: w1 + sepW + w2 + sGap + wS };
+    }
+    if (len) {
+        const txt = alert.inside ? (len + ' left') : (len + ' jam');
+        const fit = fitAscii(cv, txt, sz, maxTextW, ROPTS);
+        return { kind: 'single', txt: fit, isTime: false, totalW: cv.textWidth(fit, sz, ROPTS) };
+    }
+    if (delay) {
+        const txt = alert.inside ? (delay + ' left') : delay;
+        const fit = fitAscii(cv, txt, sz, maxTextW, ROPTS);
+        return { kind: 'single', txt: fit, isTime: true, totalW: cv.textWidth(fit, sz, ROPTS) };
+    }
+    const fallback = info.detailFallback || (alert.inside ? 'Slow traffic' : 'Congestion');
+    const fit = fitAscii(cv, fallback, sz, maxTextW, ROPTS);
+    return { kind: 'single', txt: fit, isTime: false, totalW: cv.textWidth(fit, sz, ROPTS) };
+}
+
+function measureHudTrafficPillWidth(cv, alert, maxW) {
+    const lim = isNum(maxW) ? Math.min(maxW, 252) : 252;
+    if (!alert) return 0;
+    const info = extractTrafficCopy(alert);
+    if (info.segs) return lim;
+    const hdr = measureTrafficHeaderParts(cv, alert, info, true);
+    const hasBot = measureHudTrafficPillHeight(alert) > 32;
+    const bot = hasBot ? measureTrafficBottomParts(cv, alert, info, lim - 24) : { totalW: 0 };
+    const need = Math.ceil(Math.max(hdr.totalW, bot.totalW)) + 26;
+    return Math.max(136, Math.min(lim, need));
+}
+
+function drawTrafficHeaderCentered(cv, hdr, cx, baseY, lblCol, white, dotCol) {
+    const sz = 15;
+    let sx = Math.round(cx - hdr.totalW / 2);
+    if (hdr.dotPad > 0 && dotCol) {
+        const dotCy = baseY - 5;
+        cv.circle(sx + 3, dotCy, 4.2, OUTLINE);
+        cv.circle(sx + 3, dotCy, 3.0, dotCol);
+        sx += hdr.dotPad;
+    }
+    if (hdr.mode === 'inside') {
+        textOutline(cv, hdr.p1, sx, baseY, sz, white, ROPTS);
+        return;
+    }
+    textOutline(cv, hdr.p1, sx, baseY, sz, lblCol, ROPTS);
+    textOutline(cv, hdr.p2, sx + hdr.w1 + hdr.gap, baseY, sz, hdr.mode === 'approach' ? white : lblCol, ROPTS);
+}
+
+function drawTrafficBottomCentered(cv, bot, cx, baseY, subWhite, timeCol, lblCol) {
+    const sz = 14;
+    const sx = Math.round(cx - bot.totalW / 2);
+    if (bot.kind === 'pair') {
+        textOutline(cv, bot.p1, sx, baseY, sz, subWhite, ROPTS);
+        const dotCx = sx + bot.w1 + Math.round(bot.sepW / 2);
+        const dotCy = baseY - 4.5;
+        cv.circle(dotCx, dotCy, 2.6, OUTLINE);
+        cv.circle(dotCx, dotCy, 1.7, lblCol);
+        const p2X = sx + bot.w1 + bot.sepW;
+        textOutline(cv, bot.p2, p2X, baseY, sz, timeCol, ROPTS);
+        if (bot.suffix) {
+            textOutline(cv, bot.suffix, p2X + bot.w2 + bot.sGap, baseY, sz, lblCol, ROPTS);
+        }
+        return;
+    }
+    if (bot.txt) {
+        textOutline(cv, bot.txt, sx, baseY, sz, bot.isTime ? timeCol : subWhite, ROPTS);
+    }
+}
+
 /**
  * Informational HUD Traffic Pill (neutral dark glass, zero border, zero warning triangle):
  *   - Ribbon mode (252x54): used ONLY when BMW provides real per-section flow data (TrafficFlowItem,
  *     TrafficWidget.trafficLineForActiveGuidedRoute, or trafficSegmentsInfo). Renders one continuous,
  *     length-proportional rounded ribbon (zero artificial 1px divider seams) with proportional GREEN
  *     approach lead-in when approaching with advance distance.
- *   - Compact text-only pill (252x42, or 252x30 if only distance is known): used whenever BMW sends a
- *     summary alert without per-section flow items — honest, minimal, and leaves extra room for nav lanes.
+ *   - Compact text-only pill (auto-fit width x 42, or 30 if only distance is known): used whenever BMW
+ *     sends a summary alert without per-section flow items — clean, centered, and leaves extra room for nav.
  */
 function drawHudTrafficPill(cv, alert, x, y, opts) {
     if (!alert) return 0;
     const o = opts || {};
     const maxW = isNum(o.maxW) ? o.maxW : 252;
-    const pw = Math.min(maxW, 252);
     const info = extractTrafficCopy(alert);
     const tr = info.tr;
     const segs = info.segs;
+    const pw = isNum(o.width) ? o.width : measureHudTrafficPillWidth(cv, alert, maxW);
     const h = measureHudTrafficPillHeight(alert);
+    const cx = x + pw / 2;
 
     // Neutral dark glass backdrop — zero colored rim, zero warning icon (purely informational)
     const fillCol = [12, 16, 24, 196];
@@ -1235,11 +1339,8 @@ function drawHudTrafficPill(cv, alert, x, y, opts) {
 
     const hasAdvanceDist = Boolean(!alert.inside && ((isNum(alert.metres) && alert.metres > 30) || info.distFull));
     const padX = 11;
-    const rightX = x + pw - padX;
-    const topRight = alert.inside ? 'NOW' : (info.distFull ? ('in ' + info.distFull) : 'AHEAD');
-    const topRightCol = (!alert.inside && info.distFull) ? white : lblCol;
 
-    // Mode B: Compact text-only neutral pill when BMW did NOT provide per-section flow data
+    // Mode B: Snug centered text-only neutral pill when BMW did NOT provide per-section flow data
     if (!segs) {
         const sevKey = (tr.severityLevel && TRAFFIC_SEG_COLORS[tr.severityLevel])
             ? tr.severityLevel
@@ -1247,44 +1348,19 @@ function drawHudTrafficPill(cv, alert, x, y, opts) {
         const dotCol = TRAFFIC_SEG_COLORS[sevKey] || TRAFFIC_SEG_COLORS.orange;
         const singleRow = h <= 32;
         const topBaseY = singleRow ? (y + 20) : (y + 17);
-        const dotCy = topBaseY - 5;
-
-        cv.circle(x + padX + 3, dotCy, 4.2, OUTLINE);
-        cv.circle(x + padX + 3, dotCy, 3.0, dotCol);
-        textOutline(cv, 'TRAFFIC', x + padX + 12, topBaseY, 15, lblCol, ROPTS);
-        if (topRight) {
-            const tw = cv.textWidth(topRight, 15, ROPTS);
-            textOutline(cv, topRight, Math.round(rightX - tw), topBaseY, 15, topRightCol, ROPTS);
-        }
+        const hdr = measureTrafficHeaderParts(cv, alert, info, true);
+        drawTrafficHeaderCentered(cv, hdr, cx, topBaseY, lblCol, white, dotCol);
 
         if (!singleRow) {
-            const leftText = info.lenFull
-                ? (alert.inside ? (info.lenFull + ' left') : (info.lenFull + ' jam'))
-                : (info.detailFallback || (alert.inside ? 'Slow traffic' : 'Congestion'));
-            const rightText = info.delayRaw
-                ? (alert.inside ? (info.delayRaw + ' left') : info.delayRaw)
-                : '';
-            const contentW = pw - padX * 2;
-            let availBotLeft = contentW;
-            if (rightText) {
-                const rW = cv.textWidth(rightText, 14, ROPTS);
-                textOutline(cv, rightText, Math.round(rightX - rW), y + 36, 14, timeCol, ROPTS);
-                availBotLeft = Math.max(50, contentW - rW - 10);
-            }
-            const leftFit = fitAscii(cv, leftText, 14, availBotLeft, ROPTS);
-            if (leftFit) {
-                textOutline(cv, leftFit, x + padX, y + 36, 14, subWhite, ROPTS);
-            }
+            const bot = measureTrafficBottomParts(cv, alert, info, pw - padX * 2);
+            drawTrafficBottomCentered(cv, bot, cx, y + 36, subWhite, timeCol, lblCol);
         }
         return pw;
     }
 
     // Mode A (252x54): Real per-section flow data -> continuous, length-proportional Waze-style ribbon
-    textOutline(cv, 'TRAFFIC', x + padX, y + 17, 15, lblCol, ROPTS);
-    if (topRight) {
-        const tw = cv.textWidth(topRight, 15, ROPTS);
-        textOutline(cv, topRight, Math.round(rightX - tw), y + 17, 15, topRightCol, ROPTS);
-    }
+    const hdr = measureTrafficHeaderParts(cv, alert, info, false);
+    drawTrafficHeaderCentered(cv, hdr, cx, y + 17, lblCol, white, null);
 
     const barX = x + padX;
     const barY = y + 24;
@@ -1360,24 +1436,9 @@ function drawHudTrafficPill(cv, alert, x, y, opts) {
     cv.circle(markerX, cy, 4.0, [248, 250, 252, 255]);
     cv.circle(markerX, cy, 1.8, hasAdvanceDist ? TRAFFIC_SEG_COLORS.green : ACCENT_BLUE);
 
-    // Bottom row (y + 48): clear jam length in miles/km (left) & duration left in minutes (right)
-    const leftText = info.lenFull
-        ? (alert.inside ? (info.lenFull + ' left') : (info.lenFull + ' jam'))
-        : (alert.inside ? 'Slow traffic' : 'Congestion');
-    const rightText = info.delayRaw
-        ? (alert.inside ? (info.delayRaw + ' left') : info.delayRaw)
-        : '';
-
-    let availBotLeft = barW;
-    if (rightText) {
-        const rW = cv.textWidth(rightText, 14, ROPTS);
-        textOutline(cv, rightText, Math.round(rightX - rW), y + 48, 14, timeCol, ROPTS);
-        availBotLeft = Math.max(50, barW - rW - 10);
-    }
-    const leftFit = fitAscii(cv, leftText, 14, availBotLeft, ROPTS);
-    if (leftFit) {
-        textOutline(cv, leftFit, barX, y + 48, 14, subWhite, ROPTS);
-    }
+    // Combined bottom row (y + 48): "1.8 mi • 7 min" approaching, "1.1 mi • 5 min left" inside
+    const bot = measureTrafficBottomParts(cv, alert, info, barW);
+    drawTrafficBottomCentered(cv, bot, cx, y + 48, subWhite, timeCol, lblCol);
     return pw;
 }
 
@@ -1391,9 +1452,9 @@ function drawHudAlertStandalonePill(cv, alert, opts) {
     const o = opts || {};
     const pillMaxW = cv.w - 12;
     if (alert.icon === 'traffic') {
-        const pw = Math.min(pillMaxW, 252);
+        const pw = measureHudTrafficPillWidth(cv, alert, pillMaxW);
         const px = Math.max(6, Math.round((cv.w - pw) / 2));
-        drawHudTrafficPill(cv, alert, px, 2, { pulseDim: Boolean(o.pulseDim), maxW: pillMaxW });
+        drawHudTrafficPill(cv, alert, px, 2, { pulseDim: Boolean(o.pulseDim), maxW: pillMaxW, width: pw });
     } else {
         const pw = measureHudAlertPill(cv, alert, pillMaxW);
         const px = Math.max(6, Math.round((cv.w - pw) / 2));
@@ -1542,6 +1603,7 @@ module.exports = {
     drawHudAlertPill,
     drawHudTrafficPill,
     measureHudTrafficPillHeight,
+    measureHudTrafficPillWidth,
     drawHudAlertStandalonePill,
     measureHudAlertPill,
     drawHudAlertCard,
