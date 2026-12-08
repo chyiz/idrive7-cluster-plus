@@ -397,6 +397,7 @@ mgu.run({
             lastPanelModeVis = isPanel;
             const panelOnlyComps = [
                 'SET_WIDGETMEDIA',
+                'SET_MEDIASHOWALBUM',
                 'SET_WIDGETEFFICIENCY',
                 'SET_WIDGETPERFORMANCE',
                 'SET_WIDGETHEALTH',

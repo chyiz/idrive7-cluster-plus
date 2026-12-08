@@ -453,6 +453,7 @@
       "settings": [
         "clusterSlotMode",
         "widgetMedia",
+        "mediaShowAlbum",
         "widgetEfficiency",
         "widgetPerformance",
         "widgetHealth",
@@ -755,6 +756,12 @@
       "label": "Right widget: Media playback",
       "type": "bool",
       "default": true
+    },
+    {
+      "key": "mediaShowAlbum",
+      "label": "Media widget: Show album name",
+      "type": "bool",
+      "default": false
     },
     {
       "key": "widgetEfficiency",
