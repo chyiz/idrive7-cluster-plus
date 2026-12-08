@@ -24,25 +24,31 @@ Instead of replacing BMW's Live Cockpit with a completely different aftermarket 
 <p align="center">
   <img src="docs/images/cluster-driving.jpg" alt="Cluster+ driving view on BMW iDrive 7 Live Cockpit" width="100%" />
   <br />
-  <em>Driving view: live efficiency &amp; power below speed, active gear (<code>D 6</code>), climate-colored cabin temp (<code>CABIN 71°F</code>), hydraulic brake force bar (<code>16 bar</code>), Oil/Coolant temps, hybrid battery <code>SOC 68%</code> inside the sub-gauge, <code>12V 88%</code>, and full-wing Now Playing widget with multi-language CJK &amp; Latin text.</em>
+  <em>Driving view: live efficiency &amp; power below speed, active gear (<code>D 6</code>), climate-colored cabin temp (<code>CABIN 71°F</code>), hydraulic brake force bar (<code>16 bar</code>), Oil/Coolant temps, hybrid battery <code>SOC 68%</code> inside the sub-gauge, <code>12V 88%</code>, and full-wing Now Playing widget with multi-language CJK &amp; Latin text, optional album line, and page dots.</em>
+</p>
+
+<p align="center">
+  <img src="docs/images/cluster-widgets.jpg" alt="Cluster+ right-side widgets: Now Playing, Efficiency, Performance, and Vehicle Health" width="100%" />
+  <br />
+  <em>Right-side cluster widgets cycled with the steering-wheel <strong>BC</strong> button: <strong>Now Playing</strong> (album art &amp; full-gauge backdrop), <strong>Efficiency</strong> (curved meter with trip average &amp; regen recovery), <strong>Performance</strong> (Drive Mode theme, gear ladder, clutch lockup, shift timing, torque, 2D G-force &amp; temperatures), and <strong>Vehicle Health</strong> (universal top-down tire schematic &amp; 12V / HV / gearbox vitals).</em>
 </p>
 
 <p align="center">
   <img src="docs/images/cluster-alerts.jpg" alt="Cluster+ 4-wheel TPMS and auto-switching Smart Anomaly Alerts widget" width="100%" />
   <br />
-  <em>Tire Pressure &amp; Smart Anomaly Alerts: live regenerative braking power (<code>⚡ +12.4 kW</code>), 4-wheel tire pressure &amp; temperature, automatic warning banners for tire, gearbox, or 12V anomalies mirrored onto the HUD, and steering-wheel <strong>BC</strong> button dismiss.</em>
+  <em>Tire Pressure &amp; Smart Anomaly Alerts: live regenerative braking power (<code>⚡ +12.4 kW</code>), universal top-down tire schematic with per-wheel pressure &amp; temperature, automatic warning banners for tire, thermal, 12V, or brake anomalies mirrored onto the HUD, and steering-wheel <strong>BC</strong> button dismiss.</em>
 </p>
 
 <p align="center">
-  <img src="docs/images/hud-navigation.jpg" alt="Cluster+ windshield HUD with navigation, highway shields, stacked lanes, headway, and telemetry" width="100%" />
+  <img src="docs/images/hud-navigation.jpg" alt="Cluster+ windshield HUD with navigation, live traffic ribbon, highway shields, stacked lanes, headway, and telemetry" width="100%" />
   <br />
-  <em>Windshield HUD: full-width road banner with green exit badge &amp; highway shields (<code>I-280</code>, <code>US-101</code>, <code>CA-85</code>), two-level stacked lane guidance, lead-car headway badge, and live efficiency, gear, regen power, and hydraulic brake readouts.</em>
+  <em>Windshield HUD: full-width road banner with green exit badge &amp; highway shields (<code>I-280</code>, <code>CA-85</code>), live traffic progress pill with proportional severity ribbon, two-level stacked lane guidance with ego-lane arrow, lead-car headway badge, and live efficiency, gear, regen power, and hydraulic brake readouts.</em>
 </p>
 
 <p align="center">
   <img src="docs/images/cluster-charging.jpg" alt="Cluster+ plugged-in charging view" width="100%" />
   <br />
-  <em>Plugged-in charging view: live AC charging rate (<code>⚡ +2.9 kW / 16A</code>) below electric range, an automatic Charging Finish Time widget (<code>22:18</code>, remaining time, HV pack voltage, battery temp — BC-cyclable to Media/Trip/Tires), Oil/Coolant temps, cabin temp, and <code>12V 92%</code>.</em>
+  <em>Plugged-in charging view: live AC charging rate (<code>⚡ +2.9 kW / 16A</code>) below electric range, an automatic Charging Finish Time widget (<code>22:18</code>, remaining time, HV pack voltage, battery temp — BC-cyclable to Media, Efficiency, Performance, or Health), Oil/Coolant temps, cabin temp, and <code>12V 92%</code>.</em>
 </p>
 
 ---
@@ -66,20 +72,22 @@ Every icon, highway shield, headway readout, and configurable metric that can ap
 - **Hybrid Battery `%` on Gauge &amp; Corner Vitals**: Places exact high-voltage battery `SOC %` inside the bottom-right battery gauge on PHEVs, Engine Oil &amp; Coolant (or Gearbox) temperatures in the bottom-left corner, and `12V %` (or selectable vitals) in the bottom-right corner.
 
 ### Right-Side Cluster Widgets (BC Button)
-Cycle between enabled right-wing widgets directly with your steering-wheel **BC** button (including while charging):
-- **Now Playing**: Album artwork with a full gauge-edge backdrop, crisp Latin &amp; CJK typography (English, Simplified/Traditional Chinese, Japanese Kanji/Kana, Korean Hangul), automatic long-title pagination, and time remaining.
-- **Trip &amp; Powertrain**: Clean summary of EV range, fuel range, trip distance, gearbox oil temp, battery/intake temp, and 12V aux status.
-- **Tire Pressure &amp; Smart Anomaly Alerts**: Displays live 4-wheel TPMS tire pressures and temperatures in normal driving, and switches automatically to detailed diagnostics whenever a tire pressure/temp, gearbox oil temp, or 12V battery alert triggers (previewable anytime under **General → Smart Alert Previews**). Press **BC** to dismiss the HUD alert and return to your widgets.
+Cycle between enabled right-wing widgets directly with your steering-wheel **BC** button (including while charging), with subtle auto-fading page indicator dots and customizable widget order in **Cluster** settings:
+- **Now Playing**: Full-color album artwork with a gauge-edge backdrop, multi-language Latin &amp; CJK typography (English, Simplified/Traditional Chinese, Japanese Kanji/Kana, Korean Hangul), optional album name line, automatic long-title pagination, and time remaining.
+- **Efficiency**: Powertrain-aware curved consumption gauge matching BMW's meter with a live trip average marker, *Values Since* tracking, electric/fuel auto-switching, regen recovery percentage, and electric / coasting / trip distance totals.
+- **Performance**: Adapts automatically to BMW Drive Mode (Sport, Eco Pro, Comfort) with an active gear ladder (`1–8`), clutch lockup state &amp; shift timing, transmission shaft RPM and torque/boost, live 2D G-force reticle with peak G, brake rotor heat, tire grip / xDrive balance, and a 4-channel thermal strip.
+- **Vehicle Health &amp; Smart Anomaly Alerts**: Universal top-down vehicle schematic showing live 4-wheel tire pressures and temperatures alongside 12V battery, high-voltage pack (or engine oil), and gearbox temperatures. Whenever a tire, thermal, 12V, or brake anomaly triggers, the widget switches automatically to a detailed warning view mirrored onto the HUD (previewable anytime under **Alerts → Alert Previews**). Press **BC** to dismiss the HUD alert and return to your widgets.
 - **Charging Finish Time** *(automatic)*: Activates automatically whenever you plug in to charge, displaying a local finish clock, remaining time, HV pack voltage, and battery temperature.
 
 ### Windshield HUD
 - **3-Line Customizable Telemetry &amp; Smart Alerts**: Put your choice of efficiency, gear, live power/boost/RPM, temperatures, `SOC %`, `12V %`, or hydraulic brake bar on the windshield, with clear anomaly alerts (`Tire Pressure Low`, `Gearbox Critical`, `12V Battery Low`, etc.) dismissible via **BC**.
 - **Lead-Car Headway Badge**: Shows time gap (`1.8s`), distance (`118 ft` / `36 m`), and closing speed (`-6 mph`) above BMW's green ACC car with color-coded distance thresholds.
 - **Full-Width Road, Highway Shield &amp; Exit Banner**: Uses the full top width of the HUD for long street names with green highway exit badges and highway shields (Interstate `I-880`, US Route `US-101`, State Route `CA-85`, and EU motorway plates).
-- **Turn-by-Turn &amp; Two-Level Lane Guidance**: Maneuver arrow, `"then"` next-turn preview, and two-level stacked lane guidance (immediate lower row + upcoming upper row with smooth promotion animation) that works alongside CarPlay/Android Auto navigation or yields automatically to BMW's built-in intersection mini-map.
+- **Live Traffic Progress Pill &amp; Road Alerts**: Shows approaching or in-jam traffic distance, remaining time/distance, and a continuous severity ribbon directly above turn guidance, while critical road alerts (speed cameras, hazards, accidents) flash briefly and collapse so navigation stays clear.
+- **Turn-by-Turn &amp; Two-Level Lane Guidance**: Maneuver arrow, `"then"` next-turn preview, blue ego-lane chevron, and two-level stacked lane guidance (immediate lower row + upcoming upper row with smooth promotion animation) that works alongside CarPlay/Android Auto navigation or yields automatically to BMW's built-in intersection mini-map.
 
 ### Native iDrive Settings App
-Configure everything right from the iDrive controller with a simple 3-tab menu (**General**, **Cluster**, **HUD**), a **Smart Alert Previews** sub-menu, and a live **Diagnostics** screen — no manual config file editing required.
+Configure everything right from the iDrive controller with a 4-tab menu (**General**, **Alerts**, **Cluster**, **HUD**), including customizable widget ordering, interactive right-wing backdrop curve calibration, **Alert Previews**, and a live **Diagnostics** screen — no manual config file editing required.
 
 ---
 
@@ -87,7 +95,7 @@ Configure everything right from the iDrive controller with a simple 3-tab menu (
 
 Please keep these platform limitations in mind before installing:
 
-1. **Re-Implemented Right-Side Cluster Widget**: BMW's instrument cluster automatically hides its stock right-side BC widget whenever an app renders outside the center map area. To provide full-cluster metrics without leaving the right gauge empty, Cluster+ re-implements the right-side widget itself (**Now Playing**, **Trip & Powertrain**, **Tire Pressure & Alerts**, and **Charging Finish Time**). If you prefer BMW's stock BC widgets, you can switch to **Map-Area Only** mode in **Cluster** settings (which keeps overlays inside the center area).
+1. **Re-Implemented Right-Side Cluster Widget**: BMW's instrument cluster automatically hides its stock right-side BC widget whenever an app renders outside the center map area. To provide full-cluster metrics without leaving the right gauge empty, Cluster+ re-implements the right-side widget itself (**Now Playing**, **Efficiency**, **Performance**, **Vehicle Health**, and **Charging Finish Time**). If you prefer BMW's stock BC widgets, you can switch to **Map-Area Only** mode in **Cluster** settings (which keeps overlays inside the center area).
 2. **Custom HUD Navigation Glyphs & Mini-Map Auto-Yield**: Because the HUD overlay shares the same display area as BMW's native navigation guidance, Cluster+ draws its own turn-by-turn arrow and lane-guidance glyphs rather than BMW's stock 3D graphics. When approaching complex intersections where BMW displays a detailed mini-map, Cluster+ can **automatically yield** back to the built-in HUD map (enabled by default, or configurable in the **HUD** settings tab to always yield during navigation).
 3. **Vehicle Compatibility**: Built and tested on a **BMW G30 530e (iDrive 7)** with automatic PHEV / gas detection. Other iDrive 7 chassis and engine variants have not been verified yet and may show layout or sensor differences.
 4. **Recommended iDrive Setting**: Turn off BMW's optional secondary digital speed readout under **CAR → Settings → Displays → Instrument panel → Second speed = Off** so the space directly under the main speedometer stays clear.
@@ -107,7 +115,7 @@ See **[chyiz/mgu-apps](https://github.com/chyiz/mgu-apps#installing-via-mgu-stor
 <details>
 <summary><strong>Optional (SSH): Use Factory BMW Type Auto Font (<code>BMWTARG.ttf</code>)</strong></summary>
 
-Out of the box, Cluster+ renders crisp 1:1 vector typography using bundled SIL OFL 1.1 Noto Sans &amp; Noto Sans CJK fonts (zero SSH required). Because BMW's factory `/mnt/dataro/dataro2` folder is restricted (`0770`) from unprivileged OAP apps and BMW's font binaries cannot be redistributed, rooted users who want 100% factory BMW `BMWTARG.ttf` / `BMWTALG.ttf` Latin/numeral letterforms can copy their own head unit's fonts once into `/var/opt/cluster-render/fonts` (persists across reboots and all future MGU Store updates):
+Out of the box, Cluster+ renders crisp vector typography using bundled SIL OFL 1.1 Noto Sans &amp; Noto Sans CJK fonts (zero SSH required). Because BMW's factory `/mnt/dataro/dataro2` folder is restricted (`0770`) from unprivileged OAP apps and BMW's font binaries cannot be redistributed, rooted users who want 100% factory BMW `BMWTARG.ttf` / `BMWTALG.ttf` Latin/numeral letterforms can copy their own head unit's fonts once into `/var/opt/cluster-render/fonts` (persists across reboots and all future MGU Store updates):
 
 ```sh
 mkdir -p /var/opt/cluster-render/fonts && \
