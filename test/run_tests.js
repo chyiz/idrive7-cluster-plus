@@ -5293,6 +5293,112 @@ function inBox(x, y, box) {
         assert.strictEqual(r.lastSummary.showHudAlertPillOnly, true, 'collapsed cruising speed camera must show compact pill');
     });
 
+    await test('Health & TPMS widgets render abstract top-down vehicle schematic cleanly with clear front/rear cues and safe bounds', () => {
+        const { getCarTopSchematic, CAR_SCHEMATIC_W, CAR_SCHEMATIC_H } = require(path.join(APP_DIR, 'car_schematic'));
+        const sprite = getCarTopSchematic();
+        assert(sprite && sprite.d && sprite.d.length === CAR_SCHEMATIC_W * CAR_SCHEMATIC_H * 4, 'car_schematic must render full RGBA buffer');
+        assert.strictEqual(sprite.w, 108);
+        assert.strictEqual(sprite.h, 216);
+        assert.strictEqual(getCarTopSchematic(), sprite, 'getCarTopSchematic must cache rendered schematic across frames');
+
+        // Transparent exterior corners + solid interior roof canopy
+        const alphaAt = (x, y) => sprite.d[(y * sprite.w + x) * 4 + 3];
+        assert.strictEqual(alphaAt(0, 0), 0, 'top-left corner must be transparent');
+        assert.strictEqual(alphaAt(sprite.w - 1, 0), 0, 'top-right corner must be transparent');
+        assert.strictEqual(alphaAt(0, sprite.h - 1), 0, 'bottom-left corner must be transparent');
+        assert.strictEqual(alphaAt(sprite.w - 1, sprite.h - 1), 0, 'bottom-right corner must be transparent');
+        assert(alphaAt(54, 120) >= 235, 'center roof of abstract vehicle schematic must be opaque');
+
+        // Verify distinct visual front (cool-white headlight arcs at nose) vs rear (crimson taillight arcs at tail)
+        let brightFront = 0;
+        for (let y = 6; y <= 30; y++) {
+            for (let x = 10; x < sprite.w - 10; x++) {
+                const o = (y * sprite.w + x) * 4;
+                if (sprite.d[o + 3] > 200 && sprite.d[o] > 195 && sprite.d[o + 1] > 205 && sprite.d[o + 2] > 215) brightFront++;
+            }
+        }
+        let redRear = 0;
+        for (let y = sprite.h - 28; y < sprite.h - 4; y++) {
+            for (let x = 10; x < sprite.w - 10; x++) {
+                const o = (y * sprite.w + x) * 4;
+                if (sprite.d[o + 3] > 200 && sprite.d[o] > 140 && sprite.d[o] > sprite.d[o + 1] * 2.0 && sprite.d[o] > sprite.d[o + 2] * 2.0) redRear++;
+            }
+        }
+        assert(brightFront >= 35, 'front nose must show bright cool-white headlight cues (got ' + brightFront + ')');
+        assert(redRear >= 25, 'rear tail must show distinct red taillight cues (got ' + redRear + ')');
+
+        const { OverlayRenderer: HealthRenderer, RIGHT_WIDGET_BASE: RW_BASE } = require(path.join(APP_DIR, 'overlay_renderer'));
+        const { Canvas: HealthCanvas } = require(path.join(KIT_RT, 'canvas'));
+        const r = new HealthRenderer({ log: () => {} });
+        const cv = new HealthCanvas(RW_BASE.w, RW_BASE.h);
+        const checkBounds = (label) => {
+            let belowCut = 0;
+            for (let y = 456; y < cv.h; y++) {
+                for (let x = 0; x < cv.w; x++) {
+                    if (cv.d[(y * cv.w + x) * 4 + 3] > 0) belowCut++;
+                }
+            }
+            assert.strictEqual(belowCut, 0, label + ' must keep y >= 456 completely transparent for page dots');
+            assert(cv.d[(224 * cv.w + 212) * 4 + 3] >= 235, label + ' must blit opaque vehicle schematic center at (212, 224)');
+        };
+
+        const tpmsNominal = {
+            FL: { pressureBar: 2.41, targetBar: 2.41, tempC: 25 },
+            FR: { pressureBar: 2.41, targetBar: 2.41, tempC: 25 },
+            RL: { pressureBar: 2.62, targetBar: 2.62, tempC: 24 },
+            RR: { pressureBar: 2.62, targetBar: 2.62, tempC: 24 },
+        };
+        // 1. Nominal PHEV health: top-left CHECK pocket stays calm/empty, and healthy wheels stay monochrome (no neon cyan!)
+        r._paintRightHealth(cv, { v12: 14.2, soc12: 88, hvVolts: 364, battTempC: 31, gearboxOilC: 90, tpms: tpmsNominal },
+            { vehicleType: 'phev' }, unitsMod.US_PRESET);
+        checkBounds('Health PHEV Nominal');
+        let greenAllOkPx = 0;
+        for (let y = 76; y <= 98; y++) {
+            for (let x = 20; x <= 115; x++) {
+                const o = (y * cv.w + x) * 4;
+                if (cv.d[o + 3] > 200 && cv.d[o + 1] > 180 && cv.d[o] < 100) greenAllOkPx++;
+            }
+        }
+        assert.strictEqual(greenAllOkPx, 0, 'nominal Health view must omit redundant green ALL OK badge');
+        let neonCyanWheelPx = 0;
+        for (let y = 132; y <= 172; y++) {
+            for (let x = 160; x <= 176; x++) {
+                const o = (y * cv.w + x) * 4;
+                if (cv.d[o + 3] > 200 && cv.d[o + 2] > 220 && cv.d[o] < 90) neonCyanWheelPx++;
+            }
+        }
+        assert.strictEqual(neonCyanWheelPx, 0, 'healthy wheel indicators must stay calm monochrome (no neon cyan)');
+
+        // 2. Low-tire warning PHEV health: amber CHECK dot & warning glow appear
+        r._paintRightHealth(cv, {
+            v12: 14.1, soc12: 86, hvVolts: 362, battTempC: 30, gearboxOilC: 88,
+            tpms: Object.assign({}, tpmsNominal, { FL: { pressureBar: 1.93, targetBar: 2.41, tempC: 27 } }),
+        }, { vehicleType: 'phev' }, unitsMod.US_PRESET);
+        checkBounds('Health PHEV Tire Warning');
+        let amberCheckPx = 0;
+        for (let y = 76; y <= 98; y++) {
+            for (let x = 20; x <= 115; x++) {
+                const o = (y * cv.w + x) * 4;
+                if (cv.d[o + 3] > 200 && cv.d[o] > 220 && cv.d[o + 1] > 140 && cv.d[o + 2] < 110) amberCheckPx++;
+            }
+        }
+        assert(amberCheckPx >= 25, 'Health view with low tire must surface amber CHECK badge in top-left pocket');
+
+        // 3. ICE metric health + parked no-TPMS fallback
+        r._paintRightHealth(cv, { v12: 13.9, soc12: 92, oilTempC: 58, gearboxOilC: 72, tpms: tpmsNominal },
+            { vehicleType: 'ice' }, unitsMod.METRIC_PRESET);
+        checkBounds('Health ICE Metric');
+        r._paintRightHealth(cv, { v12: 12.6, soc12: 80, hvVolts: 360 }, { vehicleType: 'phev' }, unitsMod.US_PRESET);
+        checkBounds('Health Parked No-TPMS');
+
+        // 4. Critical TPMS alert view shares identical schematic anchor and safe bottom
+        r._paintRightTpmsAlerts(cv, {
+            tpms: Object.assign({}, tpmsNominal, { FL: { pressureBar: 1.31, targetBar: 2.41, tempC: 32 } }),
+        }, { id: 'tpms', severity: 'red', corner: 'FL', title: 'FRONT LEFT TIRE LOW', detail: '19 psi (target 35 psi)' },
+        unitsMod.US_PRESET, {});
+        checkBounds('TPMS Critical Alert');
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {
