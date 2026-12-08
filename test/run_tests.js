@@ -4866,7 +4866,7 @@ function inBox(x, y, box) {
     await test('HUD alerts sanitize 10k/100k ms/sentinel delays, enforce pill_only for traffic & render Waze-style segmented traffic pill', () => {
         const haMod = require(path.join(APP_DIR, 'hud_alert_tracker'));
         const navMod = require(path.join(APP_DIR, 'nav_tracker'));
-        const { drawHudTrafficPill, measureHudTrafficPillHeight, drawHudAlertStandalonePill, drawHudNav } = require(path.join(APP_DIR, 'hud_nav_renderer'));
+        const { drawHudTrafficPill, measureHudTrafficPillHeight, measureHudTrafficPillWidth, drawHudAlertStandalonePill, drawHudNav } = require(path.join(APP_DIR, 'hud_nav_renderer'));
 
         // 1. Duration decoder: fixes 10k/100k ms & UInt32 sentinel readouts!
         assert.strictEqual(haMod.decodeNaviDelaySec({ timebase: { name: 'MILLISECONDS', value: 1 }, duration: 600000 }), 600,
@@ -5056,12 +5056,16 @@ function inBox(x, y, box) {
         assert.strictEqual(darkSeams, 0, 'continuous traffic ribbon must have zero artificial 1px dark divider gaps');
         assert(propRed > propYel * 5, 'proportional ribbon must render 1800m red section >5x wider than 200m yellow section');
 
-        // Verify compact text-only pill (no segments) stays <= 44px tall and leaves y >= 46 completely clear
-        const txtCv = new Canvas(264, 232);
-        drawHudAlertStandalonePill(txtCv, {
+        // Verify compact text-only pill (no segments) auto-fits snug width (<200px) and stays <= 42px tall (zero pixels below y=45)
+        const txtAlert = {
             icon: 'traffic', title: 'TRAFFIC', dist: '0.4', unit: 'mi', metres: 640, severity: 'amber', inside: false, presentation: 'pill_only',
             traffic: { lengthM: 2400, lengthDist: '1.5', lengthUnit: 'mi', delayText: '7 min', segments: null, severityLevel: 'orange' },
-        });
+        };
+        const txtCv = new Canvas(264, 232);
+        const txtW = measureHudTrafficPillWidth(txtCv, txtAlert, 252);
+        assert(txtW >= 136 && txtW < 200, 'text-only traffic pill should auto-fit compact width (got ' + txtW + ')');
+        assert.strictEqual(measureHudTrafficPillWidth(txtCv, jamAlert, 252), 252, 'ribbon traffic pill must keep full 252px width');
+        drawHudAlertStandalonePill(txtCv, txtAlert);
         let belowTextPill = 0;
         for (let y = 46; y < 80; y++) {
             for (let x = 0; x < txtCv.w; x++) {
