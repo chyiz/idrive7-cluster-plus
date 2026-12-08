@@ -4709,13 +4709,124 @@ function inBox(x, y, box) {
             s = mt.snapshot(Date.now(), false);
             assert(s.cover && s.cover.d[0] > 190 && s.cover.d[1] < 50, 'USB Track 2 overwritten in-place COVER_FILE must refresh to red art');
 
-            // 4. Pure HmiMediaState fallback (no MediaPlayer): mainMenuMetadata [Title, Artist, Album] must NOT promote Album into Title!
+            // 4. Pure HmiMediaState fallback (no MediaPlayer): mainMenuMetadata [Title, Artist, Album] must NOT promote Album into Title,
+            //    and DOES populate snapshot().album cleanly!
             const mtHmiOnly = new MediaTracker();
             mtHmiOnly.feedHmiMetadata({ firstLineText: 'Song Name', firstLineType: 0, secondLineText: 'Band Name', secondLineType: 1 }, Date.now());
             mtHmiOnly.feedHmiMainMenuMetadata({ firstLineText: 'Song Name', secondLineText: 'Band Name', thirdLineText: 'Album Name' });
             const sh = mtHmiOnly.snapshot(Date.now(), false);
             assert.strictEqual(sh.title, 'Song Name', 'mainMenuMetadata thirdLineText album must NEVER overwrite Song Name');
             assert.strictEqual(sh.artist, 'Band Name');
+            assert.strictEqual(sh.album, 'Album Name', 'snapshot.album must capture album cleanly from mainMenuMetadata');
+
+            // 5. Real-car bug repro: Start on CarPlay with art loaded, MediaSource SILENT, then switch live to Bluetooth!
+            //    5a. Via HmiMediaState.menu + menuEntry change -> switches to ExternalDeviceBtA, loads BT cover & true title (NOT album!)
+            const mtLiveSwitch = new MediaTracker();
+            let swHmi = null;
+            const swWatched = [];
+            mtLiveSwitch.start({
+                signals: {
+                    watch(iface, inst, handlers) {
+                        if (iface === 'de.bmw.infotainment.hmi.hmimediastate.HmiMediaState') {
+                            swHmi = handlers;
+                            return Promise.resolve({ proxy: { getValue: () => Promise.resolve(null) }, shutdown() {} });
+                        }
+                        if (iface === 'de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer') {
+                            swWatched.push(inst);
+                            if (inst === 'CarPlayMedia') {
+                                setTimeout(() => handlers.currentItemMetadata([
+                                    { key: 'TITLE', value: { stringValue: 'CP Track' } },
+                                    { key: 'ARTIST', value: { stringValue: 'CP Artist' } },
+                                    { key: 'ALBUM', value: { stringValue: 'CP Album' } },
+                                    { key: 'COVER_FILE', value: { stringValue: cpFile } },
+                                ]), 10);
+                            } else if (inst === 'ExternalDeviceBtA') {
+                                setTimeout(() => handlers.currentItemMetadata([
+                                    { key: 'TITLE', value: { stringValue: 'BT Real Track' } },
+                                    { key: 'ARTIST', value: { stringValue: 'BT Real Artist' } },
+                                    { key: 'ALBUM', value: { stringValue: 'BT Real Album' } },
+                                    { key: 'COVER_FILE', value: { stringValue: btFile } },
+                                ]), 15);
+                            }
+                            return Promise.resolve({ proxy: { getValue: () => Promise.resolve(null) }, shutdown() {} });
+                        }
+                        return Promise.resolve({ proxy: { getValue: () => Promise.resolve(null) }, shutdown() {} });
+                    },
+                },
+            }, { info() {}, warn() {} }, { skipStalk: true, probeStepMs: 40, mismatchDelayMs: 60 });
+
+            await new Promise((res) => setTimeout(res, 70));
+            swHmi.menu({
+                selectedEntryId: 101,
+                menuEntries: [
+                    { id: 101, name: 'Apple CarPlay', iconKind: 16 },
+                    { id: 202, name: 'iPhone BT', iconKind: 14 },
+                ],
+            });
+            swHmi.playerMetadata({
+                menuEntry: 101, firstLineText: 'CP Track', firstLineType: 3, secondLineText: 'CP Artist', secondLineType: 1,
+            });
+            let sSw = mtLiveSwitch.snapshot(Date.now(), false);
+            assert.strictEqual(sSw.source, 'CarPlay');
+            assert(sSw.cover && sSw.cover.d[2] > 200, 'initial CarPlay art loaded');
+
+            // Switch live from CarPlay -> Bluetooth without MediaSource firing!
+            swHmi.menu({ selectedEntryId: 202 });
+            swHmi.playerMetadata({
+                menuEntry: 202, firstLineText: 'BT Real Album', firstLineType: 2, secondLineText: 'BT Real Artist', secondLineType: 1,
+            });
+            await new Promise((res) => setTimeout(res, 120));
+            sSw = mtLiveSwitch.snapshot(Date.now(), false);
+            assert.strictEqual(sSw.source, 'Bluetooth', 'source must switch from CarPlay to Bluetooth immediately');
+            assert.strictEqual(sSw.activeMpInstance, 'ExternalDeviceBtA', 'must probe and lock onto ExternalDeviceBtA');
+            assert.strictEqual(sSw.title, 'BT Real Track', 'BT title must be real track, NOT album name');
+            assert.strictEqual(sSw.album, 'BT Real Album', 'BT album must be preserved in snapshot.album');
+            assert(sSw.cover && sSw.cover.d[1] > 140 && sSw.cover.d[2] < 100, 'BT green cover must replace CarPlay blue cover');
+            mtLiveSwitch.stop();
+
+            // 5b. Even when BOTH MediaSource AND HmiMediaState.menu are completely silent, live CarPlay -> BT mismatch re-probes!
+            const mtNoMenu = new MediaTracker();
+            let nmHmi = null;
+            mtNoMenu.start({
+                signals: {
+                    watch(iface, inst, handlers) {
+                        if (iface === 'de.bmw.infotainment.hmi.hmimediastate.HmiMediaState') {
+                            nmHmi = handlers;
+                            return Promise.resolve({ proxy: { getValue: () => Promise.resolve(null) }, shutdown() {} });
+                        }
+                        if (iface === 'de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer') {
+                            if (inst === 'CarPlayMedia') {
+                                setTimeout(() => handlers.currentItemMetadata([
+                                    { key: 'TITLE', value: { stringValue: 'CP Only' } },
+                                    { key: 'ARTIST', value: { stringValue: 'CP Singer' } },
+                                    { key: 'COVER_FILE', value: { stringValue: cpFile } },
+                                ]), 10);
+                            } else if (inst === 'ExternalDeviceBtA') {
+                                setTimeout(() => handlers.currentItemMetadata([
+                                    { key: 'TITLE', value: { stringValue: 'BT Rescue Song' } },
+                                    { key: 'ARTIST', value: { stringValue: 'BT Rescue Artist' } },
+                                    { key: 'ALBUM', value: { stringValue: 'BT Rescue Album' } },
+                                    { key: 'COVER_FILE', value: { stringValue: btFile } },
+                                ]), 15);
+                            }
+                            return Promise.resolve({ proxy: { getValue: () => Promise.resolve(null) }, shutdown() {} });
+                        }
+                        return Promise.resolve({ proxy: { getValue: () => Promise.resolve(null) }, shutdown() {} });
+                    },
+                },
+            }, { info() {}, warn() {} }, { skipStalk: true, probeStepMs: 40, mismatchDelayMs: 60 });
+            await new Promise((res) => setTimeout(res, 70));
+            nmHmi.playerMetadata({ firstLineText: 'CP Only', firstLineType: 3, secondLineText: 'CP Singer', secondLineType: 1 });
+            // Simulate switching to Bluetooth track 2.5s later without MediaSource or menu updates
+            mtNoMenu.mpUpdatedAt = Date.now() - 5000;
+            nmHmi.playerMetadata({ firstLineText: 'BT Rescue Album', firstLineType: 2, secondLineText: 'BT Rescue Artist', secondLineType: 1 });
+            await new Promise((res) => setTimeout(res, 180));
+            const sNm = mtNoMenu.snapshot(Date.now(), false);
+            assert.strictEqual(sNm.source, 'Bluetooth', 'mismatch re-probe must update source to Bluetooth even without menu/MediaSource');
+            assert.strictEqual(sNm.title, 'BT Rescue Song', 'mismatch re-probe must recover true BT title');
+            assert.strictEqual(sNm.album, 'BT Rescue Album');
+            assert(sNm.cover && sNm.cover.d[1] > 140 && sNm.cover.d[2] < 100, 'mismatch re-probe must load BT cover art');
+            mtNoMenu.stop();
 
             mt.stop();
         } finally {
