@@ -620,6 +620,9 @@ function drawHudNav(cv, m, opts) {
 
     const coAlert = o.alert || null;
     const isCoTraffic = Boolean(coAlert && coAlert.icon === 'traffic');
+    const coTrafficH = isCoTraffic ? measureHudTrafficPillHeight(coAlert) : 0;
+    const tallCoTraffic = coTrafficH >= 50;
+    const medCoTraffic = isCoTraffic && coTrafficH >= 40 && coTrafficH < 50;
     const hideRoad = Boolean(o.hideRoad || coAlert);
     const badge = !hideRoad && m.exitBadge ? foldAscii(m.exitBadge) : '';
     const roadS = !hideRoad && m.road ? foldAscii(m.road) : '';
@@ -664,12 +667,12 @@ function drawHudNav(cv, m, opts) {
             ? m.lanes.anim : null;
         const stackedLayout = Boolean(nextRow || anim);
 
-        const topLaneCy = coAlert ? (isCoTraffic ? 160 : 154) : 151;
+        const topLaneCy = coAlert ? (tallCoTraffic ? 160 : (medCoTraffic ? 156 : 154)) : 151;
         const botLaneCy = stackedLayout ? (coAlert ? (cv.h - 32) : (cv.h - 35)) : (cv.h - 38);
         const animSingleBlend = (anim && !nextRow)
             ? (1 - Math.pow(1 - Math.max(0, Math.min(1, (anim.t - 0.15) / 0.85)), 3))
             : 0;
-        const heroTop = coAlert ? (isCoTraffic ? 60 : 40) : (hasInlineHeader ? 48 : 6);
+        const heroTop = coAlert ? (tallCoTraffic ? 60 : (medCoTraffic ? 48 : 40)) : (hasInlineHeader ? 48 : 6);
         const stackedHeroBot = topLaneCy - 18;
         const singleHeroBot = (cv.h - 38) - 30;
         const heroBot = stackedLayout
@@ -677,8 +680,8 @@ function drawHudNav(cv, m, opts) {
             : singleHeroBot;
         const arrowCx = coAlert ? 56 : 62;
         const arrowCy = Math.round((heroTop + heroBot) / 2);
-        const stackedScale = coAlert ? (isCoTraffic ? 0.80 : 0.94) : (hasInlineHeader ? 1.06 : 1.22);
-        const singleScale = coAlert ? (isCoTraffic ? 1.02 : 1.16) : (hasInlineHeader ? 1.28 : 1.48);
+        const stackedScale = coAlert ? (tallCoTraffic ? 0.80 : (medCoTraffic ? 0.88 : 0.94)) : (hasInlineHeader ? 1.06 : 1.22);
+        const singleScale = coAlert ? (tallCoTraffic ? 1.02 : (medCoTraffic ? 1.10 : 1.16)) : (hasInlineHeader ? 1.28 : 1.48);
         const arrowScale = stackedLayout
             ? (stackedScale + (singleScale - stackedScale) * animSingleBlend)
             : singleScale;
@@ -795,11 +798,11 @@ function drawHudNav(cv, m, opts) {
             drawLanes(cv, m.lanes, lx, botLaneCy, lw, col, dim, ACCENT_BLUE);
         }
     } else {
-        const heroTop = coAlert ? (isCoTraffic ? 60 : 42) : (hasInlineHeader ? 50 : 8);
+        const heroTop = coAlert ? (tallCoTraffic ? 60 : (medCoTraffic ? 48 : 42)) : (hasInlineHeader ? 50 : 8);
         const heroBot = botY - 46;
         const heroCy = Math.round((heroTop + heroBot) / 2);
         if (th) {
-            drawArrow(cv, m, 82, heroCy, coAlert ? (isCoTraffic ? 1.10 : 1.24) : (hasInlineHeader ? 1.38 : 1.56), col, dim);
+            drawArrow(cv, m, 82, heroCy, coAlert ? (tallCoTraffic ? 1.10 : (medCoTraffic ? 1.18 : 1.24)) : (hasInlineHeader ? 1.38 : 1.56), col, dim);
             const tCx = 198;
             textOutline(cv, 'then', tCx, heroCy - 34, 20, unitCol, COPTS);
             drawArrow(cv, th, tCx, heroCy + 2, 0.62, col, dim);
@@ -808,7 +811,7 @@ function drawHudNav(cv, m, opts) {
                 if (gFit) textOutline(cv, gFit, tCx, heroCy + 46, 20, col, COPTS);
             }
         } else {
-            drawArrow(cv, m, midX, heroCy, coAlert ? (isCoTraffic ? 1.22 : 1.32) : (hasInlineHeader ? 1.48 : 1.72), col, dim);
+            drawArrow(cv, m, midX, heroCy, coAlert ? (tallCoTraffic ? 1.22 : (medCoTraffic ? 1.28 : 1.32)) : (hasInlineHeader ? 1.48 : 1.72), col, dim);
         }
 
         if (rawDist) {
@@ -1155,112 +1158,199 @@ const TRAFFIC_SEG_COLORS = {
     passed: [86, 102, 122, 175],
 };
 
+function normalizePillSegments(tr) {
+    if (!tr || !Array.isArray(tr.segments) || tr.segments.length < 2) return null;
+    const out = [];
+    for (let i = 0; i < tr.segments.length; i++) {
+        const s = tr.segments[i];
+        let flow = '';
+        let weight = 1;
+        if (s && typeof s === 'object') {
+            flow = String(s.flow || '').toLowerCase();
+            if (isNum(s.weight) && s.weight > 0) weight = s.weight;
+        } else {
+            flow = String(s || '').toLowerCase();
+        }
+        if (TRAFFIC_SEG_COLORS[flow] && flow !== 'passed') {
+            out.push({ flow, weight });
+        }
+    }
+    return out.length >= 2 ? out : null;
+}
+
+function extractTrafficCopy(alert) {
+    const tr = (alert && alert.traffic && typeof alert.traffic === 'object') ? alert.traffic : {};
+    const lenStr = foldAscii(tr.lengthDist || '');
+    const lenUnit = foldAscii(tr.lengthUnit || '');
+    const lenFull = lenStr ? (lenUnit ? (lenStr + ' ' + lenUnit) : lenStr) : '';
+    const distStr = foldAscii((alert && alert.dist) || '');
+    const distUnit = foldAscii((alert && alert.unit) || '');
+    const distFull = distStr ? (distUnit ? (distStr + ' ' + distUnit) : distStr) : '';
+    let delayRaw = foldAscii(tr.delayText || '').replace(/^\+/, '').trim();
+    if (/^\d+m$/.test(delayRaw)) delayRaw = delayRaw.slice(0, -1) + ' min';
+
+    const titleClean = foldAscii((alert && alert.title) || '').trim();
+    const genericTitle = !titleClean || /^traffic(?:\s+(?:ahead|jam|warning))?$/i.test(titleClean);
+    const detailFallback = !genericTitle ? titleClean : '';
+    const segs = normalizePillSegments(tr);
+
+    return { tr, segs, lenFull, distFull, delayRaw, detailFallback };
+}
+
+function measureHudTrafficPillHeight(alert) {
+    if (!alert) return 0;
+    const info = extractTrafficCopy(alert);
+    if (info.segs) return 54;
+    if (info.lenFull || info.delayRaw || info.detailFallback) return 42;
+    return 30;
+}
+
 /**
- * Informational Waze-style Traffic Pill (252x54 at top of hud_nav):
- *   - Neutral dark translucent glass pill with NO border and NO warning sign triangle.
- *   - Top row: "TRAFFIC" label + clear approach distance ("in 0.4 mi") when approaching, or "NOW" inside.
- *   - Middle bar: segmented congestion line; begins with a proportional GREEN lead-in when approaching
- *     with advance warning distance, or directly in yellow/orange/red when already inside or without distance.
- *   - Bottom row: clear remaining/total traffic length in miles/km and time in minutes ("1.1 mi left" / "5 min").
+ * Informational HUD Traffic Pill (neutral dark glass, zero border, zero warning triangle):
+ *   - Ribbon mode (252x54): used ONLY when BMW provides real per-section flow data (TrafficFlowItem,
+ *     TrafficWidget.trafficLineForActiveGuidedRoute, or trafficSegmentsInfo). Renders one continuous,
+ *     length-proportional rounded ribbon (zero artificial 1px divider seams) with proportional GREEN
+ *     approach lead-in when approaching with advance distance.
+ *   - Compact text-only pill (252x42, or 252x30 if only distance is known): used whenever BMW sends a
+ *     summary alert without per-section flow items — honest, minimal, and leaves extra room for nav lanes.
  */
 function drawHudTrafficPill(cv, alert, x, y, opts) {
     if (!alert) return 0;
     const o = opts || {};
     const maxW = isNum(o.maxW) ? o.maxW : 252;
     const pw = Math.min(maxW, 252);
-    const h = 54;
-    const tr = (alert.traffic && typeof alert.traffic === 'object') ? alert.traffic : {};
-    const rawSegs = Array.isArray(tr.segments) && tr.segments.length >= 2
-        ? tr.segments
-        : ['yellow', 'orange', 'red', 'red', 'orange', 'yellow'];
+    const info = extractTrafficCopy(alert);
+    const tr = info.tr;
+    const segs = info.segs;
+    const h = measureHudTrafficPillHeight(alert);
 
     // Neutral dark glass backdrop — zero colored rim, zero warning icon (purely informational)
     const fillCol = [12, 16, 24, 196];
     const white = [244, 247, 252, 255];
     const lblCol = [174, 194, 218, 255];
-    const subWhite = [226, 234, 244, 255];
+    const subWhite = [232, 238, 248, 255];
     const timeCol = [246, 196, 108, 255];
 
     cv.roundRect(x, y, pw, h, 9, fillCol);
 
-    const lenStr = foldAscii(tr.lengthDist || '');
-    const lenUnit = foldAscii(tr.lengthUnit || '');
-    const lenFull = lenStr ? (lenUnit ? (lenStr + ' ' + lenUnit) : lenStr) : '';
-    const distStr = foldAscii(alert.dist || '');
-    const distUnit = foldAscii(alert.unit || '');
-    const distFull = distStr ? (distUnit ? (distStr + ' ' + distUnit) : distStr) : '';
-    const hasAdvanceDist = Boolean(!alert.inside && ((isNum(alert.metres) && alert.metres > 30) || distFull));
-
-    // Format minutes cleanly without leading "+" for clear "5 min left" / "7 min" readability
-    let delayRaw = foldAscii(tr.delayText || '').replace(/^\+/, '').trim();
-    if (/^\d+m$/.test(delayRaw)) delayRaw = delayRaw.slice(0, -1) + ' min';
-
+    const hasAdvanceDist = Boolean(!alert.inside && ((isNum(alert.metres) && alert.metres > 30) || info.distFull));
     const padX = 11;
     const rightX = x + pw - padX;
+    const topRight = alert.inside ? 'NOW' : (info.distFull ? ('in ' + info.distFull) : 'AHEAD');
+    const topRightCol = (!alert.inside && info.distFull) ? white : lblCol;
 
-    // 1. Top row (y + 17): "TRAFFIC" on left, approach distance ("in 0.4 mi") or "NOW" on right
-    textOutline(cv, 'TRAFFIC', x + padX, y + 17, 15, lblCol, ROPTS);
-    let topRight = '';
-    let topRightCol = white;
-    if (alert.inside) {
-        topRight = 'NOW';
-        topRightCol = lblCol;
-    } else if (distFull) {
-        topRight = 'in ' + distFull;
-        topRightCol = white;
-    } else {
-        topRight = 'AHEAD';
-        topRightCol = lblCol;
+    // Mode B: Compact text-only neutral pill when BMW did NOT provide per-section flow data
+    if (!segs) {
+        const sevKey = (tr.severityLevel && TRAFFIC_SEG_COLORS[tr.severityLevel])
+            ? tr.severityLevel
+            : (alert.severity === 'red' ? 'red' : 'orange');
+        const dotCol = TRAFFIC_SEG_COLORS[sevKey] || TRAFFIC_SEG_COLORS.orange;
+        const singleRow = h <= 32;
+        const topBaseY = singleRow ? (y + 20) : (y + 17);
+        const dotCy = topBaseY - 5;
+
+        cv.circle(x + padX + 3, dotCy, 4.2, OUTLINE);
+        cv.circle(x + padX + 3, dotCy, 3.0, dotCol);
+        textOutline(cv, 'TRAFFIC', x + padX + 12, topBaseY, 15, lblCol, ROPTS);
+        if (topRight) {
+            const tw = cv.textWidth(topRight, 15, ROPTS);
+            textOutline(cv, topRight, Math.round(rightX - tw), topBaseY, 15, topRightCol, ROPTS);
+        }
+
+        if (!singleRow) {
+            const leftText = info.lenFull
+                ? (alert.inside ? (info.lenFull + ' left') : (info.lenFull + ' jam'))
+                : (info.detailFallback || (alert.inside ? 'Slow traffic' : 'Congestion'));
+            const rightText = info.delayRaw
+                ? (alert.inside ? (info.delayRaw + ' left') : info.delayRaw)
+                : '';
+            const contentW = pw - padX * 2;
+            let availBotLeft = contentW;
+            if (rightText) {
+                const rW = cv.textWidth(rightText, 14, ROPTS);
+                textOutline(cv, rightText, Math.round(rightX - rW), y + 36, 14, timeCol, ROPTS);
+                availBotLeft = Math.max(50, contentW - rW - 10);
+            }
+            const leftFit = fitAscii(cv, leftText, 14, availBotLeft, ROPTS);
+            if (leftFit) {
+                textOutline(cv, leftFit, x + padX, y + 36, 14, subWhite, ROPTS);
+            }
+        }
+        return pw;
     }
+
+    // Mode A (252x54): Real per-section flow data -> continuous, length-proportional Waze-style ribbon
+    textOutline(cv, 'TRAFFIC', x + padX, y + 17, 15, lblCol, ROPTS);
     if (topRight) {
         const tw = cv.textWidth(topRight, 15, ROPTS);
         textOutline(cv, topRight, Math.round(rightX - tw), y + 17, 15, topRightCol, ROPTS);
     }
 
-    // 2. Middle bar (y + 24..32): starts with proportional GREEN lead-in when approaching with advance warning!
     const barX = x + padX;
     const barY = y + 24;
     const barW = pw - padX * 2;
     const barH = 8;
+    const innerX = barX + 1;
+    const innerW = barW - 2;
+    const innerEnd = innerX + innerW;
+    const stripY = barY + 1;
+    const stripH = barH - 2;
 
     cv.roundRect(barX - 1, barY - 1, barW + 2, barH + 2, 5, OUTLINE);
     cv.roundRect(barX, barY, barW, barH, 4, [24, 30, 40, 230]);
+
+    // Helper: fill a horizontal ribbon slice seamlessly with rounded 1px pill caps at outer bar ends only
+    const fillRibbonSpan = (x0, x1, col) => {
+        const a = Math.max(innerX, Math.round(x0));
+        const b = Math.min(innerEnd, Math.round(x1));
+        if (b <= a) return;
+        let mid0 = a;
+        let mid1 = b;
+        if (mid0 === innerX) {
+            cv.fillRect(innerX, stripY + 1, 1, stripH - 2, col);
+            mid0 += 1;
+        }
+        if (mid1 === innerEnd && mid1 > mid0) {
+            cv.fillRect(innerEnd - 1, stripY + 1, 1, stripH - 2, col);
+            mid1 -= 1;
+        }
+        if (mid1 > mid0) {
+            cv.fillRect(mid0, stripY, mid1 - mid0, stripH, col);
+        }
+    };
 
     let greenW = 0;
     if (hasAdvanceDist) {
         const dM = isNum(alert.metres) && alert.metres > 0 ? alert.metres : 400;
         const lM = isNum(tr.lengthM) && tr.lengthM > 0 ? tr.lengthM : 1600;
         const rawFrac = dM / (dM + lM);
-        const greenFrac = Math.max(0.18, Math.min(0.36, rawFrac));
-        greenW = Math.round(barW * greenFrac);
+        const greenFrac = Math.max(0.16, Math.min(0.36, rawFrac));
+        greenW = Math.round(innerW * greenFrac);
+        fillRibbonSpan(innerX, innerX + greenW, TRAFFIC_SEG_COLORS.green);
     }
 
-    const jamX = barX + (greenW > 0 ? (greenW + 1) : 0);
-    const jamW = Math.max(24, barX + barW - jamX);
-
-    if (greenW > 0) {
-        cv.fillRect(barX, barY + 1, Math.max(2, greenW - 1), barH - 2, TRAFFIC_SEG_COLORS.green);
-    }
-
+    const jamX = innerX + greenW;
+    const jamW = Math.max(24, innerEnd - jamX);
     const prog = alert.inside && isNum(tr.progressFrac) ? Math.max(0.05, Math.min(0.95, tr.progressFrac)) : 0;
-    const markerX = alert.inside ? (jamX + Math.round(jamW * prog)) : (barX + 2);
+    const markerX = alert.inside ? (jamX + Math.round(jamW * prog)) : (innerX + 2);
 
-    const nSeg = rawSegs.length;
-    for (let i = 0; i < nSeg; i++) {
-        const sx0 = jamX + Math.round((i * jamW) / nSeg) + (i > 0 ? 1 : 0);
-        const sx1 = jamX + Math.round(((i + 1) * jamW) / nSeg) - (i < nSeg - 1 ? 1 : 0);
-        const sw = Math.max(1, sx1 - sx0);
-        const segCol = TRAFFIC_SEG_COLORS[rawSegs[i]] || TRAFFIC_SEG_COLORS.orange;
+    let totalWeight = 0;
+    for (let i = 0; i < segs.length; i++) totalWeight += segs[i].weight;
+    if (totalWeight <= 0) totalWeight = segs.length;
+
+    let accW = 0;
+    for (let i = 0; i < segs.length; i++) {
+        const sx0 = jamX + Math.round((accW / totalWeight) * jamW);
+        accW += segs[i].weight;
+        const sx1 = (i === segs.length - 1) ? innerEnd : (jamX + Math.round((accW / totalWeight) * jamW));
+        if (sx1 <= sx0) continue;
+        const segCol = TRAFFIC_SEG_COLORS[segs[i].flow] || TRAFFIC_SEG_COLORS.orange;
         if (alert.inside && markerX > sx0) {
             const passedEnd = Math.min(sx1, markerX);
-            if (passedEnd > sx0) {
-                cv.fillRect(sx0, barY + 1, passedEnd - sx0, barH - 2, TRAFFIC_SEG_COLORS.passed);
-            }
-            if (sx1 > passedEnd) {
-                cv.fillRect(passedEnd, barY + 1, sx1 - passedEnd, barH - 2, segCol);
-            }
+            if (passedEnd > sx0) fillRibbonSpan(sx0, passedEnd, TRAFFIC_SEG_COLORS.passed);
+            if (sx1 > passedEnd) fillRibbonSpan(passedEnd, sx1, segCol);
         } else {
-            cv.fillRect(sx0, barY + 1, sw, barH - 2, segCol);
+            fillRibbonSpan(sx0, sx1, segCol);
         }
     }
 
@@ -1270,12 +1360,12 @@ function drawHudTrafficPill(cv, alert, x, y, opts) {
     cv.circle(markerX, cy, 4.0, [248, 250, 252, 255]);
     cv.circle(markerX, cy, 1.8, hasAdvanceDist ? TRAFFIC_SEG_COLORS.green : ACCENT_BLUE);
 
-    // 3. Bottom row (y + 48): clear jam length in miles/km (left) & duration left in minutes (right)
-    const leftText = lenFull
-        ? (alert.inside ? (lenFull + ' left') : (lenFull + ' jam'))
+    // Bottom row (y + 48): clear jam length in miles/km (left) & duration left in minutes (right)
+    const leftText = info.lenFull
+        ? (alert.inside ? (info.lenFull + ' left') : (info.lenFull + ' jam'))
         : (alert.inside ? 'Slow traffic' : 'Congestion');
-    const rightText = delayRaw
-        ? (alert.inside ? (delayRaw + ' left') : delayRaw)
+    const rightText = info.delayRaw
+        ? (alert.inside ? (info.delayRaw + ' left') : info.delayRaw)
         : '';
 
     let availBotLeft = barW;
@@ -1428,10 +1518,14 @@ function drawHudAlertBanner(cv, alert, opts) {
 function hudAlertKey(alert) {
     if (!alert) return '';
     const tr = alert.traffic;
+    const segKey = tr && Array.isArray(tr.segments)
+        ? tr.segments.map((s) => (s && typeof s === 'object') ? ((s.flow || '') + ':' + Math.round(s.weight || 1)) : String(s || '')).join(',')
+        : '';
     const trKey = tr
         ? [
             tr.lengthDist || '', tr.lengthUnit || '', tr.delayText || '',
-            Array.isArray(tr.segments) ? tr.segments.join(',') : '',
+            tr.severityLevel || '',
+            segKey,
             isNum(tr.progressFrac) ? Math.round(tr.progressFrac * 20) : 0,
         ].join('/')
         : '';
@@ -1447,6 +1541,7 @@ module.exports = {
     drawHudAlertIcon,
     drawHudAlertPill,
     drawHudTrafficPill,
+    measureHudTrafficPillHeight,
     drawHudAlertStandalonePill,
     measureHudAlertPill,
     drawHudAlertCard,

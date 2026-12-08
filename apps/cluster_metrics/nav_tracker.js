@@ -31,7 +31,7 @@ const {
     decodeNaviDelaySec,
     formatDelayMin,
     normalizeFlowToken,
-    buildTrafficSegments,
+    classifyTrafficSeverity,
     classifyAlertPresentation,
 } = require('./hud_alert_tracker');
 
@@ -406,12 +406,12 @@ function decodeGuidanceAlert(e, sourceOverride) {
             if (Array.isArray(tsi.segments) && tsi.segments.length > 0) {
                 for (let s = 0; s < tsi.segments.length; s++) {
                     const tok = normalizeFlowToken(tsi.segments[s] && tsi.segments[s].flow);
-                    if (tok) segTokens.push(tok);
+                    if (tok) segTokens.push({ flow: tok, weight: 1 });
                 }
             } else if (Array.isArray(tsi.overview) && tsi.overview.length > 0) {
                 for (let s = 0; s < tsi.overview.length; s++) {
                     const tok = normalizeFlowToken(tsi.overview[s]);
-                    if (tok) segTokens.push(tok);
+                    if (tok) segTokens.push({ flow: tok, weight: 1 });
                 }
             }
         }
@@ -425,6 +425,7 @@ function decodeGuidanceAlert(e, sourceOverride) {
             delaySec,
             delayText: delayCompact || delayTxt,
             segments: segTokens.length >= 2 ? segTokens : null,
+            severityLevel: classifyTrafficSeverity({ delaySec, lengthM: rawLenM }),
             dtd,
         } : null;
 
@@ -500,7 +501,7 @@ function decodeEvents(reply) {
             out.uids.push(isFinite(uid) ? uid : null);
         }
     }
-    // Enrich any traffic alert missing trafficSegmentsInfo using live BMW TrafficFlowItem items along the jam
+    // Enrich any traffic alert missing trafficSegmentsInfo using live BMW TrafficFlowItem spans (preserving exact section lengths)
     if (flowItems.length >= 2 && out.alerts.length > 0) {
         for (let i = 0; i < out.alerts.length; i++) {
             const a = out.alerts[i];
@@ -512,14 +513,11 @@ function decodeEvents(reply) {
                 const endDtd = a.traffic.dtd - a.traffic.lengthM;
                 return fi.dtd <= a.traffic.dtd + 300 && fi.dtd >= endDtd - 300;
             }).sort((x, y) => ((y.dtd || 0) - (x.dtd || 0)));
-            const toks = matched.map((fi) => fi.flow).filter(Boolean).slice(0, 8);
-            if (toks.length >= 2) a.traffic.segments = toks;
-        }
-    }
-    for (let i = 0; i < out.alerts.length; i++) {
-        const a = out.alerts[i];
-        if (a && a.icon === 'traffic' && a.traffic && (!Array.isArray(a.traffic.segments) || a.traffic.segments.length < 2)) {
-            a.traffic.segments = buildTrafficSegments({ delaySec: a.traffic.delaySec, lengthM: a.traffic.lengthM });
+            const weighted = matched
+                .filter((fi) => Boolean(fi.flow))
+                .slice(0, 12)
+                .map((fi) => ({ flow: fi.flow, weight: fi.len > 0 ? Math.round(fi.len) : 200 }));
+            if (weighted.length >= 2) a.traffic.segments = weighted;
         }
     }
     if (out.events.length >= 2 && out.events[0].passive && !out.events[1].passive) {
@@ -1047,13 +1045,11 @@ class NavTracker {
                     const flowTok = normalizeFlowToken(flowRaw);
                     if (dec.icon === 'traffic' && dec.traffic) {
                         if (flowTok) dec.traffic.flow = flowTok;
-                        if (!Array.isArray(dec.traffic.segments) || dec.traffic.segments.length < 2) {
-                            dec.traffic.segments = buildTrafficSegments({
-                                flow: flowTok,
-                                delaySec: dec.traffic.delaySec,
-                                lengthM: dec.traffic.lengthM,
-                            });
-                        }
+                        dec.traffic.severityLevel = classifyTrafficSeverity({
+                            flow: flowTok,
+                            delaySec: dec.traffic.delaySec,
+                            lengthM: dec.traffic.lengthM,
+                        });
                     }
                     this.trafficAlert = dec;
                     this.trafficAlertAt = now;
