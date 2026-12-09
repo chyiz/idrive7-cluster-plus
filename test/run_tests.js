@@ -5399,6 +5399,159 @@ function inBox(x, y, box) {
         checkBounds('TPMS Critical Alert');
     });
 
+    await test('HUD special-lane badges (HOV, BUS, BIKE, SCOOTER, TOLL_*) render across straight, turn, combo, hard-turn, standalone, and stacked rows', () => {
+        const {
+            NW,
+            NH,
+            drawHudNav,
+            drawBoldLaneArrows,
+            hasSpecialLaneBadge,
+            hudNavKey,
+        } = require(path.join(APP_DIR, 'hud_nav_renderer'));
+        const { Canvas: LaneCanvas } = require(path.join(KIT_RT, 'canvas'));
+
+        const BADGES = ['HOV', 'BUS', 'BIKE', 'SCOOTER', 'TOLL_ETC', 'TOLL_CASH', 'TOLL_ETC_CASH'];
+        BADGES.forEach((b) => assert.strictEqual(hasSpecialLaneBadge(b), true, b + ' must be recognized as special lane badge'));
+        ['NONE', 'ELLIPSIS', 'BLOCKED', '', null, undefined].forEach((b) => {
+            assert.strictEqual(hasSpecialLaneBadge(b), false, String(b) + ' must not be treated as special lane badge');
+        });
+
+        const COL = [245, 249, 255, 255];
+        const DIM = [96, 126, 158, 255];
+        const cellW = 42, cellH = 54, W = 72, H = 72, cx = 36, cy = 36;
+        const renderCell = (lane) => {
+            const cv = new LaneCanvas(W, H);
+            drawBoldLaneArrows(cv, lane, cx, cy, cellW, cellH, COL, DIM);
+            return cv;
+        };
+        const countLit = (cv, x0, y0, x1, y1) => {
+            let n = 0;
+            for (let y = Math.max(0, Math.floor(y0)); y <= Math.min(cv.h - 1, Math.ceil(y1)); y++) {
+                for (let x = Math.max(0, Math.floor(x0)); x <= Math.min(cv.w - 1, Math.ceil(x1)); x++) {
+                    if (cv.d[(y * cv.w + x) * 4 + 3] > 60) n++;
+                }
+            }
+            return n;
+        };
+        const diffPixels = (a, b, x0, y0, x1, y1) => {
+            let n = 0;
+            for (let y = Math.max(0, Math.floor(y0)); y <= Math.min(a.h - 1, Math.ceil(y1)); y++) {
+                for (let x = Math.max(0, Math.floor(x0)); x <= Math.min(a.w - 1, Math.ceil(x1)); x++) {
+                    const o = (y * a.w + x) * 4;
+                    if (Math.abs(a.d[o + 3] - b.d[o + 3]) > 40) n++;
+                }
+            }
+            return n;
+        };
+
+        // 1. Straight HOV lane: shorter upper arrow + hollow diamond below (regression for old !hasArrows bypass)
+        const regularStr = renderCell({ follow: 'STRAIGHT_ON', follows: ['STRAIGHT_ON'], others: [], hi: true, info: 'NONE' });
+        const hovStr = renderCell({ follow: 'STRAIGHT_ON', follows: ['STRAIGHT_ON'], others: [], hi: true, info: 'HOV' });
+        assert(Buffer.compare(Buffer.from(regularStr.d), Buffer.from(hovStr.d)) !== 0, 'HOV straight lane must differ from regular straight lane');
+        assert(countLit(hovStr, cx - 14, cy - 28, cx + 14, cy - 2) >= 60, 'HOV straight lane must keep upper straight arrow visible');
+        assert(countLit(hovStr, cx - 12, cy + 5, cx + 12, cy + 28) >= 24, 'HOV straight lane must draw diamond below arrow');
+        // Center of hollow diamond at (cx, cy + 21*s) where s = min(54/78, 42/60) = 0.6923 -> y = 36 + 14.5 = 50..51 must stay hollow
+        const sCell = Math.min(cellH / 78, cellW / 60);
+        const dCy = Math.round(cy + 21 * sCell);
+        assert(hovStr.d[(dCy * W + cx) * 4 + 3] < 40, 'HOV diamond interior must remain hollow');
+
+        // 2. One-sided 90/45 turns & combos tuck badge on the turning side beside the stem
+        const leftReg = renderCell({ follow: 'LEFT', follows: ['LEFT'], others: [], hi: true, info: 'NONE' });
+        const leftHov = renderCell({ follow: 'LEFT', follows: ['LEFT'], others: [], hi: true, info: 'HOV' });
+        assert(diffPixels(leftReg, leftHov, cx - 18, cy + 2, cx - 1, cy + 26) >= 18,
+            'HOV LEFT turn must tuck diamond into the left-side pocket below the turn arm');
+
+        const rightReg = renderCell({ follow: 'SLIGHT_RIGHT', follows: ['SLIGHT_RIGHT'], others: [], hi: true, info: 'NONE' });
+        const rightHov = renderCell({ follow: 'SLIGHT_RIGHT', follows: ['SLIGHT_RIGHT'], others: [], hi: true, info: 'HOV' });
+        assert(diffPixels(rightReg, rightHov, cx + 1, cy + 2, cx + 18, cy + 26) >= 18,
+            'HOV SLIGHT_RIGHT turn must tuck diamond into the right-side pocket beside the stem');
+
+        const comboReg = renderCell({ follow: 'RIGHT', follows: ['RIGHT', 'STRAIGHT_ON'], others: [], hi: true, info: 'NONE' });
+        const comboHov = renderCell({ follow: 'RIGHT', follows: ['RIGHT', 'STRAIGHT_ON'], others: [], hi: true, info: 'HOV' });
+        assert(diffPixels(comboReg, comboHov, cx + 1, cy + 4, cx + 19, cy + 27) >= 18,
+            'HOV STRAIGHT+RIGHT combo must tuck diamond below the right branch');
+
+        // 3. Hard turn / U-turn lifts arrow and centers compact diamond cleanly below
+        const hardReg = renderCell({ follow: 'HARD_LEFT', follows: ['HARD_LEFT'], others: [], hi: true, info: 'NONE' });
+        const hardHov = renderCell({ follow: 'HARD_LEFT', follows: ['HARD_LEFT'], others: [], hi: true, info: 'HOV' });
+        assert(diffPixels(hardReg, hardHov, cx - 12, cy + 8, cx + 12, cy + 28) >= 16,
+            'HOV HARD_LEFT must place diamond cleanly below lifted turn arrow');
+
+        // 4. All international special-lane badges render non-empty, bounded, and distinct glyphs (both standalone & with straight arrow)
+        const straightBufs = {};
+        BADGES.forEach((badge) => {
+            const solo = renderCell({ follow: 'NONE', follows: [], others: [], hi: true, info: badge });
+            assert(countLit(solo, cx - 18, cy - 22, cx + 18, cy + 22) >= 24, badge + ' standalone badge must render crisp pixels');
+            // Must stay within lane divider clearance
+            assert.strictEqual(countLit(solo, 0, 0, cx - cellW / 2 - 2, H - 1), 0, badge + ' standalone must not overflow left lane divider');
+            assert.strictEqual(countLit(solo, cx + cellW / 2 + 2, 0, W - 1, H - 1), 0, badge + ' standalone must not overflow right lane divider');
+
+            const withStr = renderCell({ follow: 'STRAIGHT_ON', follows: ['STRAIGHT_ON'], others: [], hi: true, info: badge });
+            assert(Buffer.compare(Buffer.from(regularStr.d), Buffer.from(withStr.d)) !== 0,
+                badge + ' straight lane must render visibly different from regular straight lane');
+            straightBufs[badge] = Buffer.from(withStr.d);
+        });
+        // Distinct badge designs (BIKE and SCOOTER intentionally share the universal bicycle silhouette)
+        const distinctSet = ['HOV', 'BUS', 'BIKE', 'TOLL_ETC', 'TOLL_CASH', 'TOLL_ETC_CASH'];
+        for (let i = 0; i < distinctSet.length; i++) {
+            for (let j = i + 1; j < distinctSet.length; j++) {
+                assert(Buffer.compare(straightBufs[distinctSet[i]], straightBufs[distinctSet[j]]) !== 0,
+                    distinctSet[i] + ' and ' + distinctSet[j] + ' must render distinct pictograms');
+            }
+        }
+
+        // 5. Full drawHudNav integration + stacked upper HOV row + hudNavKey cache invalidation
+        const mkNav = (infoPrimary, infoNext) => ({
+            kind: 'branch', dir: 'HIGHWAY_OUT_RIGHT', dist: '0.4', unit: 'mi',
+            exitBadge: '20', road: 'Page Mill Rd',
+            lanes: {
+                lanes: [
+                    { follow: 'NONE', follows: [], others: ['STRAIGHT_ON'], hi: false, info: infoPrimary },
+                    { follow: 'STRAIGHT_ON', follows: ['STRAIGHT_ON'], others: [], hi: true, info: 'NONE' },
+                    { follow: 'SLIGHT_RIGHT', follows: ['SLIGHT_RIGHT'], others: [], hi: true, info: 'NONE' },
+                ],
+                markers: ['SOLID', 'SOLID', 'DASHED', 'SOLID'],
+                carPos: 1,
+                next: {
+                    lanes: [
+                        { follow: 'NONE', follows: [], others: ['STRAIGHT_ON'], hi: false, info: infoNext },
+                        { follow: 'NONE', follows: [], others: ['STRAIGHT_ON'], hi: false, info: 'NONE' },
+                        { follow: 'RIGHT', follows: ['RIGHT'], others: [], hi: true, info: 'NONE' },
+                    ],
+                    markers: ['SOLID', 'SOLID', 'DASHED', 'SOLID'],
+                },
+            },
+        });
+        const navPlain = mkNav('NONE', 'NONE');
+        const navHov = mkNav('HOV', 'HOV');
+        assert.notStrictEqual(hudNavKey(navPlain), hudNavKey(navHov), 'hudNavKey must invalidate when lane info changes to HOV');
+        const cvPlain = new LaneCanvas(NW, NH);
+        const cvHov = new LaneCanvas(NW, NH);
+        drawHudNav(cvPlain, navPlain);
+        drawHudNav(cvHov, navHov);
+        assert(diffPixels(cvPlain, cvHov, 40, 175, 130, 226) >= 20, 'primary foreground HOV lane must render diamond in drawHudNav');
+        assert(diffPixels(cvPlain, cvHov, 60, 136, 130, 172) >= 12, 'stacked upper HOV lane must render compact diamond in drawHudNav');
+
+        // 6. nav_tracker.decodeLanes decodes both numeric & string AdditionalLaneInfo values cleanly
+        const { decodeLanes } = require(path.join(APP_DIR, 'nav_tracker'));
+        const decLanes = decodeLanes({
+            carPositionLaneIndex: 1,
+            rows: [{
+                uid: 'hov-test',
+                recommendedCarPositionLaneIndex: 1,
+                laneMarkers: ['SOLID', 'SOLID', 'DASHED', 'SOLID'],
+                lanes: [
+                    { directionToFollow: 'NONE', otherDirections: ['STRAIGHT_ON'], isHighlighted: false, additionalLaneInfo: 3 },
+                    { directionToFollow: 'STRAIGHT_ON', otherDirections: [], isHighlighted: true, additionalLaneInfo: 'BUS' },
+                    { directionToFollow: 'RIGHT', otherDirections: [], isHighlighted: true, additionalLaneInfo: 6 },
+                ],
+            }],
+        });
+        assert(decLanes && decLanes.lanes && decLanes.lanes.length === 3, 'decodeLanes must expose decoded lane row');
+        assert.deepStrictEqual(decLanes.lanes.map((l) => l.info), ['HOV', 'BUS', 'TOLL_ETC'],
+            'decodeLanes must decode both numeric (3->HOV, 6->TOLL_ETC) and string (BUS) AdditionalLaneInfo values');
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {
