@@ -133,10 +133,148 @@ function drawLaneArrowPath(cv, path, X, Y, s, W, col, headScale) {
     cv.triangle([[bx, by], [qx - uy * HW, qy + ux * HW], [qx + uy * HW, qy - ux * HW]], col);
 }
 
+const SPECIAL_LANE_BADGES = ['HOV', 'BUS', 'SCOOTER', 'BIKE', 'TOLL_ETC', 'TOLL_CASH', 'TOLL_ETC_CASH'];
+
+function hasSpecialLaneBadge(info) {
+    return Boolean(info && SPECIAL_LANE_BADGES.indexOf(info) >= 0);
+}
+
+function drawHovDiamond(cv, cx, cy, rx, ry, strokeW, col) {
+    const pts = [
+        [cx, cy - ry],
+        [cx + rx, cy],
+        [cx, cy + ry],
+        [cx - rx, cy],
+        [cx, cy - ry],
+    ];
+    if (cv.stroke) {
+        cv.stroke(pts, strokeW, col);
+    } else {
+        cv.polyline(pts, strokeW, col);
+    }
+}
+
+/**
+ * Universal front-view bus pictogram (Vienna Convention Sign 5.14 style — language-neutral
+ * across US, Europe, China, and Russia).
+ */
+function drawBusBadge(cv, cx, cy, s, col) {
+    const bw = Math.max(8, Math.round(18 * s));
+    const bh = Math.max(9, Math.round(20 * s));
+    const x0 = Math.round(cx - bw / 2);
+    const y0 = Math.round(cy - bh / 2);
+    const r = Math.max(1.8, 3.0 * s);
+    const sw = Math.max(1.4, 2.2 * s);
+    cv.strokeRoundRect(x0, y0, bw, bh - Math.max(1, Math.round(2 * s)), r, sw, col);
+    // Windshield divider bar across upper half
+    const glassY = Math.round(y0 + bh * 0.48);
+    cv.fillRect(x0 + 1, glassY, Math.max(2, bw - 2), Math.max(1, Math.round(1.6 * s)), col);
+    // Twin headlights in lower grille band
+    const lampR = Math.max(1.0, 1.5 * s);
+    const lampY = Math.round(y0 + bh * 0.69);
+    cv.circle(x0 + Math.max(2.5, bw * 0.27), lampY, lampR, col);
+    cv.circle(x0 + bw - Math.max(2.5, bw * 0.27), lampY, lampR, col);
+    // Tiny tire stubs under chassis
+    const wheelW = Math.max(2, Math.round(3.0 * s));
+    const wheelH = Math.max(2, Math.round(2.8 * s));
+    const wheelY = y0 + bh - Math.max(1, Math.round(2 * s));
+    cv.fillRect(x0 + Math.max(1, Math.round(2.0 * s)), wheelY, wheelW, wheelH, col);
+    cv.fillRect(x0 + bw - Math.max(1, Math.round(2.0 * s)) - wheelW, wheelY, wheelW, wheelH, col);
+}
+
+/**
+ * Universal minimalist bicycle / two-wheeler pictogram (Europe, China, US, Russia).
+ */
+function drawBikeBadge(cv, cx, cy, s, col) {
+    const wr = Math.max(2.4, 4.4 * s);
+    const dx = Math.max(4.5, 7.6 * s);
+    const wy = cy + Math.max(1.5, 3.2 * s);
+    const sw = Math.max(1.3, 2.0 * s);
+    // Two wheels (drawn as 8-gon rings for crisp Canvas rendering)
+    const wheelRing = (wx) => {
+        const pts = [];
+        for (let k = 0; k <= 8; k++) {
+            const a = (k / 8) * Math.PI * 2;
+            pts.push([wx + Math.cos(a) * wr, wy + Math.sin(a) * wr]);
+        }
+        cv.polyline(pts, sw, col);
+    };
+    wheelRing(cx - dx);
+    wheelRing(cx + dx);
+    // Compact frame + handlebar
+    const topY = cy - Math.max(3.0, 5.2 * s);
+    cv.line(cx - dx, wy, cx - dx * 0.25, topY + 1.5 * s, sw, col);
+    cv.line(cx - dx * 0.25, topY + 1.5 * s, cx + dx * 0.55, topY + 1.5 * s, sw, col);
+    cv.line(cx + dx * 0.55, topY + 1.5 * s, cx + dx, wy, sw, col);
+    cv.line(cx + dx * 0.45, topY - 1.2 * s, cx + dx * 0.85, topY - 1.2 * s, sw, col);
+}
+
+/**
+ * Currency-neutral toll lane pictograms:
+ *   - TOLL_ETC: wireless transponder arc wave over lane bar (China ETC / US FasTrak / EU Telepass)
+ *   - TOLL_CASH: coin / toll-gate circle (no $ sign so EU/CN/RU drivers see a neutral symbol)
+ *   - TOLL_ETC_CASH: coin + wireless arc combined
+ */
+function drawTollBadge(cv, kind, cx, cy, s, col) {
+    const sw = Math.max(1.4, 2.2 * s);
+    const drawWave = (wy, r) => {
+        const pts = [];
+        for (let k = 0; k <= 6; k++) {
+            const a = -Math.PI * 0.78 + (k / 6) * Math.PI * 0.56;
+            pts.push([cx + Math.cos(a) * r, wy + Math.sin(a) * r]);
+        }
+        cv.polyline(pts, sw, col);
+    };
+    if (kind === 'TOLL_ETC') {
+        const baseY = cy + Math.max(3.5, 6.5 * s);
+        drawWave(baseY, Math.max(4.5, 7.5 * s));
+        drawWave(baseY, Math.max(7.5, 12.5 * s));
+        cv.circle(cx, baseY - Math.max(1.2, 2.2 * s), Math.max(1.4, 2.2 * s), col);
+        return;
+    }
+    const cr = kind === 'TOLL_ETC_CASH' ? Math.max(3.3, 5.6 * s) : Math.max(3.6, 6.2 * s);
+    const coinY = kind === 'TOLL_ETC_CASH' ? (cy + Math.max(3.0, 5.0 * s)) : cy;
+    const pts = [];
+    for (let k = 0; k <= 10; k++) {
+        const a = (k / 10) * Math.PI * 2;
+        pts.push([cx + Math.cos(a) * cr, coinY + Math.sin(a) * cr]);
+    }
+    cv.polyline(pts, sw, col);
+    // Vertical coin slot bar (currency-neutral)
+    cv.line(cx, coinY - cr * 0.48, cx, coinY + cr * 0.48, Math.max(1.3, 2.0 * s), col);
+    if (kind === 'TOLL_ETC_CASH') {
+        drawWave(coinY - cr * 0.48, Math.max(4.8, 7.6 * s));
+    }
+}
+
+function drawSpecialLaneBadge(cv, info, cx, cy, s, col, compact) {
+    if (!hasSpecialLaneBadge(info)) return;
+    if (info === 'HOV') {
+        const k = compact ? 0.84 : 1.0;
+        const rx = Math.max(3.2, 9.6 * s * k);
+        const ry = Math.max(4.8, 14.4 * s * k);
+        const sw = Math.max(1.6, 3.2 * s * (compact ? 0.92 : 1.0));
+        drawHovDiamond(cv, cx, cy, rx, ry, sw, col);
+        return;
+    }
+    const bs = s * (compact ? 0.86 : 1.0);
+    if (info === 'BUS') {
+        drawBusBadge(cv, cx, cy, bs, col);
+    } else if (info === 'BIKE' || info === 'SCOOTER') {
+        drawBikeBadge(cv, cx, cy, bs, col);
+    } else {
+        drawTollBadge(cv, info, cx, cy, bs, col);
+    }
+}
+
 /**
  * Bold, full-height BMW-style HUD lane arrow renderer:
  *   - Thicker strokes (`W = 12.8 * s`) so straight & turning lanes stay crisp on windshield glass
  *   - Full-height turning stems (`y = +35 -> -15`) on standalone turn lanes and elevated branches on combo lanes
+ *   - Special lanes (HOV diamond, Bus, Toll, Bike/Scooter):
+ *       * Straight-only lanes use a shorter upper arrow with the badge cleanly centered below
+ *       * One-sided 90° / 45° turn & combo lanes tuck the badge cleanly on the turning side beside the stem & below the turn arm
+ *       * Hard turns / U-turns / two-sided combos place a compact badge centered directly below a lifted arrow
  */
 function drawBoldLaneArrows(cv, lane, cx, cy, cellW, cellH, col, dim) {
     const s = Math.min(cellH / 78, cellW / 60);
@@ -149,24 +287,116 @@ function drawBoldLaneArrows(cv, lane, cx, cy, cellW, cellH, col, dim) {
     const follows = lane.follows || (lane.follow && lane.follow !== 'NONE' ? [lane.follow] : []);
     const others = Array.isArray(lane.others) ? lane.others : [];
     const blocked = lane.info === 'BLOCKED';
+    const hasBadge = hasSpecialLaneBadge(lane.info);
     const allDirs = others.concat(follows);
+    const hasArrows = allDirs.some((d) => d && d !== 'NONE' && LANE_TURN_DIRECTIONS.indexOf(d) >= 0);
+
+    if (hasBadge && !hasArrows) {
+        const bCol = lane.hi && !blocked ? col : dim;
+        if (lane.info === 'HOV') {
+            drawHovDiamond(cv, cx, cy, Math.max(3.8, 11.2 * s), Math.max(5.6, 17.0 * s), Math.max(1.8, 3.8 * s), bCol);
+        } else {
+            drawSpecialLaneBadge(cv, lane.info, cx, cy, s * 1.16, bCol, false);
+        }
+        return;
+    }
+
     const hasStraight = allDirs.some((d) => d === 'STRAIGHT_ON');
     const hasLeft = allDirs.some((d) => /LEFT/.test(String(d || '')));
     const hasRight = allDirs.some((d) => /RIGHT/.test(String(d || '')));
-    // Shift shared stem slightly away from a one-sided combo turn so the turn arm is bold & unmistakable
-    const stemX = hasStraight ? (hasRight && !hasLeft ? -7 : (hasLeft && !hasRight ? 7 : 0)) : 0;
+    const hasHardOrU = allDirs.some((d) => /HARD|SHARP|UTURN|U_TURN/.test(String(d || '')));
+    const oneSideTurn = (hasLeft !== hasRight) && !hasHardOrU;
+    const turnMir = hasRight ? 1 : -1;
+
+    // Choose special-lane badge placement:
+    //   - 'below_short': straight-only lane -> much shorter upper arrow (y=-37..-2), badge centered below (y=+21)
+    //   - 'tuck_side':   90°/45° one-sided turn or combo -> badge tucked on turning side beside stem & below turn arm
+    //   - 'below_turn':  hard turn / U-turn / split two-sided turn -> compact lifted arrow, badge centered below (y=+23)
+    let badgeMode = 'none';
+    if (hasBadge) {
+        if (hasStraight && !hasLeft && !hasRight) {
+            badgeMode = 'below_short';
+        } else if (oneSideTurn) {
+            badgeMode = 'tuck_side';
+        } else {
+            badgeMode = 'below_turn';
+        }
+    }
+
+    // Shift shared stem away from a one-sided combo turn (or away from a tucked side badge)
+    let stemX = hasStraight ? (hasRight && !hasLeft ? -7 : (hasLeft && !hasRight ? 7 : 0)) : 0;
+    if (badgeMode === 'tuck_side' && hasStraight) {
+        stemX = -9 * turnMir;
+    }
 
     const one = (d, c) => {
         if (!d || d === 'NONE' || LANE_TURN_DIRECTIONS.indexOf(d) < 0) return;
-        const g = laneGlyphSpec(d, hasStraight, stemX);
+        let g = laneGlyphSpec(d, hasStraight, stemX);
+        let arrowW = W * (g.widthScale || 1);
+        let arrowHead = g.head || 1;
+        let yScale = 1;
+        let yShift = 0;
+
+        if (badgeMode === 'below_short' && d === 'STRAIGHT_ON') {
+            // Much shorter straight arrow in upper half leaving clean open space below for badge
+            g = { path: [[0, -1], [0, -37]], mir: 1, head: 0.88, round: 0 };
+            arrowW = W * 0.90;
+            arrowHead = g.head;
+        } else if (badgeMode === 'tuck_side') {
+            const deg = laneTurnDeg(d);
+            if (!hasStraight) {
+                // Push stem slightly opposite the turn side so the tucked badge has a generous pocket below the turn arm
+                if (deg === 90) {
+                    g = { path: [[-13, 35], [-13, -17], [24, -17]], mir: g.mir, head: 0.90, round: 8 };
+                } else if (deg === 45) {
+                    g = { path: [[-11, 35], [-11, -7], [23, -34]], mir: g.mir, head: 0.90, round: 8 };
+                }
+                arrowW = W * 0.90;
+                arrowHead = g.head;
+            } else if (deg === 90) {
+                // Raise combo horizontal arm slightly so badge sits comfortably underneath it
+                const localSx = stemX * g.mir;
+                g = { path: [[localSx, 35], [localSx, -6], [26, -6]], mir: g.mir, head: 0.78, round: 6 };
+                arrowW = W * 0.88;
+                arrowHead = g.head;
+            } else if (deg === 45) {
+                const localSx = stemX * g.mir;
+                g = { path: [[localSx, 35], [localSx, -2], [25, -26]], mir: g.mir, head: 0.80, round: 6 };
+                arrowW = W * 0.88;
+                arrowHead = g.head;
+            } else if (deg === 0) {
+                arrowW = W * 0.88;
+            }
+        } else if (badgeMode === 'below_turn') {
+            // Compress & lift hard/U-turn/two-sided arrows into upper 62% so badge sits cleanly below
+            yScale = 0.62;
+            yShift = -13;
+            arrowW = W * 0.84;
+            arrowHead = (g.head || 1) * 0.84;
+        }
+
         const X = (p) => cx + p[0] * g.mir * s;
-        const Y = (p) => cy + p[1] * s;
-        const pts = g.round ? roundLanePath(g.path, g.round, 15 * (g.head || 1)) : g.path;
-        drawLaneArrowPath(cv, pts, X, Y, s, W * (g.widthScale || 1), c, g.head || 1);
+        const Y = (p) => cy + (p[1] * yScale + yShift) * s;
+        const pts = g.round ? roundLanePath(g.path, g.round, 15 * arrowHead) : g.path;
+        drawLaneArrowPath(cv, pts, X, Y, s, arrowW, c, arrowHead);
     };
 
     others.forEach((d) => one(d, dim));
     follows.forEach((d) => one(d, lane.hi && !blocked ? col : dim));
+
+    if (hasBadge && !blocked) {
+        const bCol = lane.hi ? col : dim;
+        if (badgeMode === 'below_short') {
+            drawSpecialLaneBadge(cv, lane.info, cx, cy + 21 * s, s, bCol, false);
+        } else if (badgeMode === 'tuck_side') {
+            const bx = cx + 11.5 * turnMir * s;
+            const by = cy + (hasStraight ? 20 : 17.5) * s;
+            drawSpecialLaneBadge(cv, lane.info, bx, by, s, bCol, true);
+        } else if (badgeMode === 'below_turn') {
+            drawSpecialLaneBadge(cv, lane.info, cx, cy + 23.5 * s, s, bCol, true);
+        }
+    }
+
     if (blocked) {
         const r = 13 * s;
         const xw = Math.max(2.4, 4.4 * s);
@@ -221,13 +451,6 @@ function wrapAscii(cv, s, size, w, opts, lines) {
 function scaleAlpha(rgba, a) {
     const k = Math.max(0, Math.min(1, a));
     return [rgba[0], rgba[1], rgba[2], Math.round((rgba[3] !== undefined ? rgba[3] : 255) * k)];
-}
-
-function drawHovDiamond(cv, cx, cy, s, col) {
-    const rx = Math.max(3.5, 11 * s);
-    const ry = Math.max(5, 16 * s);
-    const pts = [[cx, cy - ry], [cx + rx, cy], [cx, cy + ry], [cx - rx, cy], [cx, cy - ry]];
-    cv.polyline(pts, Math.max(2.0, 4.2 * s), col);
 }
 
 function windowLanes(L) {
@@ -330,16 +553,10 @@ function drawLaneRow(cv, L, cx, cy, col, dim, accent, opts) {
         }
     }
 
-    const hovS = Math.min(h / 78, w / 60);
     for (let i = 0; i < n; i++) {
         const ln = win.lanes[i];
         const lcx = x + (i + 0.5) * w;
-        const hasArrows = Boolean((ln.follows && ln.follows.length) || (ln.others && ln.others.length));
-        if (ln.info === 'HOV' && !hasArrows) {
-            drawHovDiamond(cv, lcx, cy, hovS, ln.hi ? cCol : cDim);
-        } else {
-            drawBoldLaneArrows(cv, ln, lcx, cy, w, h, cCol, cDim);
-        }
+        drawBoldLaneArrows(cv, ln, lcx, cy, w, h, cCol, cDim);
     }
 
     // Stock BMW ego-lane indicator: solid blue upward chevron beneath the lane currently occupied by the vehicle
@@ -1613,6 +1830,8 @@ module.exports = {
     drawRoadShield,
     measureRoadShield,
     drawHudNav,
+    drawBoldLaneArrows,
+    hasSpecialLaneBadge,
     windowLanes,
     hudRoadKey,
     hudNavKey,
