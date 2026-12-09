@@ -209,42 +209,91 @@ function drawBikeBadge(cv, cx, cy, s, col) {
     cv.line(cx + dx * 0.45, topY - 1.2 * s, cx + dx * 0.85, topY - 1.2 * s, sw, col);
 }
 
+function clearCircleAlpha(cv, cx, cy, r) {
+    const x0 = Math.max(0, Math.floor(cx - r - 1));
+    const x1 = Math.min(cv.w - 1, Math.ceil(cx + r + 1));
+    const y0 = Math.max(0, Math.floor(cy - r - 1));
+    const y1 = Math.min(cv.h - 1, Math.ceil(cy + r + 1));
+    const r2 = r * r;
+    for (let y = y0; y <= y1; y++) {
+        for (let x = x0; x <= x1; x++) {
+            const dx = x + 0.5 - cx;
+            const dy = y + 0.5 - cy;
+            if (dx * dx + dy * dy <= r2) {
+                const o = (y * cv.w + x) * 4;
+                cv.d[o] = 0;
+                cv.d[o + 1] = 0;
+                cv.d[o + 2] = 0;
+                cv.d[o + 3] = 0;
+            }
+        }
+    }
+}
+
 /**
- * Currency-neutral toll lane pictograms:
- *   - TOLL_ETC: wireless transponder arc wave over lane bar (China ETC / US FasTrak / EU Telepass)
- *   - TOLL_CASH: coin / toll-gate circle (no $ sign so EU/CN/RU drivers see a neutral symbol)
- *   - TOLL_ETC_CASH: coin + wireless arc combined
+ * Currency-neutral toll lane pictograms built around a raised toll-gate boom barrier:
+ *   - TOLL_ETC: toll booth post + raised barrier arm with downward transponder waves (inverted Wi-Fi)
+ *   - TOLL_CASH: toll booth post + raised barrier arm with paper banknote and overlapping coin
+ *   - TOLL_ETC_CASH: toll booth post + raised barrier arm with downward wave above banknote + coin
  */
 function drawTollBadge(cv, kind, cx, cy, s, col) {
-    const sw = Math.max(1.4, 2.2 * s);
-    const drawWave = (wy, r) => {
+    const sw = Math.max(1.35, 2.05 * s);
+    const drawDownWave = (wx, wy, r, w) => {
         const pts = [];
-        for (let k = 0; k <= 6; k++) {
-            const a = -Math.PI * 0.78 + (k / 6) * Math.PI * 0.56;
-            pts.push([cx + Math.cos(a) * r, wy + Math.sin(a) * r]);
+        for (let k = 0; k <= 8; k++) {
+            const a = Math.PI * 0.23 + (k / 8) * Math.PI * 0.54;
+            pts.push([wx + Math.cos(a) * r, wy + Math.sin(a) * r]);
         }
-        cv.polyline(pts, sw, col);
+        cv.polyline(pts, w, col);
     };
+    const drawCashBillCoin = (bxCenter, byCenter, bs) => {
+        const bsw = Math.max(1.25, 1.95 * bs);
+        const bw = Math.max(8, Math.round(16.5 * bs));
+        const bh = Math.max(5, Math.round(10.5 * bs));
+        const bx = Math.round(bxCenter - bw * 0.62);
+        const by = Math.round(byCenter - bh * 0.62);
+        // Paper banknote outline + center denomination medallion
+        cv.strokeRoundRect(bx, by, bw, bh, Math.max(1, 1.5 * bs), bsw, col);
+        cv.circle(bx + bw * 0.44, by + bh * 0.50, Math.max(1.2, 2.0 * bs), col);
+        // Overlapping round coin at bottom-right with transparent knockout ring
+        const cr = Math.max(2.6, 4.4 * bs);
+        const coinX = bxCenter + 6.8 * bs;
+        const coinY = byCenter + 3.5 * bs;
+        clearCircleAlpha(cv, coinX, coinY, cr + Math.max(1.0, 1.5 * bs));
+        cv.circle(coinX, coinY, cr, col);
+        clearCircleAlpha(cv, coinX, coinY, Math.max(0.85, cr * 0.38));
+    };
+
+    // Shared toll gate: left booth pedestal + raised diagonal boom barrier arm across top
+    const px = cx - 11.2 * s;
+    const armY0 = cy - 4.4 * s;
+    const armY1 = cy - 12.2 * s;
+    const armX1 = cx + 11.8 * s;
+    const postW = Math.max(2.6, Math.round(4.2 * s));
+    const postH = Math.max(6, Math.round(15.5 * s));
+    cv.fillRect(Math.round(px - postW / 2), Math.round(armY0 - 1.2 * s), postW, postH, col);
+    cv.line(px + 0.6 * s, armY0, armX1, armY1, Math.max(1.7, 2.7 * s), col);
+    cv.circle(px + 0.2 * s, armY0, Math.max(1.4, 2.1 * s), col);
+
     if (kind === 'TOLL_ETC') {
-        const baseY = cy + Math.max(3.5, 6.5 * s);
-        drawWave(baseY, Math.max(4.5, 7.5 * s));
-        drawWave(baseY, Math.max(7.5, 12.5 * s));
-        cv.circle(cx, baseY - Math.max(1.2, 2.2 * s), Math.max(1.4, 2.2 * s), col);
+        // Downward-beaming transponder waves (inverted Wi-Fi) under the raised barrier arm
+        const ex = cx + 2.8 * s;
+        const ey = cy - 5.2 * s;
+        cv.circle(ex, ey + 1.2 * s, Math.max(1.3, 2.0 * s), col);
+        drawDownWave(ex, ey, Math.max(4.4, 6.8 * s), sw);
+        drawDownWave(ex, ey, Math.max(7.6, 11.8 * s), sw);
         return;
     }
-    const cr = kind === 'TOLL_ETC_CASH' ? Math.max(3.3, 5.6 * s) : Math.max(3.6, 6.2 * s);
-    const coinY = kind === 'TOLL_ETC_CASH' ? (cy + Math.max(3.0, 5.0 * s)) : cy;
-    const pts = [];
-    for (let k = 0; k <= 10; k++) {
-        const a = (k / 10) * Math.PI * 2;
-        pts.push([cx + Math.cos(a) * cr, coinY + Math.sin(a) * cr]);
+    if (kind === 'TOLL_CASH') {
+        drawCashBillCoin(cx + 3.2 * s, cy + 3.8 * s, s * 0.86);
+        return;
     }
-    cv.polyline(pts, sw, col);
-    // Vertical coin slot bar (currency-neutral)
-    cv.line(cx, coinY - cr * 0.48, cx, coinY + cr * 0.48, Math.max(1.3, 2.0 * s), col);
-    if (kind === 'TOLL_ETC_CASH') {
-        drawWave(coinY - cr * 0.48, Math.max(4.8, 7.6 * s));
-    }
+    // TOLL_ETC_CASH: downward transponder wave under the raised arm + paper bill & coin below
+    const ex = cx + 4.2 * s;
+    const ey = cy - 7.3 * s;
+    cv.circle(ex, ey + 0.8 * s, Math.max(1.0, 1.45 * s), col);
+    drawDownWave(ex, ey, Math.max(3.8, 5.9 * s), Math.max(1.2, 1.7 * s));
+    drawCashBillCoin(cx + 3.2 * s, cy + 5.7 * s, s * 0.72);
 }
 
 function drawSpecialLaneBadge(cv, info, cx, cy, s, col, compact) {
