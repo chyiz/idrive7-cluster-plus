@@ -100,7 +100,8 @@
     },
     "de.bmw.infrastructure.VehicleCondition": {
       "_optional": "pause UDS polling when car is locked & asleep",
-      "VehicleCondition": "s"
+      "VehicleCondition": "s",
+      "vehicleConditionNoCrc": "s"
     },
     "de.bmw.infotainment.navigation.guiding.Guidance": {
       "_optional": "read BMW navigation route state, turns, lanes, traffic & intersection state for HUD navigation",
