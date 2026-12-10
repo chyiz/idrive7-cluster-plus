@@ -976,7 +976,7 @@ function inBox(x, y, box) {
             'de.bmw.infrastructure.analytics.BasicDataSet': ['basicDataSet'],
             'de.bmw.infrastructure.EnvironmentalInformation': ['ExteriorTemperature'],
             'de.bmw.infotainment.lsc.LSCDataSink': ['statusHighVoltageStorage'],
-            'de.bmw.infrastructure.VehicleCondition': ['VehicleCondition'],
+            'de.bmw.infrastructure.VehicleCondition': ['VehicleCondition', 'vehicleConditionNoCrc'],
             'de.bmw.body.Light': ['IndicatorSteeringColumn', 'IndicatorSteeringColumnComplete', 'StatusFunctionsIndicators'],
             'de.bmw.dass.GapVehicleAhead': ['GapVehicleDrivingAhead', 'DataFrontVehicle', 'DataFrontVehicleExtended'],
         };
@@ -4374,7 +4374,7 @@ function inBox(x, y, box) {
         checkClear('Performance ICE At-The-Limit');
     });
 
-    await test('MGU Store on-unit build contract (mgu-repo.json, scripts/mgu_build.py, vendor/deps.lock.json sync & Node 8 kit guard)', () => {
+    await test('MGU Store on-unit build contract (mgu-repo.json, scripts/mgu_build.py, vendor/deps.lock.json sync & Node 8 kit guard)', async () => {
         const crypto = require('crypto');
         const cp = require('child_process');
         const sha256 = (fp) => crypto.createHash('sha256').update(fs.readFileSync(fp)).digest('hex');
@@ -4431,18 +4431,62 @@ function inBox(x, y, box) {
                 'vendor/deps.lock.json npm file hash mismatch for ' + relMod);
         });
 
-        // 3. Node 8.16.2 regex guard on packaged kit/*.js (no ES2018 \p{...} Unicode property escapes)
+        // 3. Node 8.16.2 compatibility guard across packaged kit/*.js, vendorFiles, oapgen, and extract_sdk.js
+        const node8Files = [];
         const kitStage = path.join(ROOT, 'dist', 'cluster_metrics', 'source', 'javascript', 'kit');
         if (fs.existsSync(kitStage)) {
+            assert(!fs.existsSync(path.join(kitStage, 'locales')), 'external English build must not bundle raw kit/locales catalogs');
             fs.readdirSync(kitStage).filter((f) => f.endsWith('.js')).forEach((f) => {
-                const lines = fs.readFileSync(path.join(kitStage, f), 'utf8').split('\n');
-                lines.forEach((line, idx) => {
-                    const s = line.trim();
-                    if (s.startsWith('//') || s.startsWith('*')) return;
-                    const code = line.split('//')[0];
-                    assert(!/\\[pP]\{/.test(code), 'kit/' + f + ':' + (idx + 1) + ' uses Node 10+ Unicode property escape');
-                });
+                node8Files.push(['kit/' + f, path.join(kitStage, f)]);
             });
+        }
+        Object.keys(VENDOR_FILES).forEach((k) => node8Files.push([k, VENDOR_FILES[k]]));
+        node8Files.push(['oapgen/gen.js', path.join(VENDOR, 'kit', 'tools', 'oapgen', 'gen.js')]);
+        node8Files.push(['extract_sdk.js', path.join(VENDOR, 'kit', 'tools', 'extract_sdk.js')]);
+        node8Files.forEach((pair) => {
+            const label = pair[0], fp = pair[1];
+            const src = fs.readFileSync(fp, 'utf8');
+            new vm.Script(src, { filename: label });
+            const codeNoComments = src.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/\/\/.*$/gm, ' ');
+            assert(!/\\[pP]\{/.test(codeNoComments), label + ' uses Node 10+ RegExp Unicode property escape');
+            assert(!/\(\?<(?![=!])[A-Za-z_$]/.test(codeNoComments), label + ' uses Node 10+ RegExp named capture group');
+            assert(!/\bcatch\s*\{/.test(codeNoComments), label + ' uses Node 10.3+ optional catch binding');
+            const stripped = stripCommentsAndStrings(src);
+            assert(!/\?\.(?!\d)/.test(stripped), label + ' uses forbidden optional chaining ?.');
+            assert(!/\?\?/.test(stripped), label + ' uses forbidden nullish coalescing ??');
+            assert(!/\.finally\s*\(/.test(stripped), label + ' uses Node 10+ Promise.prototype.finally');
+            assert(!/Object\.fromEntries\b/.test(stripped), label + ' uses Node 12+ Object.fromEntries');
+            assert(!/\.(?:flat|flatMap)\s*\(/.test(stripped), label + ' uses Node 11+ Array.flat/flatMap');
+            assert(!/mkdirSync\s*\([^;\n]*recursive/.test(stripped), label + ' uses Node 10.12+ mkdirSync recursive');
+            assert(!/\bfs\.(?:rmSync|promises)\b/.test(stripped), label + ' uses Node 10+/14+ fs.rmSync/promises');
+        });
+
+        // 4. ReadOnlyDiag sleep-guard & vehicleConditionNoCrc lock/wake check
+        const { ReadOnlyDiag } = require(path.join(KIT_RT, 'readonly-diag'));
+        const watches = {};
+        const roSig = {
+            calls: 0,
+            proxy: async () => ({}),
+            on: async () => {},
+            onAvailable: async (_p, fn) => fn(true),
+            call: async () => { roSig.calls++; return 'NO_ERROR'; },
+            watch: async (iface, inst, handlers) => { watches[iface + '@' + inst] = handlers; return { shutdown() {} }; },
+        };
+        const roLog = { info() {}, warn() {}, error() {} };
+        const realNow = Date.now;
+        let fakeNow = realNow();
+        Date.now = () => fakeNow;
+        try {
+            const ro = await new ReadOnlyDiag(roSig, roLog, { gapMs: 1, silentAfter: 3 }).init();
+            watches['de.bmw.infrastructure.VehicleCondition@1'].vehicleConditionNoCrc({ statusConditionVehicle: 'STANDFUNKTIONEN_KUNDE_NICHT_IM_FZG' });
+            fakeNow += 61000;
+            assert.strictEqual(ro.parked, true, 'ReadOnlyDiag.parked must activate after 60s on vehicleConditionNoCrc');
+            for (let i = 0; i < 5; i++) await ro.read(0x07, 0x4304, 10);
+            assert.strictEqual(ro.stats.sent, 0, 'sleep-guard holds must not increment ReadOnlyDiag stats.sent');
+            assert.strictEqual(ro.stats.missed, 0, 'sleep-guard holds must not increment ReadOnlyDiag stats.missed');
+            assert.strictEqual(ro.silent(0x07), false, 'sleep-guard holds must never mark healthy ECUs silent');
+        } finally {
+            Date.now = realNow;
         }
     });
 
