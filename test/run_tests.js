@@ -5596,6 +5596,68 @@ function inBox(x, y, box) {
             'decodeLanes must decode both numeric (3->HOV, 6->TOLL_ETC) and string (BUS) AdditionalLaneInfo values');
     });
 
+    await test('SignalHub watches vehicleConditionNoCrc and pauses eDrive wanted IPC & UDS timers while sleep guard is parked', async () => {
+        const tmpWanted = path.join(os.tmpdir(), 'cm-sleep-wanted-' + process.pid + '.json');
+        try { fs.unlinkSync(tmpWanted); } catch (e) { /* ignore */ }
+        const watched = {};
+        let wokeCount = 0;
+        const fakeDiag = {
+            available: true,
+            busy: 0,
+            parked: false,
+            stats: { sent: 0, replies: 0, missed: 0, blocked: 0 },
+            silent: () => false,
+            wake: () => { wokeCount++; },
+            cancel: () => {},
+            async physical() { fakeDiag.stats.sent++; return null; },
+        };
+        const hub = new SignalHub({
+            log: { info() {}, warn() {}, error() {} },
+            spec: JSON.parse(fs.readFileSync(path.join(APP_DIR, 'app.json'), 'utf8')),
+            settings: { values: { demo: 'off', vehicle: 'auto' }, get: (k) => (k === 'demo' ? 'off' : (k === 'enabled' ? true : 'auto')) },
+            signals: {
+                watch: async (iface, _inst, handlers) => { watched[iface] = handlers; return { shutdown() {} }; },
+            },
+        }, {
+            diagLink: fakeDiag,
+            ipcDir: path.join(os.tmpdir(), 'nonexistent-ipc-sleep-' + process.pid),
+            edriveWantedPath: tmpWanted,
+        });
+        try {
+            hub.start();
+            const vc = watched['de.bmw.infrastructure.VehicleCondition'];
+            assert(vc && typeof vc.VehicleCondition === 'function' && typeof vc.vehicleConditionNoCrc === 'function',
+                'SignalHub must watch both VehicleCondition and vehicleConditionNoCrc');
+            try { fs.unlinkSync(tmpWanted); } catch (e) { /* ignore */ }
+
+            // Lock via vehicleConditionNoCrc alone -> carLocked=true, no wanted file written
+            vc.vehicleConditionNoCrc({ statusConditionVehicle: 'STANDFUNKTIONEN_KUNDE_NICHT_IM_FZG' });
+            assert.strictEqual(hub.live.carLocked, true, 'STANDFUNKTIONEN_KUNDE_NICHT_IM_FZG on vehicleConditionNoCrc must set carLocked=true');
+            hub._lastWantedWrite = 0;
+            hub._scanIpc();
+            assert(!fs.existsSync(tmpWanted), 'must not write /tmp/mgu-edrive-wanted.json while carLocked');
+
+            // Unlock via vehicleConditionNoCrc (WOHNEN), but ReadOnlyDiag.parked=true (head unit screen off) -> still suppressed
+            const wokeBefore = wokeCount;
+            fakeDiag.parked = true;
+            vc.vehicleConditionNoCrc({ statusConditionVehicle: 'WOHNEN' });
+            assert.strictEqual(hub.live.carLocked, false, 'WOHNEN on vehicleConditionNoCrc must clear carLocked');
+            assert(wokeCount > wokeBefore, 'unlocking via vehicleConditionNoCrc must wake UDS');
+            hub._lastWantedWrite = 0;
+            hub._scanIpc();
+            assert(!fs.existsSync(tmpWanted), 'must not write /tmp/mgu-edrive-wanted.json while ReadOnlyDiag.parked is true');
+
+            // Sleep guard lifts -> wanted file resumes
+            fakeDiag.parked = false;
+            hub._lastWantedWrite = 0;
+            hub._scanIpc();
+            assert(fs.existsSync(tmpWanted), 'must resume writing /tmp/mgu-edrive-wanted.json once car and head unit are awake');
+        } finally {
+            hub.stop();
+            try { fs.unlinkSync(tmpWanted); } catch (e) { /* ignore */ }
+        }
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {

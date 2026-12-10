@@ -2472,22 +2472,24 @@ class SignalHub {
             },
         });
 
+        const onVehicleCondition = (v) => {
+            const rawCond = v && v.statusConditionVehicle;
+            if (typeof rawCond === 'number') {
+                const locked = rawCond <= 3;
+                const wasLocked = Boolean(this.live.carLocked);
+                this.live.carLocked = locked;
+                if (wasLocked && !locked) this.wakeUds();
+            } else if (typeof rawCond === 'string') {
+                const u = rawCond.toUpperCase();
+                const locked = /PARK|SLEEP|STANDBY|KUNDE_NICHT_IM_FZG|WOHNEN_AUS|PAD_OFF/.test(u) && !/FAHREN|DRIV|PRUEFEN|WOHNEN$|PAD_ON/.test(u);
+                const wasLocked = Boolean(this.live.carLocked);
+                this.live.carLocked = locked;
+                if (wasLocked && !locked) this.wakeUds();
+            }
+        };
         watch('de.bmw.infrastructure.VehicleCondition', {
-            VehicleCondition: (v) => {
-                const rawCond = v && v.statusConditionVehicle;
-                if (typeof rawCond === 'number') {
-                    const locked = rawCond <= 3;
-                    const wasLocked = Boolean(this.live.carLocked);
-                    this.live.carLocked = locked;
-                    if (wasLocked && !locked) this.wakeUds();
-                } else if (typeof rawCond === 'string') {
-                    const u = rawCond.toUpperCase();
-                    const locked = /PARK|SLEEP|STANDBY|WOHNEN_AUS|PAD_OFF/.test(u) && !/FAHREN|DRIV|PAD_ON/.test(u);
-                    const wasLocked = Boolean(this.live.carLocked);
-                    this.live.carLocked = locked;
-                    if (wasLocked && !locked) this.wakeUds();
-                }
-            },
+            VehicleCondition: onVehicleCondition,
+            vehicleConditionNoCrc: onVehicleCondition,
         });
 
         watch('de.bmw.infrastructure.analytics.BasicDataSet', {
@@ -3373,7 +3375,8 @@ class SignalHub {
         // Cooperatively signal eDrive (/tmp/mgu-edrive-wanted.json) so if eDrive is installed & running,
         // it shares live HV kW & SoC into /dev/shm/cluster-info instead of both apps competing over UDS.
         const enabled = !this.ctx.settings || this.ctx.settings.get('enabled') !== false;
-        if (enabled && !this.live.carLocked && !this.opts.noDiag && now - this._lastWantedWrite >= 1500) {
+        const udsParked = Boolean(this.live.carLocked || (this.diag && this.diag.parked));
+        if (enabled && !udsParked && !this.opts.noDiag && now - this._lastWantedWrite >= 1500) {
             this._lastWantedWrite = now;
             try {
                 fs.writeFileSync(this.edriveWantedPath, JSON.stringify({ t: now, power: true, soc: true }));
@@ -3698,6 +3701,7 @@ class SignalHub {
         }
 
         const isEnabled = () => !this.ctx.settings || this.ctx.settings.get('enabled') !== false;
+        const isSleeping = () => Boolean(this.live.carLocked || link.parked);
         let dscBusy = false;
 
         // Dedicated real-time DSC 0x29 hydraulic caliper pressure loop (260 ms, ~3.8 Hz):
@@ -3705,7 +3709,7 @@ class SignalHub {
         // braking on G30!). Polls DSC 0xDBE5/0xDB29 directly whenever not in Park and foot is off throttle (< 4%),
         // matching the exact responsive caliper pressure seen during the 30s Brake Probe, with zero UDS traffic while on gas!
         const dscTimer = setInterval(() => {
-            if (this.stopped || !isEnabled() || !this._demand.brakeUds || this.isDemoActive() || this.live.carLocked) return;
+            if (this.stopped || !isEnabled() || !this._demand.brakeUds || this.isDemoActive() || isSleeping()) return;
             if (this.probe.untilMs > Date.now()) return;
             const stg = this.live.stage || null;
             if (stg === 'P') {
@@ -3735,7 +3739,7 @@ class SignalHub {
         let fastTick = 0;
         let lastFastFuelMs = 0;
         const fastTimer = setInterval(async () => {
-            if (this.stopped || !isEnabled() || this.isDemoActive() || this.live.carLocked) return;
+            if (this.stopped || !isEnabled() || this.isDemoActive() || isSleeping()) return;
             if (fastBusy) return;
             fastTick++;
             const wantSmeFast = this._demand.hvUds && !(this.ipc.active && typeof this.ipc.kw === 'number') && !checkSmeSilence();
@@ -3767,7 +3771,7 @@ class SignalHub {
         let dmeWasRunning = false;
         let dmeFuelCalibReads = 0;
         const slowTimer = setInterval(async () => {
-            if (this.stopped || slowBusy || !isEnabled() || this.isDemoActive() || this.live.carLocked) return;
+            if (this.stopped || slowBusy || !isEnabled() || this.isDemoActive() || isSleeping()) return;
             slowBusy = true;
             slowTick++;
             try {
