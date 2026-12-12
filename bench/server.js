@@ -15,7 +15,7 @@ const path = require('path');
 const { execFileSync, fork } = require('child_process');
 
 const ROOT_DIR = path.resolve(__dirname, '..');
-const BUILD_SCRIPT = path.join(ROOT_DIR, 'vendor', 'cauliflowermossgrape-idrive7-apps', 'kit', 'tools', 'build.py');
+const BUILD_SCRIPT = path.join(ROOT_DIR, 'scripts', 'mgu_build.py');
 const visible = require(path.join(ROOT_DIR, 'shared', 'visible'));
 
 const APP_ID = 'cluster_metrics';
