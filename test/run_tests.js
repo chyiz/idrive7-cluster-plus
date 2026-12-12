@@ -6230,6 +6230,155 @@ function inBox(x, y, box) {
         assert(neutralBarPx >= 200, 'paused progress bar must render neutral cool-silver fill (got ' + neutralBarPx + ')');
     });
 
+    await test('HUD traffic segments survive >30s RTTI gaps, 2nd-half route ccp, single-span jams & fallback time in traffic', () => {
+        const {
+            HudAlertTracker,
+            decodeTrafficLine,
+            matchTrafficLineDetails,
+            decodeTrafficPopupArgs,
+            decodeNaviDelaySec,
+        } = require(path.join(APP_DIR, 'hud_alert_tracker'));
+        const { NavTracker } = require(path.join(APP_DIR, 'nav_tracker'));
+        const { measureHudTrafficPillHeight } = require(path.join(APP_DIR, 'hud_nav_renderer'));
+
+        // 1. decodeNaviDelaySec handles 30..59s (1 min), wrapped {value}, and rejects 0xFFFFFF/0xFFFD sentinels
+        assert.strictEqual(decodeNaviDelaySec(45), 45);
+        assert.strictEqual(decodeNaviDelaySec({ value: 240 }), 240);
+        assert.strictEqual(decodeNaviDelaySec(16777215), 0);
+        assert.strictEqual(decodeNaviDelaySec(65533), 0);
+
+        // 2. Second half of route (ccp=6000 <= totalLen*0.5=10000) countdown spans + TrafficWidgetPanel wrapper + tf.delay
+        const panelLine = decodeTrafficLine({
+            activeGuidedRoute: {
+                trafficLine: {
+                    ccpDistanceToHorizont: 6000,
+                    length: 20000,
+                    items: [
+                        { trafficFlow: { startDistanceToHorizont: 6000, endDistanceToHorizont: 5300, levelOfService: 'FREE_TRAFFIC_FLOW' } },
+                        {
+                            trafficFlow: {
+                                startDistanceToHorizont: 5300,
+                                endDistanceToHorizont: 3800,
+                                levelOfService: 'QUEUING_TRAFFIC',
+                                delay: { valid: true, timebase: 'MINUTES', duration: 5 },
+                            },
+                        },
+                        { trafficFlow: { startDistanceToHorizont: 3800, endDistanceToHorizont: 1000, levelOfService: 'FREE_TRAFFIC_FLOW' } },
+                    ],
+                },
+            },
+        });
+        assert(panelLine && panelLine.spans.length === 3, '2nd-half countdown TrafficWidgetPanel must decode all 3 spans ahead');
+        const singleDet = matchTrafficLineDetails(panelLine, 700, 1500);
+        assert(singleDet && singleDet.segments.length === 1 && singleDet.segments[0].flow === 'red',
+            'single-section real BMW jam must keep 1 red weighted segment instead of dropping <2');
+        assert.strictEqual(singleDet.delaySec, 300, 'TrafficWidget TrafficFlow.delay must extract 5 min (300s)');
+
+        // 3. TrafficWidget survives >30s RTTI gap (e.g. 2 min later) and enriches alert with ribbon + delay, then clears when route ends
+        const hat = new HudAlertTracker({ logPath: '' });
+        hat.feedTrafficLine({
+            activeGuidedRoute: {
+                trafficLine: {
+                    ccpDistanceToHorizont: 6000,
+                    length: 20000,
+                    items: [
+                        { trafficFlow: { startDistanceToHorizont: 5300, endDistanceToHorizont: 3800, levelOfService: 'QUEUING_TRAFFIC', delay: { valid: true, timebase: 'SECONDS', duration: 300 } } },
+                    ],
+                },
+            },
+        }, 10000);
+        const rawSummaryAlert = {
+            id: 'gel:traffic:I-280', source: 'guidance_traffic', icon: 'traffic', title: 'TRAFFIC AHEAD',
+            dist: '0.4', unit: 'mi', metres: 640, severity: 'amber', presentation: 'pill_only', inside: false,
+            traffic: { lengthM: 1500, lengthDist: '0.9', lengthUnit: 'mi', delaySec: 0, delayText: '', segments: null },
+        };
+        const snap2MinLater = hat.snapshot(130000, {
+            units: unitsMod.US_PRESET,
+            hudNav: { routeActive: true, navAlerts: [rawSummaryAlert], unknownEvents: [], hudSlots: '' },
+        });
+        assert(snap2MinLater.activeAlert && snap2MinLater.activeAlert.traffic.segments && snap2MinLater.activeAlert.traffic.segments.length === 1,
+            'TrafficWidget data must remain valid 2 minutes later while route stays active');
+        assert.strictEqual(snap2MinLater.activeAlert.traffic.delayText, '+5 min',
+            'TrafficWidget TrafficFlow.delay must populate missing delayText');
+        assert.strictEqual(measureHudTrafficPillHeight(snap2MinLater.activeAlert), 54,
+            'single-span real BMW flow data must render 54px progress ribbon pill');
+
+        // Ending route clears cached TrafficWidget line cleanly
+        hat.snapshot(131000, { units: unitsMod.US_PRESET, hudNav: { routeActive: false, navAlerts: [], unknownEvents: [], hudSlots: '' } });
+        const snapNoLine = hat.snapshot(132000, {
+            units: unitsMod.US_PRESET,
+            hudNav: {
+                routeActive: true,
+                navAlerts: [rawSummaryAlert],
+                trafficMessageCount: 1,
+                routeTrafficDelaySec: 360,
+                unknownEvents: [],
+                hudSlots: '',
+            },
+        });
+        assert.strictEqual(snapNoLine.activeAlert.traffic.segments, null, 'cleared TrafficWidget falls back cleanly to text-only pill');
+        assert.strictEqual(measureHudTrafficPillHeight(snapNoLine.activeAlert), 42, 'fallback text-only pill remains compact 42px');
+        assert.strictEqual(snapNoLine.activeAlert.traffic.delayText, '+6 min',
+            'single-jam fallback pill must pull estimated time from Guidance.nextDestinationInfo.delayTime');
+
+        // 4. TrafficInformation2 fallback estimates time in traffic from length + averageSpeed when eventDelay is 0
+        const popEst = decodeTrafficPopupArgs([{
+            showPopup: true,
+            popupType: 'WARNING',
+            trafficMessage: {
+                eventName: 'Traffic jam',
+                distanceToEvent: { rawDistance: 800, displayLength: 0.5, unit: 'MILE_US' },
+                eventLength: { rawDistance: 1600, displayLength: 1.0, unit: 'MILE_US' },
+                eventDelay: { valid: false, duration: 0 },
+                averageSpeed: { valid: true, value: 12, unit: 'KMH' },
+            },
+        }], 'traffic_popup2');
+        assert(popEst && popEst.alert && popEst.alert.traffic && popEst.alert.traffic.delaySec === 480,
+            'TrafficInformation2 must compute 480s (8 min) from 1.6 km @ 12 km/h when eventDelay is missing');
+
+        // 5. NavTracker exposes flowItems & nextDestinationInfo.delayTime for currentTrafficSituation enrichment
+        const nt = new NavTracker({ log: () => {} });
+        nt.feedField('guidance', 'guidanceState', 'ACTIVE', 1000);
+        nt.feedField('guidance', 'guidingProvider', 'BMW', 1000);
+        nt.feedField('guidance', 'nextDestinationInfo', { delayTime: 420 }, 1000);
+        nt.feedField('guidance', 'currentTrafficSituation', {
+            numberOfTrafficMessages: 1,
+            trafficFlow: 'RED',
+            trafficEvent: {
+                uid: 77,
+                distanceToDestination: 8000,
+                formattedDistance: { rawDistance: 500, distance: '0.3', unit: 'MILE_US' },
+                formattedLength: { rawDistance: 1200, distance: '0.7', unit: 'MILE_US' },
+                length: 1200,
+                description: { elements: [{ text: 'Traffic jam' }] },
+                delay: 0,
+            },
+        }, 1050);
+        nt.feedEvents({
+            GuidanceEventListError: 'NO_ERROR',
+            viewContent: [{
+                eventsInView: [
+                    { trafficFlowItem: { distanceToDestination: 8000, length: 700, flowStatus: 'YELLOW' } },
+                    { trafficFlowItem: { distanceToDestination: 7300, length: 500, flowStatus: 'RED' } },
+                ],
+            }],
+        }, 1060, 1055);
+        const navSnap = nt.snapshot(1100, 1100);
+        assert.strictEqual(navSnap.trafficMessageCount, 1);
+        assert.strictEqual(navSnap.routeTrafficDelaySec, 420);
+        assert.strictEqual(navSnap.flowItems.length, 2, 'NavTracker must expose live GuidanceEventList flowItems');
+
+        const hatFlow = new HudAlertTracker({ disableFileLog: true });
+        const snapEnriched = hatFlow.snapshot(1100, { units: unitsMod.US_PRESET, hudNav: navSnap });
+        assert(snapEnriched.activeAlert && snapEnriched.activeAlert.traffic &&
+            Array.isArray(snapEnriched.activeAlert.traffic.segments) && snapEnriched.activeAlert.traffic.segments.length === 2,
+            'currentTrafficSituation alert must be enriched with GuidanceEventList flowItems segments');
+        assert.strictEqual(snapEnriched.activeAlert.traffic.delayText, '+7 min',
+            'currentTrafficSituation alert without per-event delay must fall back to nextDestinationInfo.delayTime');
+        assert.strictEqual(measureHudTrafficPillHeight(snapEnriched.activeAlert), 54,
+            'enriched currentTrafficSituation alert must render 54px segmented progress pill');
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {

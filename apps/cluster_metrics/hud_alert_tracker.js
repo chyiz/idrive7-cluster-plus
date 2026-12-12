@@ -166,15 +166,16 @@ function unwrapEnumVal(v) {
 function decodeNaviDelaySec(raw) {
     if (isNum(raw)) {
         if (raw <= 0) return 0;
-        if (raw >= 0xFFFF0000 || raw >= 2147483640 || raw === 65535) return 0;
+        if (raw >= 0xFFFF0000 || raw >= 2147483640 || raw === 16777215 || (raw >= 65533 && raw <= 65535)) return 0;
         // Raw millisecond values (e.g. 600000 for 10 min) sit above 6h-in-sec (21600) up to 6h-in-ms
         const sec = (raw > 21600 && raw <= 21600000) ? (raw / 1000) : raw;
-        return (sec >= 60 && sec <= MAX_PLAUSIBLE_DELAY_SEC) ? sec : 0;
+        return (sec >= 30 && sec <= MAX_PLAUSIBLE_DELAY_SEC) ? sec : 0;
     }
     if (!isObj(raw)) return 0;
     if (raw.valid === false) return 0;
-    const d = Number(raw.duration);
-    if (!isFinite(d) || d <= 0 || d >= 0xFFFF0000 || d >= 2147483640 || d === 65535) return 0;
+    const rawNum = raw.duration !== undefined ? raw.duration : raw.value;
+    const d = Number(rawNum);
+    if (!isFinite(d) || d <= 0 || d >= 0xFFFF0000 || d >= 2147483640 || d === 16777215 || (d >= 65533 && d <= 65535)) return 0;
     const rawTb = unwrapEnumVal(raw.timebase);
     const tb = typeof rawTb === 'string' ? rawTb.toUpperCase().trim() : rawTb;
     let sec;
@@ -183,12 +184,12 @@ function decodeNaviDelaySec(raw) {
     else if (tb === 3 || tb === 'MINUTES' || tb === 'MIN') sec = d * 60;
     else if (tb === 4 || tb === 'HOURS' || tb === 'HR') sec = d * 3600;
     else sec = (d > 21600 && d <= 21600000) ? (d / 1000) : d;
-    return (sec >= 60 && sec <= MAX_PLAUSIBLE_DELAY_SEC) ? sec : 0;
+    return (sec >= 30 && sec <= MAX_PLAUSIBLE_DELAY_SEC) ? sec : 0;
 }
 
 function formatDelayMin(delaySec, compact) {
-    if (!isNum(delaySec) || delaySec < 60 || delaySec > MAX_PLAUSIBLE_DELAY_SEC) return '';
-    const mins = Math.round(delaySec / 60);
+    if (!isNum(delaySec) || delaySec < 30 || delaySec > MAX_PLAUSIBLE_DELAY_SEC) return '';
+    const mins = Math.max(1, Math.round(delaySec / 60));
     if (mins >= 60) {
         const h = Math.floor(mins / 60);
         const m = mins % 60;
@@ -208,8 +209,9 @@ function normalizeFlowToken(raw) {
 }
 
 function normalizeTrafficSegments(rawSegs) {
-    if (!Array.isArray(rawSegs) || rawSegs.length < 2) return null;
+    if (!Array.isArray(rawSegs) || !rawSegs.length) return null;
     const cleaned = [];
+    let hasCongestion = false;
     for (let i = 0; i < rawSegs.length; i++) {
         const entry = rawSegs[i];
         let tok = '';
@@ -224,9 +226,12 @@ function normalizeTrafficSegments(rawSegs) {
                 ? entry
                 : normalizeFlowToken(entry);
         }
-        if (tok) cleaned.push({ flow: tok, weight });
+        if (tok) {
+            if (tok !== 'green') hasCongestion = true;
+            cleaned.push({ flow: tok, weight });
+        }
     }
-    return cleaned.length >= 2 ? cleaned.slice(0, 14) : null;
+    return (cleaned.length >= 1 && hasCongestion) ? cleaned.slice(0, 14) : null;
 }
 
 function classifyTrafficSeverity(opts) {
@@ -250,19 +255,29 @@ function buildTrafficSegments(opts) {
 }
 
 /**
- * Decode BMW TrafficWidget.trafficLineForActiveGuidedRoute into ordered, length-weighted
- * flow spans ahead of the car (startDistanceToHorizont / endDistanceToHorizont + levelOfService).
+ * Decode BMW TrafficWidget.trafficLineForActiveGuidedRoute (or TrafficWidgetPanel.activeGuidedRoute.trafficLine)
+ * into ordered, length-weighted flow spans ahead of the car (startDistanceToHorizont / endDistanceToHorizont,
+ * levelOfService, and per-span DelayTime).
  */
 function decodeTrafficLine(v) {
-    if (!isObj(v) || !Array.isArray(v.items) || !v.items.length) return null;
-    const ccp = isNum(v.ccpDistanceToHorizont) ? v.ccpDistanceToHorizont
-        : (isNum(v.ccpDistanceToHorizon) ? v.ccpDistanceToHorizon : null);
-    const totalLen = isNum(v.length) && v.length > 0 ? v.length : null;
-    // Detect coordinate direction: horizon-countdown (ccp near totalLen, decreasing to 0) vs forward-from-start
-    const increasingAhead = (ccp !== null && totalLen !== null) ? (ccp <= totalLen * 0.5) : false;
-    const spans = [];
-    for (let i = 0; i < v.items.length; i++) {
-        const it = v.items[i];
+    if (!isObj(v)) return null;
+    let src = v;
+    if (!Array.isArray(src.items)) {
+        if (isObj(src.activeGuidedRoute) && isObj(src.activeGuidedRoute.trafficLine)) {
+            src = src.activeGuidedRoute.trafficLine;
+        } else if (isObj(src.trafficLine)) {
+            src = src.trafficLine;
+        }
+    }
+    if (!isObj(src) || !Array.isArray(src.items) || !src.items.length) return null;
+    const rawCcp = isNum(src.ccpDistanceToHorizont) ? src.ccpDistanceToHorizont
+        : (isNum(src.ccpDistanceToHorizon) ? src.ccpDistanceToHorizon : null);
+    const totalLen = isNum(src.length) && src.length > 0 ? src.length : null;
+
+    const rawFlows = [];
+    let maxCoord = rawCcp !== null ? Math.abs(rawCcp) : 0;
+    for (let i = 0; i < src.items.length; i++) {
+        const it = src.items[i];
         const tf = isObj(it) && isObj(it.trafficFlow) ? it.trafficFlow : (isObj(it) && it.levelOfService !== undefined ? it : null);
         if (!tf) continue;
         const flow = normalizeFlowToken(tf.levelOfService);
@@ -270,38 +285,81 @@ function decodeTrafficLine(v) {
         const s0 = isNum(tf.startDistanceToHorizont) ? tf.startDistanceToHorizont : tf.startDistanceToHorizon;
         const e0 = isNum(tf.endDistanceToHorizont) ? tf.endDistanceToHorizont : tf.endDistanceToHorizon;
         if (!isNum(s0) || !isNum(e0)) continue;
+        maxCoord = Math.max(maxCoord, Math.abs(s0), Math.abs(e0));
+        rawFlows.push({ flow, s0, e0, delaySec: decodeNaviDelaySec(tf.delay) });
+    }
+    if (!rawFlows.length) return null;
+
+    // Handle normalized 0..1 coordinates when TrafficLine.length provides meters
+    const scale = (maxCoord <= 1.05 && totalLen !== null && totalLen > 10) ? totalLen : 1;
+    const ccp = rawCcp !== null ? rawCcp * scale : null;
+
+    // Detect coordinate orientation directly from the flow spans (never from ccp <= totalLen * 0.5,
+    // which wrongly flipped sign on the second half of every route!):
+    //   - Countdown toward horizon 0: spans sit at <= ccp and/or s0 > e0 -> near = ccp - max(s,e)
+    //   - Increasing away from ccp:   spans sit at >= ccp and/or s0 < e0 -> near = min(s,e) - ccp
+    let belowCount = 0;
+    let aboveCount = 0;
+    let descCount = 0;
+    let ascCount = 0;
+    for (let i = 0; i < rawFlows.length; i++) {
+        const s = rawFlows[i].s0 * scale;
+        const e = rawFlows[i].e0 * scale;
+        if (s > e + 0.5) descCount++;
+        else if (e > s + 0.5) ascCount++;
+        if (ccp !== null) {
+            const mid = (s + e) * 0.5;
+            if (mid <= ccp + 1) belowCount++;
+            if (mid >= ccp - 1) aboveCount++;
+        }
+    }
+    let increasingAhead = false;
+    if (ccp !== null) {
+        if (aboveCount > belowCount) increasingAhead = true;
+        else if (belowCount > aboveCount) increasingAhead = false;
+        else increasingAhead = ascCount > descCount;
+    } else {
+        increasingAhead = true;
+    }
+
+    const spans = [];
+    for (let i = 0; i < rawFlows.length; i++) {
+        const rf = rawFlows[i];
+        const s = rf.s0 * scale;
+        const e = rf.e0 * scale;
         let nearM;
         let farM;
         if (ccp !== null) {
             if (increasingAhead) {
-                nearM = Math.min(s0, e0) - ccp;
-                farM = Math.max(s0, e0) - ccp;
+                nearM = Math.min(s, e) - ccp;
+                farM = Math.max(s, e) - ccp;
             } else {
-                nearM = ccp - Math.max(s0, e0);
-                farM = ccp - Math.min(s0, e0);
+                nearM = ccp - Math.max(s, e);
+                farM = ccp - Math.min(s, e);
             }
         } else {
-            nearM = Math.min(s0, e0);
-            farM = Math.max(s0, e0);
+            nearM = Math.min(s, e);
+            farM = Math.max(s, e);
         }
         if (farM <= 0) continue;
         const clippedNear = Math.max(0, nearM);
         const spanLen = farM - clippedNear;
         if (spanLen < 10) continue;
-        spans.push({ flow, nearM: clippedNear, farM, len: Math.round(spanLen) });
+        spans.push({ flow: rf.flow, nearM: clippedNear, farM, len: Math.round(spanLen), delaySec: rf.delaySec || 0 });
     }
     if (!spans.length) return null;
     spans.sort((a, b) => a.nearM - b.nearM);
     return { ccp, length: totalLen, spans };
 }
 
-function matchTrafficLineSegments(line, alertMetres, lengthM) {
-    if (!line || !Array.isArray(line.spans) || line.spans.length < 2) return null;
+function matchTrafficLineDetails(line, alertMetres, lengthM) {
+    if (!line || !Array.isArray(line.spans) || !line.spans.length) return null;
     const startM = isNum(alertMetres) && alertMetres > 0 ? alertMetres : 0;
     const hasWindow = isNum(lengthM) && lengthM > 0;
-    const winStart = Math.max(0, startM - 300);
-    const winEnd = hasWindow ? (startM + lengthM + 300) : (startM + 8000);
-    const matched = [];
+    const padM = 600;
+    const winStart = Math.max(0, startM - padM);
+    const winEnd = hasWindow ? (startM + lengthM + padM) : (startM + 8000);
+    let matched = [];
     for (let i = 0; i < line.spans.length; i++) {
         const sp = line.spans[i];
         if (sp.farM < winStart || sp.nearM > winEnd) continue;
@@ -310,8 +368,57 @@ function matchTrafficLineSegments(line, alertMetres, lengthM) {
     // Trim leading/trailing pure-green spans outside the jam itself so the approach strip isn't duplicated
     while (matched.length > 0 && matched[0].flow === 'green') matched.shift();
     while (matched.length > 0 && matched[matched.length - 1].flow === 'green') matched.pop();
-    if (matched.length < 2) return null;
-    return matched.slice(0, 12).map((sp) => ({ flow: sp.flow, weight: Math.max(20, sp.len) }));
+
+    // Fallback when car has advanced since last TrafficWidget RTTI push: pick nearest contiguous non-green jam block
+    if (!matched.length) {
+        const blocks = [];
+        let cur = null;
+        for (let i = 0; i < line.spans.length; i++) {
+            const sp = line.spans[i];
+            if (sp.flow === 'green') {
+                if (cur) { blocks.push(cur); cur = null; }
+                continue;
+            }
+            if (!cur) cur = { nearM: sp.nearM, farM: sp.farM, spans: [sp] };
+            else {
+                if (sp.nearM - cur.farM <= 400) {
+                    cur.farM = Math.max(cur.farM, sp.farM);
+                    cur.spans.push(sp);
+                } else {
+                    blocks.push(cur);
+                    cur = { nearM: sp.nearM, farM: sp.farM, spans: [sp] };
+                }
+            }
+        }
+        if (cur) blocks.push(cur);
+        let bestBlk = null;
+        let bestDist = Infinity;
+        for (let i = 0; i < blocks.length; i++) {
+            const b = blocks[i];
+            const distErr = startM < b.nearM ? (b.nearM - startM) : (startM > b.farM ? (startM - b.farM) : 0);
+            if (distErr <= 2500 && distErr < bestDist) {
+                bestDist = distErr;
+                bestBlk = b;
+            }
+        }
+        if (bestBlk) matched = bestBlk.spans;
+    }
+
+    if (!matched.length) return null;
+    let totalDelaySec = 0;
+    for (let i = 0; i < matched.length; i++) {
+        if (isNum(matched[i].delaySec) && matched[i].delaySec > 0) totalDelaySec += matched[i].delaySec;
+    }
+    const cappedDelay = (totalDelaySec >= 30 && totalDelaySec <= MAX_PLAUSIBLE_DELAY_SEC) ? totalDelaySec : 0;
+    return {
+        segments: matched.slice(0, 12).map((sp) => ({ flow: sp.flow, weight: Math.max(20, sp.len) })),
+        delaySec: cappedDelay,
+    };
+}
+
+function matchTrafficLineSegments(line, alertMetres, lengthM) {
+    const det = matchTrafficLineDetails(line, alertMetres, lengthM);
+    return det ? det.segments : null;
 }
 
 /**
@@ -543,11 +650,16 @@ function decodeTrafficPopupArgs(args, sourceName) {
     const decDist = msg ? decodeNaviDistance(msg.distanceToEvent) : { metres: null, dist: null, unit: null };
     const decLen = msg ? decodeNaviDistance(msg.eventLength) : { metres: null, dist: null, unit: null };
     const rawDist = decDist.metres;
-    const delaySec = msg ? decodeNaviDelaySec(msg.eventDelay) : 0;
+    let delaySec = msg ? decodeNaviDelaySec(msg.eventDelay) : 0;
     const avgSpdObj = msg && isObj(msg.averageSpeed) && msg.averageSpeed.valid !== false ? msg.averageSpeed : null;
     const avgSpdKmh = avgSpdObj && isNum(avgSpdObj.value) && avgSpdObj.value > 0 && avgSpdObj.value < 300
         ? (String(unwrapEnumVal(avgSpdObj.unit) || '').toUpperCase().indexOf('MPH') >= 0 ? avgSpdObj.value * 1.60934 : avgSpdObj.value)
         : null;
+    // If BMW omitted eventDelay but sent jam length + averageSpeed, compute estimated time through traffic
+    if (!delaySec && decLen.metres && decLen.metres >= 150 && avgSpdKmh && avgSpdKmh >= 2) {
+        const est = Math.round(((decLen.metres / 1000) / avgSpdKmh) * 3600);
+        if (est >= 30 && est <= MAX_PLAUSIBLE_DELAY_SEC) delaySec = est;
+    }
 
     const title = eventName || cause;
     if (!title) {
@@ -1017,6 +1129,10 @@ class HudAlertTracker {
         if (!isObj(hudNav)) return;
         this._lastContext.routeActive = Boolean(hudNav.routeActive);
         this._lastContext.hudSlots = hudNav.hudSlots || '';
+        if (!hudNav.routeActive && this._trafficLine) {
+            this._trafficLine = null;
+            this._trafficLineAt = -Infinity;
+        }
 
         // 1. DCSM slot 0x321 stock HMI pop-ups (not yielded to by cluster-render default)
         if (hudNav.slot321Active) {
@@ -1145,6 +1261,25 @@ class HudAlertTracker {
         }
         if (best.icon === 'traffic') {
             const tr = Object.assign({}, best.traffic || {});
+            // Merge missing jam details (segments, delay, length, flow) from sibling BMW traffic candidates
+            // (e.g. GuidanceEventList TrafficEvent vs Guidance.currentTrafficSituation vs TrafficInformation2)
+            for (let i = 1; i < candidates.length; i++) {
+                const sib = candidates[i];
+                if (!sib || sib.icon !== 'traffic' || !sib.traffic) continue;
+                const st = sib.traffic;
+                if (!tr.segments && st.segments) tr.segments = st.segments;
+                if (!(isNum(tr.delaySec) && tr.delaySec >= 30) && isNum(st.delaySec) && st.delaySec >= 30) {
+                    tr.delaySec = st.delaySec;
+                    if (!tr.delayText && st.delayText) tr.delayText = st.delayText;
+                }
+                if (!tr.delayText && st.delayText) tr.delayText = st.delayText;
+                if (!(isNum(tr.lengthM) && tr.lengthM > 0) && isNum(st.lengthM) && st.lengthM > 0) {
+                    tr.lengthM = st.lengthM;
+                    if (!tr.lengthDist && st.lengthDist) { tr.lengthDist = st.lengthDist; tr.lengthUnit = st.lengthUnit; }
+                }
+                if (!tr.flow && st.flow) tr.flow = st.flow;
+                if (!isNum(tr.dtd) && isNum(st.dtd)) tr.dtd = st.dtd;
+            }
             if ((!tr.lengthDist || !tr.lengthUnit) && isNum(tr.lengthM) && tr.lengthM > 0) {
                 const fl = formatDistanceFromMetres(tr.lengthM, units);
                 tr.lengthDist = fl.dist;
@@ -1164,12 +1299,41 @@ class HudAlertTracker {
                 tr.progressFrac = best.inside ? 0.25 : 0;
             }
             tr.segments = normalizeTrafficSegments(tr.segments);
-            if (!tr.segments && this._trafficLine && (now - this._trafficLineAt) <= 30000) {
-                tr.segments = matchTrafficLineSegments(
+            // Enrich ANY traffic alert (including currentTrafficSituation) with live GuidanceEventList TrafficFlowItems
+            if (!tr.segments && isObj(hudNav) && Array.isArray(hudNav.flowItems) && hudNav.flowItems.length > 0) {
+                const matchedFlows = hudNav.flowItems.filter((fi) => {
+                    if (!fi || !fi.flow) return false;
+                    if (fi.dtd === null || !isNum(tr.dtd) || !(tr.lengthM > 0)) return true;
+                    const endDtd = tr.dtd - tr.lengthM;
+                    return fi.dtd <= tr.dtd + 500 && fi.dtd >= endDtd - 500;
+                }).sort((x, y) => ((y.dtd || 0) - (x.dtd || 0)));
+                while (matchedFlows.length > 0 && matchedFlows[0].flow === 'green') matchedFlows.shift();
+                while (matchedFlows.length > 0 && matchedFlows[matchedFlows.length - 1].flow === 'green') matchedFlows.pop();
+                if (matchedFlows.length > 0) {
+                    tr.segments = normalizeTrafficSegments(
+                        matchedFlows.slice(0, 12).map((fi) => ({ flow: fi.flow, weight: fi.len > 0 ? Math.round(fi.len) : 200 }))
+                    );
+                }
+            }
+            // TrafficWidget.trafficLineForActiveGuidedRoute is a stateful RTTI attribute (refreshed every few minutes),
+            // so keep it alive for up to 15 min while the route remains active instead of expiring at 30s!
+            if (this._trafficLine && (now - this._trafficLineAt) <= 900000) {
+                const twMatch = matchTrafficLineDetails(
                     this._trafficLine,
                     best.inside ? 0 : best.metres,
                     tr.lengthM
                 );
+                if (twMatch) {
+                    if (!tr.segments && twMatch.segments) tr.segments = normalizeTrafficSegments(twMatch.segments);
+                    if (!(isNum(tr.delaySec) && tr.delaySec >= 30) && twMatch.delaySec >= 30) {
+                        tr.delaySec = twMatch.delaySec;
+                    }
+                }
+            }
+            // Last-resort delay fallback: when BMW reports exactly 1 traffic event on route and nextDestinationInfo.delayTime is valid
+            if (!(isNum(tr.delaySec) && tr.delaySec >= 30) && isObj(hudNav) &&
+                hudNav.trafficMessageCount === 1 && isNum(hudNav.routeTrafficDelaySec) && hudNav.routeTrafficDelaySec >= 30) {
+                tr.delaySec = hudNav.routeTrafficDelaySec;
             }
             if (!tr.severityLevel) {
                 tr.severityLevel = classifyTrafficSeverity({
@@ -1178,7 +1342,7 @@ class HudAlertTracker {
                     lengthM: tr.lengthM,
                 });
             }
-            if (!tr.delayText && isNum(tr.delaySec) && tr.delaySec >= 60) {
+            if (!tr.delayText && isNum(tr.delaySec) && tr.delaySec >= 30) {
                 tr.delayText = formatDelayMin(tr.delaySec, false);
             }
             best.traffic = tr;
@@ -1363,9 +1527,14 @@ class HudAlertTracker {
             this.feedItsPopup(args, Date.now());
         });
 
-        // 7. TrafficWidget per-section route flow spans (enriches active traffic pill with real proportional ribbon)
+        // 7. TrafficWidget per-section route flow spans (enriches active traffic pill with real proportional ribbon + delay)
         addWatch('tw', 'de.bmw.infotainment.navigation.trafficwidget.TrafficWidget', 'Main_Instance', {
             trafficLineForActiveGuidedRoute: (v) => this.feedTrafficLine(v, Date.now()),
+            trafficWidgetPanel: (v) => {
+                if (isObj(v) && isObj(v.activeGuidedRoute) && isObj(v.activeGuidedRoute.trafficLine)) {
+                    this.feedTrafficLine(v.activeGuidedRoute.trafficLine, Date.now());
+                }
+            },
         });
     }
 
@@ -1405,6 +1574,7 @@ module.exports = {
     buildTrafficSegments,
     decodeTrafficLine,
     matchTrafficLineSegments,
+    matchTrafficLineDetails,
     classifyAlertPresentation,
     decodeConnectedRoadCondition,
     decodeAdasHazard,
