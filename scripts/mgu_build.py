@@ -539,8 +539,9 @@ def _gz_header_free(path):
 
 
 def inject_spanish_rhmi_bundles(root, app_ids):
-    """Write translated es_ES.json and es_MX.json RHMI string tables using the exact same
-    StringId keys as en_GB.json and repack dist/<id>@<ver>.tgz (plus .mgu unless MGU_OUT)."""
+    """Unpack apps/<id>/lib/ into source/javascript/lib/ (removing auto-packed lib.pack),
+    write translated es_ES.json and es_MX.json RHMI string tables using the exact same
+    StringId keys as en_GB.json, and repack dist/<id>@<ver>.tgz (plus .mgu unless MGU_OUT)."""
     dist_dir = os.path.join(root, 'dist')
     if not os.path.isdir(dist_dir):
         return
@@ -549,48 +550,63 @@ def inject_spanish_rhmi_bundles(root, app_ids):
         src_dir = os.path.join(stage, 'source')
         app_json_path = os.path.join(root, 'apps', app_id, 'app.json')
         locales_es_path = os.path.join(root, 'apps', app_id, 'locales', 'es.json')
-        if not os.path.isdir(stage) or not os.path.isfile(app_json_path) or not os.path.isfile(locales_es_path):
+        if not os.path.isdir(stage) or not os.path.isfile(app_json_path):
             continue
         with open(app_json_path, 'r', encoding='utf-8') as f:
             spec = json.load(f)
         ver = spec.get('version')
         if not ver:
             continue
-        with open(locales_es_path, 'r', encoding='utf-8') as f:
-            es_cat = json.load(f)
-        rhmi_map = es_cat.get('rhmi') or {}
-        if not isinstance(rhmi_map, dict) or not rhmi_map:
-            continue
 
         updated_any = False
-        for bundle_dir in ('rhmiData', 'rhmiDataStartWidget'):
-            pkg_texts_dir = os.path.join(src_dir, bundle_dir, 'variantGroups', 'Common', 'texts')
-            inst_strings_dir = os.path.join(stage, bundle_dir, 'strings')
-            en_path = os.path.join(pkg_texts_dir, 'en_GB.json')
-            if not os.path.isfile(en_path):
-                en_path = os.path.join(inst_strings_dir, 'en_GB.json')
-            if not os.path.isfile(en_path):
-                continue
 
-            with open(en_path, 'r', encoding='utf-8') as f:
-                en_tbl = json.load(f)
-            if len(en_tbl) > 1024:
-                raise RuntimeError('%s %s exceeds 1024 RHMI StringId limit (%d)' % (app_id, bundle_dir, len(en_tbl)))
+        # Copy apps/<id>/lib/ verbatim into source/javascript/lib/ (vendor build.py packs subdirs into *.pack)
+        src_lib = os.path.join(root, 'apps', app_id, 'lib')
+        dst_lib = os.path.join(src_dir, 'javascript', 'lib')
+        lib_pack = os.path.join(src_dir, 'javascript', 'lib.pack')
+        if os.path.isfile(lib_pack):
+            os.remove(lib_pack)
+            updated_any = True
+        if os.path.isdir(src_lib):
+            if os.path.isdir(dst_lib):
+                shutil.rmtree(dst_lib)
+            shutil.copytree(src_lib, dst_lib)
+            updated_any = True
 
-            es_tbl = {}
-            for sid, text in en_tbl.items():
-                es_tbl[sid] = rhmi_map.get(text, text) if text else text
-            if len(es_tbl) > 1024:
-                raise RuntimeError('%s %s Spanish bundle exceeds 1024 StringId limit (%d)' % (app_id, bundle_dir, len(es_tbl)))
-
-            for out_dir in (pkg_texts_dir, inst_strings_dir):
-                if not os.path.isdir(out_dir):
+        es_cat = {}
+        if os.path.isfile(locales_es_path):
+            with open(locales_es_path, 'r', encoding='utf-8') as f:
+                es_cat = json.load(f)
+        rhmi_map = es_cat.get('rhmi') or {}
+        if isinstance(rhmi_map, dict) and rhmi_map:
+            for bundle_dir in ('rhmiData', 'rhmiDataStartWidget'):
+                pkg_texts_dir = os.path.join(src_dir, bundle_dir, 'variantGroups', 'Common', 'texts')
+                inst_strings_dir = os.path.join(stage, bundle_dir, 'strings')
+                en_path = os.path.join(pkg_texts_dir, 'en_GB.json')
+                if not os.path.isfile(en_path):
+                    en_path = os.path.join(inst_strings_dir, 'en_GB.json')
+                if not os.path.isfile(en_path):
                     continue
-                for lang_code in ('es_ES', 'es_MX'):
-                    out_file = os.path.join(out_dir, lang_code + '.json')
-                    with open(out_file, 'w', encoding='utf-8', newline='\n') as f:
-                        json.dump(es_tbl, f, ensure_ascii=False)
-                updated_any = True
+
+                with open(en_path, 'r', encoding='utf-8') as f:
+                    en_tbl = json.load(f)
+                if len(en_tbl) > 1024:
+                    raise RuntimeError('%s %s exceeds 1024 RHMI StringId limit (%d)' % (app_id, bundle_dir, len(en_tbl)))
+
+                es_tbl = {}
+                for sid, text in en_tbl.items():
+                    es_tbl[sid] = rhmi_map.get(text, text) if text else text
+                if len(es_tbl) > 1024:
+                    raise RuntimeError('%s %s Spanish bundle exceeds 1024 StringId limit (%d)' % (app_id, bundle_dir, len(es_tbl)))
+
+                for out_dir in (pkg_texts_dir, inst_strings_dir):
+                    if not os.path.isdir(out_dir):
+                        continue
+                    for lang_code in ('es_ES', 'es_MX'):
+                        out_file = os.path.join(out_dir, lang_code + '.json')
+                        with open(out_file, 'w', encoding='utf-8', newline='\n') as f:
+                            json.dump(es_tbl, f, ensure_ascii=False)
+                    updated_any = True
 
         if not updated_any:
             continue

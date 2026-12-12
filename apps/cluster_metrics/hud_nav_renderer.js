@@ -19,7 +19,7 @@ const {
     shapeOf,
     roundaboutGeom,
     gapText,
-} = require('./redline_hud_nav');
+} = require('./lib/upstream/redline_hud_nav');
 
 const NW = 264;
 const NH = 232;

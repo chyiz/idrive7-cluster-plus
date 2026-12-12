@@ -10,7 +10,7 @@ const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 let JpegMod = null;
-try { JpegMod = require('./jpeg_decoder'); } catch (e) { JpegMod = null; }
+try { JpegMod = require('./lib/upstream/jpeg_decoder'); } catch (e) { JpegMod = null; }
 
 const MAX_BYTES = 2 * 1024 * 1024;
 const MAX_SIDE = 1600;

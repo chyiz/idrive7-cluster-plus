@@ -24,7 +24,7 @@ const {
     enumOf,
     unionOf,
     distOf,
-} = require('./redline_nav');
+} = require('./lib/upstream/redline_nav');
 const {
     inferIconFromText,
     inferSeverityFromText,
