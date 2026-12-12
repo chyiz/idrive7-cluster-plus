@@ -2489,13 +2489,13 @@ class OverlayRenderer {
             const fillW = Math.max(barH + 2, Math.round(barW * frac));
             const rem = typeof media.remainSec === 'number' ? Math.max(0, media.remainSec) : Math.max(0, media.totalSec - media.elapsedSec);
             const remLabel = media.playing === false ? (tr(lang, 'ov.paused', 'PAUSED') + '  -' + formatDuration(rem)) : ('-' + formatDuration(rem));
-            drawTextClean(cv, remLabel, barX1, showAlbum ? 424 : 426, showAlbum ? 21 : 22, media.playing === false ? COL.amber : '#e4eaf2', { font: 'label', align: 'right' });
+            drawTextClean(cv, remLabel, barX1, showAlbum ? 424 : 426, showAlbum ? 21 : 22, media.playing === false ? '#b8c7d9' : '#e4eaf2', { font: 'label', align: 'right' });
 
             fillSlantBar(cv, barX0, barY, barW, barH, barW, COL.progTrack);
-            fillSlantBar(cv, barX0, barY, barW, barH, fillW, media.playing === false ? [255, 179, 71, 255] : [69, 214, 255, 255]);
+            fillSlantBar(cv, barX0, barY, barW, barH, fillW, media.playing === false ? [156, 174, 194, 230] : [69, 214, 255, 255]);
         } else {
             const liveTag = media.playing === false ? tr(lang, 'ov.paused', 'PAUSED') : (srcDisp || tr(lang, 'ov.liveAudio', 'LIVE AUDIO'));
-            drawTextClean(cv, liveTag, barX1, 428, 20, media.playing === false ? COL.amber : COL.mediaTime, { font: 'label', align: 'right' });
+            drawTextClean(cv, liveTag, barX1, 428, 20, media.playing === false ? '#b8c7d9' : COL.mediaTime, { font: 'label', align: 'right' });
         }
     }
 
