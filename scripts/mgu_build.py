@@ -1,723 +1,858 @@
 #!/usr/bin/env python3
-"""MGU Store & local build wrapper for Cluster+ (idrive7-cluster-plus).
+"""Self-contained offline OAP builder for Cluster+ (idrive7-cluster-plus).
 
-Keeps the upstream toolchain as a clean git submodule (`vendor/cauliflowermossgrape-idrive7-apps`)
-and npm devDependencies (`package-lock.json`) while allowing MGU Store to build directly from
-source on the head unit (where GitHub tarballs/trees omit git submodules and node_modules/).
+Builds installable BMW iDrive 7 MGU packages from apps/<id>/app.json + JS sources
+with zero git submodules, zero npm installs, and zero network access:
 
-Behavior:
-  - Local / CI checkout (submodule & node_modules present): invokes kit/tools/build.py directly
-    with zero network access.
-  - MGU Store on-unit build (no .git, submodule empty / node_modules absent): reads pinned
-    hashes from vendor/deps.lock.json, downloads only the minimal required vendor files (~1 MB
-    gzipped from raw.githubusercontent.com) and npm tarballs (~35 KB from registry.npmjs.org)
-    through MGU Store's https_proxy, verifies every SHA-256 / SHA-512 hash, and runs build.py
-    so fit_to_unit() trims the SOME/IP manifest for the target head unit.
-  - Maintainer lockfile refresh:
-      python3 scripts/mgu_build.py --update-lock
+    python3 scripts/mgu_build.py --stub-sdk cluster_metrics   # local dev/test build
+    python3 scripts/mgu_build.py --omit-sdk cluster_metrics   # MGU Store on-unit build
+
+Outputs in dist/:
+    <id>@<ver>.tgz   npm-format OAP package (MGU Store & MainApp preinstalled format)
+    <id>@<ver>.mgu   standalone install bundle (omitted when MGU_OUT is set)
+    <id>/            staged package + installed rhmiData tree (cleaned when MGU_OUT is set)
 """
 import argparse
-import base64
-from concurrent.futures import ThreadPoolExecutor, as_completed
+import copy
 import gzip
-import hashlib
-import http.client
-import io
 import json
 import os
-import posixpath
 import re
 import shutil
-import ssl
-import subprocess
 import sys
 import tarfile
-import threading
-import time
-import urllib.parse
+import uuid
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.abspath(os.path.join(SCRIPT_DIR, '..'))
-LOCK_FILE = os.path.join(ROOT, 'vendor', 'deps.lock.json')
-DEFAULT_RAW_BASE = 'https://raw.githubusercontent.com'
+DEFAULT_ROOT = os.path.abspath(os.path.join(SCRIPT_DIR, '..'))
 
-VENDOR_BASE_DIRS = (
-    'kit/runtime',
-    'kit/platform',
-    'kit/tools/oapgen',
-)
-VENDOR_BASE_FILES = (
-    'kit/tools/build.py',
-    'kit/tools/pack_data.py',
-    'kit/tools/localize.py',
-    'kit/tools/locale-revisions.json',
-    'kit/tools/make_icon.js',
-)
-VENDOR_SKIP_FILES = {
-    'kit/runtime/fonts/gear_barlow.json',
-    'kit/runtime/fonts/OFL-Barlow.txt',
+# Preserve exact UUID namespace from original Cluster+ releases so in-car upgrades
+# keep existing app tiles, bookmarks, permissions, and data/settings.json intact.
+NS = uuid.UUID('6b1d3a52-8f0e-4c4b-9a77-0d0c4d4e5f10')
+
+# Must match apps/cluster_metrics/lib/hmi_text.js SLOT_COUNT
+DYNAMIC_TEXT_SLOTS = 128
+
+# BMW oap-sdk RHMI text bundle languages (includes North American es_MX & zh_yue_Hans_CN)
+LANGS = [
+    'ar_AE', 'cs_CZ', 'da_DK', 'de_DE', 'el_GR', 'en_GB', 'en_US', 'es_ES', 'es_MX',
+    'fi_FI', 'fr_CA', 'fr_FR', 'he_IL', 'hu_HU', 'id_ID', 'it_IT', 'ja_JP', 'ko_KR',
+    'nb_NO', 'nl_NL', 'no_NO', 'pl_PL', 'pt_BR', 'pt_PT', 'ro_RO', 'ru_RU', 'sk_SK',
+    'sl_SI', 'sv_SE', 'th_TH', 'tr_TR', 'uk_UA', 'vi_VN', 'zh_CN', 'zh_TW',
+    'zh_yue_Hans_CN', 'zh_yue_Hant_HK',
+]
+
+# Default mapping from locales/<code>.json stem -> BMW RHMI text file basenames
+LOCALE_RHMI_FILES = {
+    'es': ['es_ES', 'es_MX'],
+    'zh-CN': ['zh_CN', 'zh_yue_Hans_CN'],
+    'zh-TW': ['zh_TW', 'zh_yue_Hant_HK'],
+    'de': ['de_DE'],
+    'fr': ['fr_FR', 'fr_CA'],
+    'it': ['it_IT'],
+    'ja': ['ja_JP'],
+    'ko': ['ko_KR'],
+    'nl': ['nl_NL'],
+    'pl': ['pl_PL'],
+    'pt': ['pt_PT', 'pt_BR'],
+    'ru': ['ru_RU'],
 }
 
-MAX_WORKERS = 4
-MAX_RETRIES = 3
-CONNECT_TIMEOUT = 30
-MAX_REDIRECTS = 5
+NATIVE = [
+    'certmgr', 'codings', 'ecu', 'nare_logging', 'necemapaths', 'personalization',
+    'smrf-native-cpp', 'someip', 'wscpp-client',
+]
+
+CLOCK_IFACE, CLOCK_FIELD = 'de.bmw.infotainment.KombiIF', 'statusShowTimeDate'
+TASU_IFACE = 'com.harman.infotainment.systemfunctions.tasu.tasu.InternalTasu'
+COND_IFACE, COND_FIELDS = 'de.bmw.infrastructure.VehicleCondition', ('VehicleCondition', 'vehicleConditionNoCrc')
+
+PLATFORM_PROXIES = {
+    'de.bmw.infotainment.hmi.entrypoint.EntryPoint': '*',
+    'de.bmw.infotainment.hmi.entrypoint.EntryPointManager': '*',
+    'de.bmw.infotainment.hmi.remote.RemoteHmi': '*',
+    'de.bmw.infotainment.hmi.remote.RemoteHmiApplication': '*',
+    'de.bmw.infotainment.hmi.resourcemanagement.ResourceBundle': '*',
+    'de.bmw.infotainment.hmi.resourcemanagement.ResourceManager': '*',
+    'de.bmw.infotainment.hmi.resourcemanagement.StringBundle': '*',
+    'de.bmw.infotainment.hmi.usecasemanagement.UseCaseInstance': '*',
+    'de.bmw.infotainment.hmi.usecasemanagement.UseCaseProvider': '*',
+    'de.bmw.infotainment.hmi.usecasemanagement.UseCaseRegistry': {
+        'attributes': {'useCaseIds': 'r'}, 'broadcasts': ['registryUpdate'], 'instances': '*', 'methods': ['getProvider'],
+    },
+    'de.bmw.infotainment.lifecycle.lifecycle.Lifecycle': {
+        'attributes': {'powerStateDetailed': 'rs'}, 'instances': 'Front',
+    },
+    'de.bmw.infotainment.personalization.SessionManager': '*',
+    'de.bmw.infotainment.personalization.UserAccount': {
+        'attributes': {'firstName': 'rs', 'gcid': 'rs', 'id': 'r', 'name': 'rs', 'type': 'r'},
+        'broadcasts': ['requestUpdateConnectedDriveCredentials'], 'instances': '*',
+    },
+    'de.bmw.infotainment.dataprivacy.privacysettings.PrivacySettings': {
+        'attributes': {'allSettings': 'rs'}, 'instances': '1',
+        'methods': ['addOrUpdateSetting', 'setDynamicAvailable', 'setDynamicEnable'],
+    },
+    'de.bmw.infotainment.telematic.oap.AppBookmarks': {
+        'instances': ['${userId}'], 'methods': ['registerBookmark'],
+    },
+    'de.bmw.infotainment.telematic.oap.PrivateEntryPoint': {
+        'instances': ['${userId}'],
+        'methods': ['registerEntryPoint', 'unregisterEntryPoint', 'setSelected', 'setAvailability'],
+    },
+    'de.bmw.infotainment.telematic.oap.WakeUpOnDemand': {
+        'instances': ['${userId}'], 'methods': ['registerParticipant', 'unregisterParticipant'],
+    },
+    'de.bmw.infotainment.telematic.oap.WodControl': {
+        'instances': '${userId}', 'methods': ['offerService', 'stopOfferingService'],
+    },
+    'de.bmw.infotainment.telematic.oapcontroller.OAPController': '*',
+    # Platform interfaces required by newer donor oap-sdk bundles
+    'de.bmw.infotainment.hmi.entrypoint2.EntryPoint2': '*',
+    'de.bmw.infotainment.hmi.entrypoint2.EntryPointManager2': '*',
+    'de.bmw.infotainment.hmi.remote2.RemoteHmi2': '*',
+    'de.bmw.infotainment.hmi.remote2.RemoteHmiApplication2': '*',
+    'de.bmw.infotainment.hmi.resourcemanagement2.ResourceManager2': '*',
+    'de.bmw.infotainment.hmi.resourcemanagement2.ResourceBundle2': '*',
+    'de.bmw.infotainment.hmi.resourcemanagement2.StringBundle2': '*',
+    'de.bmw.infotainment.hmi.usecasemanagement.UseCaseContext': '*',
+    'de.bmw.infotainment.telematic.oap.PrivateEntryPoint2': {
+        'instances': ['${userId}'], 'methods': ['genericMethod'],
+    },
+    'de.bmw.infotainment.telematic.provisioning.Provisioning': {
+        'broadcasts': ['provisioningDataJSON'], 'instances': '1',
+        'methods': ['getValueJSON', 'setFilterForProvisioningData'],
+    },
+    'de.bmw.infotainment.vehicle.Vehicle': {
+        'attributes': {'statusNewCurrentUnitsStatusExt': 'rs'}, 'instances': '1',
+    },
+    'de.bmw.infrastructure.EnvironmentalInformation': {
+        'attributes': {'UnitBN2020': 'rs'}, 'instances': '1',
+    },
+    'org.genivi.nodestatemanager.Consumer': {
+        'broadcasts': ['ShutdownEvents', 'SessionStateChanged'], 'instances': 'NSMConsumer',
+        'methods': ['LifecycleRequestComplete', 'RegisterShutdownClient', 'UnRegisterShutdownClient'],
+    },
+}
+
+PLATFORM_SERVICES = {
+    'de.bmw.infotainment.telematic.oap.AppStatus': {'instances': ['${userId}']},
+    'de.bmw.infotainment.telematic.oap.TriggersControl': {'instances': ['${userId}']},
+}
+
+# Property IDs: Enabled=1 Visible=2 Focusable=3 ParentState=9
+WIDGETS = {
+    'graphic': ('label', 'LT_Label_1Graphic_Scalable', {2: 1, 3: 0}),
+    'barbutton': ('button', 'LT_Button_1Row_Laptimer', {3: 3}),
+    'header': ('label', 'LT_Label_Header_1Row', {2: 1, 3: 0}),
+    'text': ('label', 'LT_Label_1Row', {2: 1, 3: 0}),
+    'text3': ('label', 'LT_Label_3Row_1TextDyn', {2: 1, 3: 0}),
+    'button': ('button', 'LT_Button_1Row', {2: 1, 3: 2}),
+    'iconbutton': ('button', 'LT_Button_1Row_1IconLeft', {2: 1, 3: 2}),
+    'twocol': ('button', 'LT_Button_1Row_2Col7030_2Text', {2: 1, 3: 2}),
+    'tworow': ('button', 'LT_Button_2Row_2Text', {2: 1, 3: 2}),
+    'checkbox': ('checkBox', 'LT_CheckBox_1Row', {2: 1, 3: 2}),
+    'scroll': ('label', 'LT_ScrollLabel_UnlimitedRow_TextDyn', {2: 1, 3: 1}),
+    'laptimer': ('label', 'LT_Label_Laptimer', {3: 0}),
+}
 
 
-def sha256_bytes(data):
-    return hashlib.sha256(data).hexdigest()
+def u(app_id, what):
+    return str(uuid.uuid5(NS, app_id + ':' + what))
 
 
-def sha256_file(path):
-    h = hashlib.sha256()
-    with open(path, 'rb') as f:
-        while True:
-            chunk = f.read(65536)
-            if not chunk:
-                break
-            h.update(chunk)
-    return h.hexdigest()
-
-
-def verify_sri(data, integrity, label):
-    """Verify npm Subresource Integrity string (e.g. 'sha512-<base64>')."""
-    if not isinstance(integrity, str) or '-' not in integrity:
-        raise RuntimeError('%s: invalid integrity field %r' % (label, integrity))
-    algo, expected_b64 = integrity.split('-', 1)
-    if algo not in ('sha512', 'sha384', 'sha256'):
-        raise RuntimeError('%s: unsupported integrity algorithm %r' % (label, algo))
-    actual_b64 = base64.b64encode(getattr(hashlib, algo)(data).digest()).decode('ascii')
-    if actual_b64 != expected_b64:
-        raise RuntimeError('%s: %s integrity mismatch (expected %s, got %s)' % (label, algo, expected_b64, actual_b64))
-
-
-def safe_relpath(rel):
-    """Ensure a relative path stays strictly inside its target directory."""
-    if not isinstance(rel, str) or not rel or rel.startswith('/') or '\\' in rel:
-        raise RuntimeError('unsafe relative path: %r' % (rel,))
-    norm = posixpath.normpath(rel)
-    if norm in ('.', '..') or norm.startswith('../') or norm.startswith('/'):
-        raise RuntimeError('unsafe relative path: %r' % (rel,))
-    return norm
-
-
-def parse_gitmodules_vendor(root):
-    gm_path = os.path.join(root, '.gitmodules')
-    if not os.path.isfile(gm_path):
-        raise SystemExit('Missing %s' % gm_path)
-    text = open(gm_path, encoding='utf-8').read()
-    cur_path = None
-    cur_url = None
-    entries = []
-    for raw_line in text.splitlines():
-        line = raw_line.strip()
-        if line.startswith('[submodule '):
-            if cur_path and cur_url:
-                entries.append((cur_path, cur_url))
-            cur_path, cur_url = None, None
-        elif '=' in line:
-            k, v = [p.strip() for p in line.split('=', 1)]
-            if k == 'path':
-                cur_path = v
-            elif k == 'url':
-                cur_url = v
-    if cur_path and cur_url:
-        entries.append((cur_path, cur_url))
-    for sub_path, sub_url in entries:
-        if sub_path.startswith('vendor/'):
-            m = re.search(r'github\.com[:/]([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?$', sub_url)
-            if not m:
-                raise SystemExit('Unsupported submodule URL for %s: %s' % (sub_path, sub_url))
-            return sub_path, m.group(1)
-    raise SystemExit('No vendor/* submodule found in %s' % gm_path)
-
-
-def discover_app_deps(root, app_ids=None):
-    """Read vendorFiles and npmFiles declared across apps/*/app.json."""
-    apps_dir = os.path.join(root, 'apps')
-    vendor_files = set()
-    npm_files = {}  # pkg_name -> set(rel_inside_pkg)
-    if not os.path.isdir(apps_dir):
-        return vendor_files, npm_files
-    ids = list(app_ids) if app_ids else sorted(os.listdir(apps_dir))
-    for app_id in ids:
-        spec_path = os.path.join(apps_dir, app_id, 'app.json')
-        if not os.path.isfile(spec_path):
-            continue
-        spec = json.load(open(spec_path, encoding='utf-8'))
-        for rel in (spec.get('vendorFiles') or {}).values():
-            vendor_files.add(safe_relpath(rel))
-        for rel_mod in (spec.get('npmFiles') or {}).values():
-            norm = safe_relpath(rel_mod)
-            parts = norm.split('/')
-            if parts[0].startswith('@') and len(parts) >= 3:
-                pkg = parts[0] + '/' + parts[1]
-                inner = '/'.join(parts[2:])
-            elif len(parts) >= 2:
-                pkg = parts[0]
-                inner = '/'.join(parts[1:])
-            else:
-                raise SystemExit('Invalid npmFiles path %r in %s' % (rel_mod, spec_path))
-            npm_files.setdefault(pkg, set()).add(inner)
-    return vendor_files, npm_files
-
-
-def collect_vendor_file_list(vendor_dir, extra_vendor_files):
-    files = set()
-    for base_rel in VENDOR_BASE_DIRS:
-        base_abs = os.path.join(vendor_dir, *base_rel.split('/'))
-        if not os.path.isdir(base_abs):
-            raise SystemExit('Missing required vendor directory: %s' % base_abs)
-        for dp, dns, fns in os.walk(base_abs):
-            rel_dp = os.path.relpath(dp, vendor_dir).replace(os.sep, '/')
-            if rel_dp == 'kit/runtime' and 'locales' in dns:
-                dns.remove('locales')
-            dns.sort()
-            for fn in sorted(fns):
-                if fn.startswith('.') or fn.endswith('.pyc'):
-                    continue
-                rel = (rel_dp + '/' + fn) if rel_dp != '.' else fn
-                if rel in VENDOR_SKIP_FILES:
-                    continue
-                files.add(rel)
-    for rel in VENDOR_BASE_FILES:
-        abs_p = os.path.join(vendor_dir, *rel.split('/'))
-        if not os.path.isfile(abs_p):
-            raise SystemExit('Missing required vendor file: %s' % abs_p)
-        files.add(rel)
-    for rel in extra_vendor_files:
-        abs_p = os.path.join(vendor_dir, *rel.split('/'))
-        if not os.path.isfile(abs_p):
-            raise SystemExit('Missing vendorFiles entry %s (%s)' % (rel, abs_p))
-        files.add(rel)
-    return sorted(files)
-
-
-def update_lock(root):
-    """Regenerate vendor/deps.lock.json from the local submodule & package-lock.json."""
-    sub_path, sub_repo = parse_gitmodules_vendor(root)
-    vendor_dir = os.path.join(root, *sub_path.split('/'))
-    if not os.path.isfile(os.path.join(vendor_dir, 'kit', 'tools', 'build.py')):
-        raise SystemExit('Vendor submodule is not checked out at %s' % vendor_dir)
-    commit = subprocess.check_output(
-        ['git', '-C', vendor_dir, 'rev-parse', 'HEAD'], encoding='utf-8'
-    ).strip()
-    if not re.match(r'^[0-9a-f]{40}$', commit):
-        raise SystemExit('Unexpected submodule HEAD commit: %r' % (commit,))
-
-    extra_vendor, npm_needed = discover_app_deps(root)
-    vendor_rels = collect_vendor_file_list(vendor_dir, extra_vendor)
-    vendor_hashes = {rel: sha256_file(os.path.join(vendor_dir, *rel.split('/'))) for rel in vendor_rels}
-
-    pkg_lock_path = os.path.join(root, 'package-lock.json')
-    pkg_lock = json.load(open(pkg_lock_path, encoding='utf-8')) if os.path.isfile(pkg_lock_path) else {}
-    lock_pkgs = pkg_lock.get('packages') or {}
-
-    npm_lock = {}
-    for pkg_name in sorted(npm_needed):
-        entry = lock_pkgs.get('node_modules/' + pkg_name)
-        if not entry:
-            raise SystemExit('package-lock.json has no entry for node_modules/%s' % pkg_name)
-        tarball = entry.get('resolved')
-        integrity = entry.get('integrity')
-        version = entry.get('version')
-        if not tarball or not integrity or not version:
-            raise SystemExit('package-lock.json entry for %s lacks version/resolved/integrity' % pkg_name)
-        file_hashes = {}
-        for inner in sorted(npm_needed[pkg_name]):
-            fp = os.path.join(root, 'node_modules', *pkg_name.split('/'), *inner.split('/'))
-            if not os.path.isfile(fp):
-                raise SystemExit('Missing %s (run npm ci first)' % fp)
-            file_hashes[inner] = sha256_file(fp)
-        npm_lock[pkg_name] = {
-            'version': version,
-            'tarball': tarball,
-            'integrity': integrity,
-            'files': file_hashes,
-        }
-
-    doc = {
-        'schema': 1,
-        'vendor': {
-            'path': sub_path,
-            'repo': sub_repo,
-            'commit': commit,
-            'files': vendor_hashes,
-        },
-        'npm': npm_lock,
-    }
-    lock_path = os.path.join(root, 'vendor', 'deps.lock.json')
-    os.makedirs(os.path.dirname(lock_path), exist_ok=True)
-    with open(lock_path, 'w', encoding='utf-8', newline='\n') as f:
-        json.dump(doc, f, indent=2)
-        f.write('\n')
-    print('Updated %s: %s@%s (%d vendor files, %d npm package(s))' % (
-        os.path.relpath(lock_path, root), sub_repo, commit[:10], len(vendor_hashes), len(npm_lock)))
-
-
-class KeepAliveFetcher:
-    """Thread-safe HTTP/HTTPS fetcher honoring http_proxy/https_proxy (including Basic auth)
-    and SSL_CERT_FILE / MGU Store's sitecustomize.py, reusing persistent TLS tunnels per thread."""
-
+class Ids:
     def __init__(self):
-        self._tls = threading.local()
-        self._lock = threading.Lock()
-        self._all_conns = set()
-        cafile = os.environ.get('SSL_CERT_FILE')
-        self._ssl_ctx = ssl.create_default_context(
-            cafile=cafile if cafile and os.path.isfile(cafile) else None
-        )
+        self.n = 0
 
-    def _proxy_for(self, scheme):
-        if scheme == 'https':
-            raw = os.environ.get('https_proxy') or os.environ.get('HTTPS_PROXY')
-        else:
-            raw = os.environ.get('http_proxy') or os.environ.get('HTTP_PROXY')
-        if not raw:
-            return None
-        p = urllib.parse.urlsplit(raw)
-        if not p.hostname:
-            return None
-        auth = None
-        if p.username is not None or p.password is not None:
-            user = urllib.parse.unquote(p.username or '')
-            pwd = urllib.parse.unquote(p.password or '')
-            tok = base64.b64encode(('%s:%s' % (user, pwd)).encode('utf-8')).decode('ascii')
-            auth = 'Basic ' + tok
-        return (p.hostname, p.port or (443 if p.scheme == 'https' else 80), auth)
-
-    def _pool(self):
-        pool = getattr(self._tls, 'conns', None)
-        if pool is None:
-            pool = {}
-            self._tls.conns = pool
-        return pool
-
-    def _drop_conn(self, key):
-        pool = self._pool()
-        c = pool.pop(key, None)
-        if c is not None:
-            with self._lock:
-                self._all_conns.discard(c)
-            try:
-                c.close()
-            except Exception:
-                pass
-
-    def _get_conn(self, scheme, host, port):
-        proxy = self._proxy_for(scheme)
-        key = (scheme, host, port, proxy)
-        pool = self._pool()
-        conn = pool.get(key)
-        if conn is not None:
-            return conn, key, proxy
-        if scheme == 'https':
-            if proxy:
-                phost, pport, pauth = proxy
-                conn = http.client.HTTPSConnection(phost, pport, timeout=CONNECT_TIMEOUT, context=self._ssl_ctx)
-                hdrs = {'Proxy-Authorization': pauth} if pauth else {}
-                conn.set_tunnel(host, port, headers=hdrs)
-            else:
-                conn = http.client.HTTPSConnection(host, port, timeout=CONNECT_TIMEOUT, context=self._ssl_ctx)
-        elif scheme == 'http':
-            if proxy:
-                phost, pport, _ = proxy
-                conn = http.client.HTTPConnection(phost, pport, timeout=CONNECT_TIMEOUT)
-            else:
-                conn = http.client.HTTPConnection(host, port, timeout=CONNECT_TIMEOUT)
-        else:
-            raise RuntimeError('Unsupported URL scheme: %s' % scheme)
-        pool[key] = conn
-        with self._lock:
-            self._all_conns.add(conn)
-        return conn, key, proxy
-
-    def get(self, url, redirects=0):
-        if redirects > MAX_REDIRECTS:
-            raise RuntimeError('Too many redirects for %s' % url)
-        u = urllib.parse.urlsplit(url)
-        scheme = u.scheme.lower()
-        host = u.hostname
-        port = u.port or (443 if scheme == 'https' else 80)
-        path = u.path or '/'
-        if u.query:
-            path += '?' + u.query
-
-        last_err = None
-        for attempt in range(MAX_RETRIES):
-            conn, key, proxy = self._get_conn(scheme, host, port)
-            try:
-                req_target = url if (scheme == 'http' and proxy) else path
-                headers = {
-                    'User-Agent': 'idrive7-cluster-plus-build/1',
-                    'Accept-Encoding': 'gzip',
-                    'Connection': 'keep-alive',
-                }
-                if scheme == 'http' and proxy and proxy[2]:
-                    headers['Proxy-Authorization'] = proxy[2]
-                    headers['Connection'] = 'close'
-                conn.request('GET', req_target, headers=headers)
-                resp = conn.getresponse()
-                body = resp.read()
-                status = resp.status
-                enc = (resp.getheader('Content-Encoding') or '').lower()
-                loc = resp.getheader('Location')
-                if (resp.getheader('Connection') or '').lower() == 'close' or (scheme == 'http' and proxy):
-                    self._drop_conn(key)
-                if status in (301, 302, 303, 307, 308) and loc:
-                    next_url = urllib.parse.urljoin(url, loc)
-                    return self.get(next_url, redirects + 1)
-                if status != 200:
-                    raise RuntimeError('HTTP %d for %s' % (status, url))
-                if enc == 'gzip':
-                    body = gzip.decompress(body)
-                return body
-            except Exception as e:
-                self._drop_conn(key)
-                last_err = e
-                if attempt + 1 < MAX_RETRIES:
-                    time.sleep(0.5 * (attempt + 1))
-        raise RuntimeError('Failed to fetch %s: %s' % (url, last_err))
-
-    def close(self):
-        with self._lock:
-            conns = list(self._all_conns)
-            self._all_conns.clear()
-        for c in conns:
-            try:
-                c.close()
-            except Exception:
-                pass
-        pool = self._pool()
-        pool.clear()
+    def __call__(self):
+        self.n += 1
+        return self.n
 
 
-def missing_deps(root, lock, app_ids):
-    """Return (missing_vendor_rels, missing_npm_pkgs) relative to root."""
-    vendor_cfg = lock.get('vendor') or {}
-    vendor_rel_root = safe_relpath(vendor_cfg.get('path', 'vendor/cauliflowermossgrape-idrive7-apps'))
-    vendor_dir = os.path.join(root, *vendor_rel_root.split('/'))
+def sid(app_id, key):
+    return 'SID_' + re.sub(r'[^A-Z0-9]+', '_', (app_id + '_' + key).upper()).strip('_')
 
-    # If the submodule's build.py AND every declared vendorFile already exist locally, skip vendor fetch.
-    extra_vendor, npm_needed = discover_app_deps(root, app_ids)
-    have_build_py = os.path.isfile(os.path.join(vendor_dir, 'kit', 'tools', 'build.py'))
-    have_all_vendor_files = have_build_py and all(
-        os.path.isfile(os.path.join(vendor_dir, *rel.split('/'))) for rel in extra_vendor
-    )
-    if have_all_vendor_files:
-        miss_vendor = []
+
+def setting_options(s):
+    if s['type'] == 'choice':
+        values = [o[0] for o in s['options']]
+        labels = [o[1] for o in s['options']]
     else:
-        locked_files = vendor_cfg.get('files') or {}
-        miss_vendor = [
-            rel for rel in sorted(locked_files)
-            if not os.path.isfile(os.path.join(vendor_dir, *safe_relpath(rel).split('/')))
-        ]
+        steps = s.get('steps') or []
+        unit = (' ' + s['unit']) if s.get('unit') else ''
+        named = s.get('labels') or {}
+        alts = list((s.get('units') or {}).values()) if s.get('unitBy') else []
 
-    miss_npm = []
-    npm_cfg = lock.get('npm') or {}
-    for pkg_name in sorted(npm_needed):
-        inners = npm_needed[pkg_name]
-        if all(os.path.isfile(os.path.join(root, 'node_modules', *pkg_name.split('/'), *inner.split('/')))
-               for inner in inners):
+        def fmt(v):
+            if alts and isinstance(v, (int, float)):
+                parts = [('%g' % v) + unit]
+                for alt in alts:
+                    parts.append('%d %s' % (int(v * alt.get('mul', 1) + alt.get('add', 0) + 0.5), alt['unit']))
+                return ' / '.join(parts)
+            return ('%g' % v) + unit
+
+        values = list(steps)
+        labels = [named.get('%g' % v, fmt(v)) for v in steps]
+    if s.get('markDefault'):
+        labels = [lb + ' (default)' if v == s.get('default') else lb for v, lb in zip(values, labels)]
+    return values, labels
+
+
+def build_ui(spec):
+    """Generate iDrive 7 (application.xml, uiDescription.json, en_strings, state_ids)."""
+    app_id = spec['id']
+    nid = Ids()
+    strings = {sid(app_id, 'TITLE'): spec['title']}
+    xml = ['<?xml version="1.0" encoding="UTF-8"?>', '<application>']
+    ui = {'schemaVersion': '1.3.0', 'containers': {}}
+    screens = list(spec.get('screens', []))
+    if spec.get('settings') and not any(bool(sc.get('settings')) for sc in screens):
+        screens.append({'name': 'SETTINGS', 'kind': 'settings', 'title': 'Settings'})
+    state_ids = {scr['name']: None for scr in screens}
+    main_id = None
+
+    def comp(kind, name, rows=None, extra_props=None, cells=None):
+        ctype, widget, props = WIDGETS[kind]
+        cid = nid()
+        p = dict(props)
+        p.update(extra_props or {})
+        x = ['            <component id="%d" type="%s"%s>' % (cid, ctype, (' widget="%s"' % widget) if widget else '')]
+        for k, v in p.items():
+            x.append('                <property id="%s" value="%s"/>' % (k, v))
+        x.append('            </component>')
+        c = {'type': ctype, 'name': name}
+        pj = {}
+        if 1 in p:
+            pj['Enabled'] = {'value': p[1], 'type': 'UInt'}
+        if 2 in p:
+            pj['Visible'] = {'value': p[2], 'type': 'UInt'}
+        if 3 in p:
+            pj['Focusable'] = {'value': p[3], 'type': 'UInt'}
+        if pj:
+            c['properties'] = pj
+        if rows is not None:
+            c['rows'] = rows
+        if cells is not None:
+            c['cells'] = cells
+        return cid, x, c
+
+    def text_row(key, text, cell='Text'):
+        s_id = sid(app_id, key)
+        strings[s_id] = str(text)
+        return {cell: {'value': s_id, 'type': 'StringId'}}
+
+    def settings_items(items, subset=None, include_repo=True):
+        by_key = {s['key']: s for s in spec.get('settings', [])}
+        entries = list(subset) if isinstance(subset, list) else [s['key'] for s in spec.get('settings', []) if not s.get('hidden')]
+        for ent in entries:
+            if isinstance(ent, list):
+                kindi, name = ent[0], ent[1]
+                label = ent[2] if len(ent) > 2 else ''
+                extra = ent[3] if len(ent) > 3 and isinstance(ent[3], dict) else None
+                if kindi == 'twocol':
+                    rows = [{'Text1stCol': {'value': str(label), 'type': 'Text'}, 'Text2ndCol': {'value': '', 'type': 'Text'}}]
+                elif kindi == 'tworow':
+                    rows = [{'Text1stRow': {'value': str(label), 'type': 'Text'}, 'Text2ndRow': {'value': '', 'type': 'Text'}}]
+                else:
+                    rows = [text_row(name, label)] if label else [{'Text': {'value': '', 'type': 'Text'}}]
+                items.append(comp(kindi, name, rows=rows, extra_props=extra))
+                continue
+            s = by_key.get(ent)
+            if not s:
+                raise SystemExit('%s: unknown setting key %r in screen settings subset' % (app_id, ent))
+            if s.get('hidden'):
+                continue
+            name = 'SET_' + s['key'].upper()
+            if s['type'] == 'bool':
+                items.append(comp('checkbox', name, rows=[text_row('SET_' + s['key'], s['label'])]))
+            elif s['type'] in ('choice', 'number'):
+                values, labels = setting_options(s)
+                did = nid()
+                default_idx = values.index(s['default']) if s['default'] in values else 0
+                items.append((did, ['            <component id="%d" type="dropDownMenu"/>' % did], {
+                    'type': 'dropDownMenu',
+                    'name': name,
+                    'rows': [{'ItemText': {'value': str(lb), 'type': 'Text'}} for lb in labels],
+                    'cells': {
+                        'HeaderText': {'value': str(s['label']), 'type': 'Text'},
+                        'SelectedItem': {'value': default_idx, 'type': 'UInt'},
+                    },
+                }))
+            else:
+                strings[sid(app_id, 'SET_' + s['key'])] = s['label']
+                items.append(comp('tworow', name, rows=[{
+                    'Text1stRow': {'value': str(s['label']), 'type': 'Text'},
+                    'Text2ndRow': {'value': '', 'type': 'Text'},
+                }]))
+        if include_repo and spec.get('repoLink', True):
+            repo_title = sid(app_id, 'REPO_CREDITS_TITLE')
+            repo_link = sid(app_id, 'REPO_CREDITS_LINK')
+            strings[repo_title] = spec.get('repoTitle', 'GitHub Repository')
+            strings[repo_link] = spec.get('repoLink', '')
+            items.append(comp('tworow', 'REPO_CREDITS', rows=[{
+                'Text1stRow': {'value': repo_title, 'type': 'StringId'},
+                'Text2ndRow': {'value': repo_link, 'type': 'StringId'},
+            }]))
+
+    for scr in screens:
+        cid = nid()
+        state_ids[scr['name']] = cid
+        kind = scr.get('kind', 'list')
+        widget = 'LT_State_Laptimer' if kind == 'canvas' else 'LT_State_Wide' if kind in ('settings', 'menu') else 'LT_State_Regular_ContentHidden'
+        cont = {'type': 'state', 'name': scr['name'], 'components': {}}
+        x = ['    <container id="%d" type="state" widget="%s">' % (cid, widget)]
+        if main_id is not None and scr.get('parent', True):
+            x.append('        <property id="9" value="%d"/>' % main_id)
+            cont['properties'] = {'ParentState': {'value': main_id, 'type': 'UInt'}}
+        groups = []
+        if kind == 'settings':
+            items = []
+            settings_items(items)
+            groups.append(('List', items))
+        else:
+            items = []
+            for it in scr.get('items', []):
+                kindi, name = it[0], it[1]
+                label = it[2] if len(it) > 2 else ''
+                extra = it[3] if len(it) > 3 and isinstance(it[3], dict) else None
+                if kindi == 'twocol':
+                    rows = [{'Text1stCol': {'value': str(label), 'type': 'Text'}, 'Text2ndCol': {'value': '', 'type': 'Text'}}]
+                elif kindi == 'tworow':
+                    rows = [{'Text1stRow': {'value': str(label), 'type': 'Text'}, 'Text2ndRow': {'value': '', 'type': 'Text'}}]
+                elif kindi == 'graphic':
+                    rows = [{'Graphic': {'value': '', 'type': 'Text'}}]
+                elif kindi == 'laptimer':
+                    rows = [{}]
+                else:
+                    rows = [text_row(name, label)] if label else [{'Text': {'value': '', 'type': 'Text'}}]
+                items.append(comp(kindi, name, rows=rows, extra_props=extra))
+            if kind == 'menu' and scr.get('settings'):
+                include_repo = scr.get('repoLink', scr.get('settings') is True)
+                settings_items(items, scr.get('settings'), include_repo=include_repo)
+            groups.append(('List', items))
+
+        tid = nid()
+        groups.append(('Titlebar', [(
+            tid,
+            ['            <component id="%d" type="title"/>' % tid],
+            {'type': 'title', 'name': scr['name'] + '_TITLE',
+             'rows': [text_row(scr['name'] + '_TITLE', scr.get('title', spec['title']))]},
+        )]))
+        for gname, gitems in groups:
+            gid = nid()
+            x.append('        <layoutGroup id="%d" name="%s">' % (gid, gname))
+            if gname != 'Titlebar':
+                x.append('            <property id="3" value="1"/>')
+            for (ccid, cx, cc) in gitems:
+                x += cx
+                cont['components'][str(ccid)] = cc
+            x.append('        </layoutGroup>')
+        x.append('    </container>')
+        xml += x
+        ui['containers'][str(cid)] = cont
+        if main_id is None:
+            main_id = cid
+
+    xml.append('</application>')
+    return '\n'.join(xml) + '\n', ui, strings, state_ids
+
+
+def promote_unicode_resources(ui, strings):
+    """Promote static non-empty Text cells to stable StringIds + reserve dynamic UTF-8 slots."""
+    counter = [0]
+
+    def visit(obj):
+        if isinstance(obj, dict):
+            val = obj.get('value')
+            if obj.get('type') == 'Text' and isinstance(val, str) and val:
+                s_id = 'SID_CN_STATIC_%04d' % counter[0]
+                counter[0] += 1
+                strings[s_id] = val
+                obj.update(value=s_id, type='StringId')
+            else:
+                for v in obj.values():
+                    visit(v)
+        elif isinstance(obj, list):
+            for v in obj:
+                visit(v)
+
+    visit(ui)
+    for n in range(DYNAMIC_TEXT_SLOTS):
+        strings['SID_CN_DYNAMIC_%04d' % n] = ''
+    if len(strings) > 1024:
+        raise ValueError('HMI string bundle exceeds BMW 1024-resource budget (%d)' % len(strings))
+
+
+def load_rhmi_locale_tables(adir, base_strings):
+    """Build per-SDK-language RHMI string tables from apps/<id>/locales/*.json."""
+    tables = {lang: base_strings for lang in LANGS}
+    loc_dir = os.path.join(adir, 'locales')
+    if not os.path.isdir(loc_dir):
+        return tables
+
+    for fn in sorted(os.listdir(loc_dir)):
+        if not fn.endswith('.json'):
             continue
-        if pkg_name not in npm_cfg:
-            raise SystemExit('Missing node_modules/%s and no entry in vendor/deps.lock.json' % pkg_name)
-        miss_npm.append(pkg_name)
+        code = fn[:-5]
+        with open(os.path.join(loc_dir, fn), 'r', encoding='utf-8') as f:
+            cat = json.load(f)
+        rhmi_map = cat.get('rhmi') or {}
+        if not isinstance(rhmi_map, dict) or not rhmi_map:
+            continue
+        sdk_langs = cat.get('rhmiTexts') or LOCALE_RHMI_FILES.get(code) or []
+        if not sdk_langs:
+            continue
+        translated = {}
+        for s_id, en_val in base_strings.items():
+            translated[s_id] = rhmi_map.get(en_val, en_val) if en_val else en_val
+        if len(translated) > 1024:
+            raise ValueError('Locale %s RHMI string bundle exceeds 1024 budget (%d)' % (code, len(translated)))
+        for sdk_lang in sdk_langs:
+            tables[sdk_lang] = translated
+    return tables
 
-    return miss_vendor, miss_npm
+
+def manifest_for(spec):
+    proxies = copy.deepcopy(PLATFORM_PROXIES)
+    for iface, fields in (spec.get('signals') or {}).items():
+        if isinstance(fields, dict):
+            fields = dict(fields)
+            inst = fields.pop('_instances', '1')
+            entry = {'instances': inst}
+            attrs = {k: v for k, v in fields.items() if not k.startswith('_')}
+            meths = fields.get('_methods')
+            evts = fields.get('_broadcasts')
+            if attrs:
+                entry['attributes'] = attrs
+            if meths:
+                entry['methods'] = meths
+            if evts:
+                entry['broadcasts'] = evts
+        else:
+            entry = '*'
+        proxies[iface] = entry
+
+    k = proxies.get(CLOCK_IFACE)
+    if k is None:
+        proxies[CLOCK_IFACE] = {'instances': '1', 'attributes': {CLOCK_FIELD: 'rs'}}
+    elif isinstance(k, dict):
+        k.setdefault('attributes', {}).setdefault(CLOCK_FIELD, 'rs')
+
+    if TASU_IFACE in proxies or COND_IFACE in proxies:
+        vc = proxies.get(COND_IFACE)
+        if vc is None:
+            proxies[COND_IFACE] = {'instances': '1', 'attributes': {f: 's' for f in COND_FIELDS}}
+        elif isinstance(vc, dict):
+            for f in COND_FIELDS:
+                vc.setdefault('attributes', {}).setdefault(f, 's')
+
+    return {'proxies': proxies, 'services': copy.deepcopy(PLATFORM_SERVICES)}
 
 
-def fetch_missing_deps(root, lock, miss_vendor, miss_npm):
-    vendor_cfg = lock['vendor']
-    vendor_rel_root = safe_relpath(vendor_cfg['path'])
-    vendor_dir = os.path.join(root, *vendor_rel_root.split('/'))
-    repo = vendor_cfg['repo']
-    commit = vendor_cfg['commit']
-    raw_base = (os.environ.get('MGU_DEPS_RAW_BASE') or DEFAULT_RAW_BASE).rstrip('/')
-    npm_base_override = os.environ.get('MGU_DEPS_NPM_BASE')
+def fit_to_unit(manifest, spec, catalog=None):
+    """Trim SOME/IP fields/methods/events/instances missing from this head unit's catalog."""
+    cat_path = catalog or os.environ.get('MGU_SOMEIP_CATALOG', '/etc/oap/someip/someip-interfaces.json')
+    if not os.path.isfile(cat_path):
+        return {}
+    try:
+        with open(cat_path, encoding='utf-8') as f:
+            db = json.load(f)
+        have = db.get('interfaces')
+        instance_ids = db.get('instanceIDs')
+    except (OSError, ValueError, AttributeError):
+        return {}
+    if not isinstance(have, dict) or not have:
+        return {}
+    if not isinstance(instance_ids, dict):
+        instance_ids = None
 
-    fetcher = KeepAliveFetcher()
-    total_bytes = 0
+    signals = spec.get('signals') or {}
+    reason = {i: f.get('_optional') for i, f in signals.items() if isinstance(f, dict) and f.get('_optional')}
+    proxies = manifest['proxies']
+    check_ifaces = list(signals)
+    if COND_IFACE in proxies and COND_IFACE not in signals:
+        check_ifaces.append(COND_IFACE)
+        reason[COND_IFACE] = 'vehicle sleep guard'
+    missing = {}
 
-    if miss_vendor:
-        print('mgu_build: fetching %d pinned vendor files from %s@%s' % (len(miss_vendor), repo, commit[:10]))
-        locked_files = vendor_cfg['files']
-        abort = threading.Event()
+    def names(x):
+        if isinstance(x, dict):
+            return set(x)
+        return {e.get('name') for e in (x or []) if isinstance(e, dict)}
 
-        def fetch_one(rel):
-            if abort.is_set():
-                return 0
-            rel = safe_relpath(rel)
-            expected = locked_files[rel]
-            url = '%s/%s/%s/%s' % (raw_base, repo, commit, urllib.parse.quote(rel, safe='/'))
-            try:
-                data = fetcher.get(url)
-                actual = sha256_bytes(data)
-                if actual != expected:
-                    raise RuntimeError('%s: sha256 mismatch (expected %s, got %s)' % (rel, expected, actual))
-            except Exception:
-                abort.set()
-                raise
-            dst = os.path.join(vendor_dir, *rel.split('/'))
-            os.makedirs(os.path.dirname(dst), exist_ok=True)
-            with open(dst, 'wb') as f:
-                f.write(data)
-            return len(data)
+    for iface in check_ifaces:
+        entry = proxies.get(iface)
+        if entry is None:
+            continue
+        unit = have.get(iface)
+        if not isinstance(unit, dict):
+            if iface in reason:
+                del proxies[iface]
+                missing[iface] = reason[iface]
+            continue
+        if not isinstance(entry, dict):
+            continue
+        gone = []
+        inst = entry.get('instances')
+        if instance_ids is not None and inst not in (None, '*'):
+            known_inst = instance_ids.get(iface)
+            asked = inst if isinstance(inst, list) else [inst]
+            lost = [n for n in asked if '${' not in str(n) and not (isinstance(known_inst, dict) and known_inst.get(str(n)))]
+            if lost:
+                gone += ['instance ' + str(n) for n in lost]
+                keep = [n for n in asked if n not in lost]
+                if not keep:
+                    del proxies[iface]
+                    missing[iface + ': ' + ', '.join(gone)] = reason.get(iface) or 'these signals'
+                    continue
+                entry['instances'] = keep if isinstance(inst, list) else keep[0]
 
-        with ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
-            futs = {pool.submit(fetch_one, rel): rel for rel in miss_vendor}
-            try:
-                for fut in as_completed(futs):
-                    total_bytes += fut.result()
-            except Exception:
-                abort.set()
-                for f in futs:
-                    f.cancel()
-                fetcher.close()
-                raise
-
-    if miss_npm:
-        npm_cfg = lock['npm']
-        for pkg_name in miss_npm:
-            info = npm_cfg[pkg_name]
-            url = info['tarball']
-            if npm_base_override:
-                url = npm_base_override.rstrip('/') + '/' + posixpath.basename(urllib.parse.urlsplit(url).path)
-            print('mgu_build: fetching npm package %s@%s' % (pkg_name, info['version']))
-            tgz_bytes = fetcher.get(url)
-            total_bytes += len(tgz_bytes)
-            verify_sri(tgz_bytes, info['integrity'], pkg_name)
-            want_files = {safe_relpath(k): v for k, v in (info.get('files') or {}).items()}
-            found = set()
-            with tarfile.open(fileobj=io.BytesIO(tgz_bytes), mode='r:gz') as tf:
-                for member in tf.getmembers():
-                    if not member.isfile():
-                        continue
-                    mname = member.name.lstrip('./')
-                    # npm tarballs nest files under package/
-                    if '/' in mname:
-                        inner = mname.split('/', 1)[1]
+        attrs = entry.get('attributes')
+        if isinstance(attrs, dict):
+            fields = unit.get('fields') if isinstance(unit.get('fields'), dict) else {}
+            for n, mode in list(attrs.items()):
+                f = fields.get(n)
+                if not isinstance(f, dict) or not isinstance(mode, str):
+                    continue
+                left = ''.join(c for c in mode if {'r': 'getter', 's': 'notifier', 'w': 'setter'}.get(c, '') in f or c not in 'rsw')
+                if left != mode:
+                    gone.append('%s (%s)' % (n, ''.join(c for c in mode if c not in left)))
+                    if left:
+                        attrs[n] = left
                     else:
-                        inner = mname
-                    inner = posixpath.normpath(inner)
-                    if inner in want_files:
-                        ef = tf.extractfile(member)
-                        data = ef.read() if ef else b''
-                        actual = sha256_bytes(data)
-                        if actual != want_files[inner]:
-                            raise RuntimeError('%s/%s: sha256 mismatch (expected %s, got %s)' % (
-                                pkg_name, inner, want_files[inner], actual))
-                        dst = os.path.join(root, 'node_modules', *pkg_name.split('/'), *inner.split('/'))
-                        os.makedirs(os.path.dirname(dst), exist_ok=True)
-                        with open(dst, 'wb') as f:
-                            f.write(data)
-                        found.add(inner)
-            missing_in_tar = set(want_files) - found
-            if missing_in_tar:
-                raise RuntimeError('%s tarball missing expected files: %s' % (pkg_name, ', '.join(sorted(missing_in_tar))))
+                        del attrs[n]
+            if not attrs:
+                del entry['attributes']
 
-    fetcher.close()
-    print('mgu_build: verified dependencies (%.1f KiB)' % (total_bytes / 1024.0))
+        for key, part in (('attributes', 'fields'), ('methods', 'methods'), ('broadcasts', 'events')):
+            asked = entry.get(key)
+            if not asked:
+                continue
+            known = names(unit.get(part))
+            lost = [n for n in asked if n not in known]
+            if not lost:
+                continue
+            gone += lost
+            if isinstance(asked, dict):
+                entry[key] = {n: v for n, v in asked.items() if n in known}
+            else:
+                entry[key] = [n for n in asked if n in known]
+            if not entry[key]:
+                del entry[key]
 
-
-def _resolve_built_app_ids(root, app_ids):
-    if app_ids:
-        return list(app_ids)
-    apps_dir = os.path.join(root, 'apps')
-    if not os.path.isdir(apps_dir):
-        return []
-    out = []
-    for name in sorted(os.listdir(apps_dir)):
-        if os.path.isfile(os.path.join(apps_dir, name, 'app.json')):
-            out.append(name)
-    return out
+        if gone:
+            missing[iface + ': ' + ', '.join(gone)] = reason.get(iface) or 'these signals'
+            if not any(entry.get(k) for k in ('attributes', 'methods', 'broadcasts')):
+                del proxies[iface]
+    return missing
 
 
-def _gz_header_free(path):
-    """Gzip stream with mtime=0 matching kit/tools/build.py gz_header_free."""
+def gz_header_free(path):
+    """Deterministic gzip stream with mtime=0 (avoids BMW head-unit post-2106 clock errors)."""
     return gzip.GzipFile(path, 'wb', mtime=0)
 
 
-def inject_spanish_rhmi_bundles(root, app_ids):
-    """Unpack apps/<id>/lib/ into source/javascript/lib/ (removing auto-packed lib.pack),
-    write translated es_ES.json and es_MX.json RHMI string tables using the exact same
-    StringId keys as en_GB.json, and repack dist/<id>@<ver>.tgz (plus .mgu unless MGU_OUT)."""
+def copy_tree_clean(src, dst):
+    """Copy directory tree recursively while skipping macOS metadata files."""
+    os.makedirs(dst, exist_ok=True)
+    for entry in sorted(os.listdir(src)):
+        if entry == '.DS_Store' or entry.startswith('._'):
+            continue
+        sp = os.path.join(src, entry)
+        dp = os.path.join(dst, entry)
+        if os.path.isdir(sp):
+            copy_tree_clean(sp, dp)
+        else:
+            shutil.copy(sp, dp)
+
+
+def write_json(path, obj, indent=None, ensure_ascii=True, separators=None):
+    with open(path, 'w', encoding='utf-8', newline='\n') as f:
+        json.dump(obj, f, indent=indent, ensure_ascii=ensure_ascii, separators=separators)
+
+
+def build_app(root, app_id, preview_only=False, omit_sdk=False, stub_sdk=False):
+    apps_dir = os.path.join(root, 'apps')
     dist_dir = os.path.join(root, 'dist')
-    if not os.path.isdir(dist_dir):
+    sdk_dir = os.path.join(root, 'oap-sdk')
+    adir = os.path.join(apps_dir, app_id)
+    spec_path = os.path.join(adir, 'app.json')
+    if not os.path.isfile(spec_path):
+        raise SystemExit('App manifest not found: %s' % spec_path)
+
+    if not preview_only and not omit_sdk and not all(os.path.isfile(os.path.join(sdk_dir, n)) for n in ('index.js', 'package.json')):
+        if stub_sdk or os.environ.get('OAP_STUB_SDK') == '1':
+            os.makedirs(sdk_dir, exist_ok=True)
+            with open(os.path.join(sdk_dir, 'index.js'), 'w', encoding='utf-8', newline='\n') as f:
+                f.write("'use strict';\n// Local bench/dev stub for oap-sdk so build runs off-car. Never ship this.\nthrow new Error('BENCH_STUB oap-sdk');\n")
+            write_json(os.path.join(sdk_dir, 'package.json'),
+                       {'name': 'oap-sdk', 'version': '0.0.0-bench-stub', 'main': 'index.js'}, indent=2)
+        else:
+            raise SystemExit('BMW oap-sdk is missing in %s; pass --omit-sdk (MGU Store) or --stub-sdk (local dev/tests).' % sdk_dir)
+
+    with open(spec_path, 'r', encoding='utf-8') as f:
+        spec = json.load(f)
+    spec.setdefault('id', app_id)
+    app_id = spec['id']
+    ver = spec['version']
+
+    stage = os.path.join(dist_dir, app_id)
+    shutil.rmtree(stage, ignore_errors=True)
+    src = os.path.join(stage, 'source')
+    js_dir = os.path.join(src, 'javascript')
+    os.makedirs(os.path.join(js_dir, 'lib'))
+    os.makedirs(os.path.join(src, 'config'))
+    if not omit_sdk:
+        os.makedirs(os.path.join(src, 'node_modules', 'oap-sdk'))
+
+    manifest = manifest_for(spec)
+    missing = fit_to_unit(manifest, spec)
+    for what, loses in missing.items():
+        print('  this unit has no %s - built without it: %s' % (what, loses))
+
+    xml, uidesc, strings, state_ids = build_ui(spec)
+    promote_unicode_resources(uidesc, strings)
+    for _, tbl in (spec.get('strings') or {}).items():
+        strings.update(tbl)
+    locale_tables = load_rhmi_locale_tables(adir, strings)
+
+    # --- source/ metadata & permissions ---
+    pkg = {
+        'name': app_id,
+        'version': ver,
+        'description': spec.get('description', spec['title']),
+        'main': 'javascript/app.js',
+        'private': False,
+        'author': spec.get('vendor', 'custom'),
+        'license': spec.get('license', 'GPL-3.0-only'),
+        'engines': {'node': '>=8.7.0'},
+        'oapAppSettings': {
+            'maxDiskUsage': spec.get('maxDiskUsage', 20971520),
+            'cpuLimit': spec.get('cpuLimit', 60),
+            'memoryThresholdKB': spec.get('memoryKB', 196608),
+            'priority': 'PRIO_LOW',
+            'visibility': 'FOREGROUND',
+            'latencyClass': 'FOREGROUND',
+            'loggingId': spec['loggingId'],
+            'userLoginRequired': False,
+            'backgroundPriority': 200,
+            'someipManifest': 'manifest.json',
+        },
+    }
+    st = spec.get('startType') or ('autostart' if spec.get('autostart') else None)
+    if st is not None:
+        if st not in ('manually', 'autostart', 'lum'):
+            raise SystemExit('%s: invalid startType %r' % (app_id, st))
+        pkg['mguAppStartType'] = st
+    if spec.get('internet'):
+        pkg['mguInternet'] = True
+    if spec.get('mguHmi'):
+        pkg['mguHmi'] = spec['mguHmi']
+
+    write_json(os.path.join(src, 'package.json'), pkg, indent=2)
+    write_json(os.path.join(src, 'manifest.json'), manifest, indent=2)
+    perms_src = os.path.join(SCRIPT_DIR, 'permissions.json')
+    shutil.copy(perms_src, os.path.join(src, 'permissions.json'))
+    write_json(os.path.join(src, 'npm-shrinkwrap.json'), {'name': app_id, 'version': ver, 'lockfileVersion': 1})
+    write_json(os.path.join(src, 'config', 'base.json'), {
+        'rhmiLoadingEnabled': True,
+        'entryPointLoadingEnabled': True,
+        'settings': {app_id: spec.get('config', {})},
+    }, indent=2)
+
+    # --- source/javascript/ app code, lib/, locales/, vector packs ---
+    for entry in sorted(os.listdir(adir)):
+        if entry == '.DS_Store' or entry.startswith('._'):
+            continue
+        ep = os.path.join(adir, entry)
+        if os.path.isfile(ep):
+            if entry.endswith('.js'):
+                dst_name = 'app.js' if entry == 'main.js' else entry
+                shutil.copy(ep, os.path.join(js_dir, dst_name))
+            elif entry.endswith('.pack') or entry in ('LICENSE', 'NOTICE'):
+                shutil.copy(ep, os.path.join(js_dir, entry))
+
+    lib_src = os.path.join(adir, 'lib')
+    if os.path.isdir(lib_src):
+        copy_tree_clean(lib_src, os.path.join(js_dir, 'lib'))
+
+    locales_src = os.path.join(adir, 'locales')
+    if os.path.isdir(locales_src):
+        locales_dst = os.path.join(js_dir, 'locales')
+        os.makedirs(locales_dst, exist_ok=True)
+        for fn in sorted(os.listdir(locales_src)):
+            if not fn.endswith('.json'):
+                continue
+            with open(os.path.join(locales_src, fn), 'r', encoding='utf-8') as f:
+                obj = json.load(f)
+            write_json(os.path.join(locales_dst, fn), obj, ensure_ascii=False, separators=(',', ':'))
+
+    lic_root = os.path.join(root, 'LICENSE')
+    if os.path.isfile(lic_root) and not os.path.exists(os.path.join(js_dir, 'LICENSE')):
+        shutil.copy(lic_root, os.path.join(js_dir, 'LICENSE'))
+    if spec.get('bundleNotices') and not os.path.exists(os.path.join(js_dir, 'NOTICE')):
+        lines = spec['bundleNotices']
+        ntxt = ('\n'.join(lines) if isinstance(lines, list) else str(lines)).rstrip() + '\n'
+        with open(os.path.join(js_dir, 'NOTICE'), 'w', encoding='utf-8', newline='\n') as f:
+            f.write(ntxt)
+
+    if missing:
+        write_json(os.path.join(js_dir, 'lib', 'missing-interfaces.json'), missing, indent=1)
+
+    rt_spec = {k: spec.get(k) for k in ('id', 'title', 'version', 'screens', 'settings', 'config')}
+    rt_spec['stateIds'] = state_ids
+    write_json(os.path.join(js_dir, 'lib', 'app-spec.json'), rt_spec, indent=1)
+
+    if preview_only:
+        print('%s %s: offline preview in %s (NO SDK, NOT INSTALLABLE)' % (app_id, ver, stage))
         return
-    for app_id in _resolve_built_app_ids(root, app_ids):
-        stage = os.path.join(dist_dir, app_id)
-        src_dir = os.path.join(stage, 'source')
-        app_json_path = os.path.join(root, 'apps', app_id, 'app.json')
-        locales_es_path = os.path.join(root, 'apps', app_id, 'locales', 'es.json')
-        if not os.path.isdir(stage) or not os.path.isfile(app_json_path):
-            continue
-        with open(app_json_path, 'r', encoding='utf-8') as f:
-            spec = json.load(f)
-        ver = spec.get('version')
-        if not ver:
-            continue
 
-        updated_any = False
+    if not omit_sdk:
+        shutil.copy(os.path.join(sdk_dir, 'index.js'), os.path.join(src, 'node_modules', 'oap-sdk', 'index.js'))
+        shutil.copy(os.path.join(sdk_dir, 'package.json'), os.path.join(src, 'node_modules', 'oap-sdk', 'package.json'))
 
-        # Copy apps/<id>/lib/ verbatim into source/javascript/lib/ (vendor build.py packs subdirs into *.pack)
-        src_lib = os.path.join(root, 'apps', app_id, 'lib')
-        dst_lib = os.path.join(src_dir, 'javascript', 'lib')
-        lib_pack = os.path.join(src_dir, 'javascript', 'lib.pack')
-        if os.path.isfile(lib_pack):
-            os.remove(lib_pack)
-            updated_any = True
-        if os.path.isdir(src_lib):
-            if os.path.isdir(dst_lib):
-                shutil.rmtree(dst_lib)
-            shutil.copytree(src_lib, dst_lib)
-            updated_any = True
+    # --- rhmiData: package format (source/rhmiData) and installed format (stage/rhmiData) ---
+    icon = app_id + '_icon.png'
+    icon_src = os.path.join(adir, 'icon.png')
+    if not os.path.isfile(icon_src):
+        raise SystemExit('%s: missing icon file %s' % (app_id, icon_src))
 
-        # Ship minified locales/*.json directly for lazy on-demand loading (drop locales.pack)
-        src_locales = os.path.join(root, 'apps', app_id, 'locales')
-        dst_locales = os.path.join(src_dir, 'javascript', 'locales')
-        locales_pack = os.path.join(src_dir, 'javascript', 'locales.pack')
-        if os.path.isfile(locales_pack):
-            os.remove(locales_pack)
-            updated_any = True
-        if os.path.isdir(src_locales):
-            if os.path.isdir(dst_locales):
-                shutil.rmtree(dst_locales)
-            os.makedirs(dst_locales, exist_ok=True)
-            for fn in sorted(os.listdir(src_locales)):
-                if not fn.endswith('.json'):
-                    continue
-                with open(os.path.join(src_locales, fn), 'r', encoding='utf-8') as f:
-                    obj = json.load(f)
-                with open(os.path.join(dst_locales, fn), 'w', encoding='utf-8', newline='\n') as f:
-                    json.dump(obj, f, ensure_ascii=False, separators=(',', ':'))
-            updated_any = True
+    app_json = {
+        'schemaVersion': '1.3.0',
+        'application': {
+            'uuid': u(app_id, 'app'),
+            'type': 'OnlineApp',
+            'name': app_id,
+            'vendor': spec.get('vendor', 'custom'),
+            'version': ver,
+            'defaultLanguage': 'en_GB',
+            'stringBundleUuid': u(app_id, 'strings'),
+            'resourceBundleUuid': u(app_id, 'resources'),
+            'entryPoints': [{
+                'name': app_id.upper() + '_ENTRY',
+                'uuid': u(app_id, 'entry'),
+                'textId': sid(app_id, 'TITLE'),
+                'icon': icon,
+                'insertionStateId': 20974,
+                'insertionFocusId': 2,
+                'insertionMode': 'INSERT_BELOW',
+                'insertionOrder': 0,
+                'insertionPriority': 0,
+                'previewType': 'NONE',
+                'bookmarkable': True,
+                'private': False,
+                'appearance': 'DEFAULT',
+                'isGroupHeader': False,
+                'insertionGroup': 0,
+            }],
+        },
+    }
 
-        es_cat = {}
-        if os.path.isfile(locales_es_path):
-            with open(locales_es_path, 'r', encoding='utf-8') as f:
-                es_cat = json.load(f)
-        rhmi_map = es_cat.get('rhmi') or {}
-        if isinstance(rhmi_map, dict) and rhmi_map:
-            for bundle_dir in ('rhmiData', 'rhmiDataStartWidget'):
-                pkg_texts_dir = os.path.join(src_dir, bundle_dir, 'variantGroups', 'Common', 'texts')
-                inst_strings_dir = os.path.join(stage, bundle_dir, 'strings')
-                en_path = os.path.join(pkg_texts_dir, 'en_GB.json')
-                if not os.path.isfile(en_path):
-                    en_path = os.path.join(inst_strings_dir, 'en_GB.json')
-                if not os.path.isfile(en_path):
-                    continue
+    pr = os.path.join(src, 'rhmiData')
+    os.makedirs(os.path.join(pr, 'variantGroups', 'Common', 'texts'))
+    os.makedirs(os.path.join(pr, 'variantGroups', 'Common', 'images'))
+    os.makedirs(os.path.join(pr, 'uiDescriptions', 'ID7'))
 
-                with open(en_path, 'r', encoding='utf-8') as f:
-                    en_tbl = json.load(f)
-                if len(en_tbl) > 1024:
-                    raise RuntimeError('%s %s exceeds 1024 RHMI StringId limit (%d)' % (app_id, bundle_dir, len(en_tbl)))
+    pj = copy.deepcopy(app_json)
+    pj['application']['uiDescriptions'] = [{
+        'applicationFilePath': './uiDescriptions/ID7/application.xml',
+        'uiDescriptionFilePath': './uiDescriptions/ID7/uiDescription.json',
+        'hmi': ['ID7'],
+    }]
+    pj['application']['variantGroups'] = [{
+        'stringsPath': './variantGroups/Common/texts',
+        'resourcesPath': './variantGroups/Common/images',
+        'hmi': ['ID7'],
+        'brands': ['BMW'],
+    }]
+    write_json(os.path.join(pr, 'application.json'), pj, indent=2)
+    with open(os.path.join(pr, 'uiDescriptions', 'ID7', 'application.xml'), 'w', encoding='utf-8', newline='\n') as f:
+        f.write(xml)
+    write_json(os.path.join(pr, 'uiDescriptions', 'ID7', 'uiDescription.json'), uidesc, indent=1)
+    for lang, tbl in sorted(locale_tables.items()):
+        write_json(os.path.join(pr, 'variantGroups', 'Common', 'texts', lang + '.json'),
+                   tbl, ensure_ascii=False, separators=(',', ':'))
+    shutil.copy(icon_src, os.path.join(pr, 'variantGroups', 'Common', 'images', icon))
 
-                es_tbl = {}
-                for sid, text in en_tbl.items():
-                    es_tbl[sid] = rhmi_map.get(text, text) if text else text
-                if len(es_tbl) > 1024:
-                    raise RuntimeError('%s %s Spanish bundle exceeds 1024 StringId limit (%d)' % (app_id, bundle_dir, len(es_tbl)))
+    ir = os.path.join(stage, 'rhmiData')
+    os.makedirs(os.path.join(ir, 'uiDescription'))
+    os.makedirs(os.path.join(ir, 'strings'))
+    os.makedirs(os.path.join(ir, 'resources'))
+    ij = copy.deepcopy(app_json)
+    ij['application'].update({
+        'entryPointsStringBundleUuid': u(app_id, 'ep-strings'),
+        'entryPointsResourceBundleUuid': u(app_id, 'ep-resources'),
+        'externalDialogStringBundleUuid': u(app_id, 'ed-strings'),
+        'bookmarkUuidPool': [u(app_id, 'bookmarks'), 1, 2, 3, 4, 5, 6, 7],
+    })
+    write_json(os.path.join(ir, 'application.json'), ij, separators=(',', ':'))
+    with open(os.path.join(ir, 'uiDescription', 'application.xml'), 'w', encoding='utf-8', newline='\n') as f:
+        f.write(xml)
+    write_json(os.path.join(ir, 'uiDescription', 'uiDescription.json'), uidesc, indent=1)
+    for lang, tbl in sorted(locale_tables.items()):
+        write_json(os.path.join(ir, 'strings', lang + '.json'),
+                   tbl, ensure_ascii=False, separators=(',', ':'))
+    shutil.copy(icon_src, os.path.join(ir, 'resources', icon))
 
-                for out_dir in (pkg_texts_dir, inst_strings_dir):
-                    if not os.path.isdir(out_dir):
-                        continue
-                    for lang_code in ('es_ES', 'es_MX'):
-                        out_file = os.path.join(out_dir, lang_code + '.json')
-                        with open(out_file, 'w', encoding='utf-8', newline='\n') as f:
-                            json.dump(es_tbl, f, ensure_ascii=False)
-                    updated_any = True
+    # --- installer helper & metadata ---
+    copy_tree_clean(os.path.join(SCRIPT_DIR, 'oapgen'), os.path.join(stage, 'oapgen'))
+    meta = {'id': app_id, 'version': ver, 'title': spec['title'], 'native': NATIVE, 'kit': 1}
+    optional = {i: f['_optional'] for i, f in (spec.get('signals') or {}).items() if isinstance(f, dict) and f.get('_optional')}
+    if optional:
+        meta['optional'] = optional
+    write_json(os.path.join(stage, 'meta.json'), meta, indent=1)
 
-        if not updated_any:
-            continue
+    # --- deterministic archives ---
+    os.makedirs(dist_dir, exist_ok=True)
+    tgz_path = os.path.join(dist_dir, '%s@%s.tgz' % (app_id, ver))
+    with gz_header_free(tgz_path) as gz, tarfile.open(fileobj=gz, mode='w') as tf:
+        tf.add(src, arcname='package')
 
-        tgz_path = os.path.join(dist_dir, '%s@%s.tgz' % (app_id, ver))
-        if os.path.isfile(tgz_path) and os.path.isdir(src_dir):
-            tmp_tgz = tgz_path + '.tmp'
-            with _gz_header_free(tmp_tgz) as gz, tarfile.open(fileobj=gz, mode='w') as tf:
-                tf.add(src_dir, arcname='package')
-            os.replace(tmp_tgz, tgz_path)
+    if os.environ.get('MGU_OUT'):
+        shutil.rmtree(stage, ignore_errors=True)
+        for fn in os.listdir(dist_dir):
+            if fn.startswith(app_id + '@') and fn.endswith('.mgu'):
+                try:
+                    os.remove(os.path.join(dist_dir, fn))
+                except OSError:
+                    pass
+        print('%s %s: %s (%d KiB), %d screens' % (
+            app_id, ver, os.path.relpath(tgz_path, root), os.path.getsize(tgz_path) // 1024, len(uidesc['containers'])))
+        return
 
-        mgu_path = os.path.join(dist_dir, '%s@%s.mgu' % (app_id, ver))
-        if os.path.isfile(mgu_path) and not os.environ.get('MGU_OUT'):
-            tmp_mgu = mgu_path + '.tmp'
-            with _gz_header_free(tmp_mgu) as gz, tarfile.open(fileobj=gz, mode='w') as tf:
-                for entry in ('meta.json', 'source', 'rhmiData', 'rhmiDataStartWidget', 'oapgen'):
-                    ep = os.path.join(stage, entry)
-                    if os.path.exists(ep):
-                        tf.add(ep, arcname=entry)
-            os.replace(tmp_mgu, mgu_path)
+    mgu_path = os.path.join(dist_dir, '%s@%s.mgu' % (app_id, ver))
+    with gz_header_free(mgu_path) as gz, tarfile.open(fileobj=gz, mode='w') as tf:
+        for entry in ('meta.json', 'source', 'rhmiData', 'oapgen'):
+            ep = os.path.join(stage, entry)
+            if os.path.exists(ep):
+                tf.add(ep, arcname=entry)
+
+    print('%s %s: %s (%d KiB), %s (%d KiB), %d screens, states %s' % (
+        app_id, ver,
+        os.path.relpath(tgz_path, root), os.path.getsize(tgz_path) // 1024,
+        os.path.relpath(mgu_path, root), os.path.getsize(mgu_path) // 1024,
+        len(uidesc['containers']), state_ids,
+    ))
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__, add_help=True)
-    parser.add_argument('--update-lock', action='store_true',
-                        help='Regenerate vendor/deps.lock.json from the local submodule and package-lock.json')
-    parser.add_argument('--fetch-deps', action='store_true',
-                        help='Allow fetching locked deps into the working directory even inside a .git checkout')
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--app-root', default=None, help='Root directory of the app repository')
-    args, forwarded = parser.parse_known_args()
+    parser.add_argument('--preview-only', action='store_true', help='Stage offline preview without SDK or archives')
+    parser.add_argument('--stub-sdk', action='store_true', help='Generate local bench stub oap-sdk/ if missing')
+    parser.add_argument('--omit-sdk', action='store_true', help='Omit node_modules/oap-sdk (MGU Store links donor SDK on unit)')
+    parser.add_argument('apps', nargs='*', help='App ID(s) under apps/ (defaults to all)')
+    args = parser.parse_args()
 
-    root = os.path.abspath(args.app_root) if args.app_root else ROOT
-
-    if args.update_lock:
-        update_lock(root)
-        return
-
-    lock_path = os.path.join(root, 'vendor', 'deps.lock.json')
-    if not os.path.isfile(lock_path):
-        raise SystemExit('Missing %s' % lock_path)
-    lock = json.load(open(lock_path, encoding='utf-8'))
-    vendor_rel_root = safe_relpath((lock.get('vendor') or {}).get('path', 'vendor/cauliflowermossgrape-idrive7-apps'))
-    build_py = os.path.join(root, *vendor_rel_root.split('/'), 'kit', 'tools', 'build.py')
-
-    # Extract positional app IDs (non-flag args, skipping --language value) to resolve deps accurately
-    app_ids = []
-    skip_next = False
-    for tok in forwarded:
-        if skip_next:
-            skip_next = False
-            continue
-        if tok in ('--language',):
-            skip_next = True
-            continue
-        if not tok.startswith('-'):
-            app_ids.append(tok)
-
-    miss_vendor, miss_npm = missing_deps(root, lock, app_ids or None)
-    if miss_vendor or miss_npm:
-        if os.path.exists(os.path.join(root, '.git')) and not args.fetch_deps:
-            raise SystemExit(
-                'Missing local build dependencies (vendor=%d, npm=%d) inside a git checkout.\n'
-                'Run: git submodule update --init --recursive && npm ci\n'
-                '(or re-run with --fetch-deps to bootstrap locked files from GitHub/npm)' % (
-                    len(miss_vendor), len(miss_npm))
-            )
-        fetch_missing_deps(root, lock, miss_vendor, miss_npm)
-
-    if not os.path.isfile(build_py):
-        raise SystemExit('Build script not found after dependency bootstrap: %s' % build_py)
-
-    cmd = [sys.executable, build_py, '--app-root', root] + forwarded
-    res = subprocess.run(cmd, cwd=root)
-    if res.returncode != 0:
-        raise SystemExit(res.returncode)
-
-    inject_spanish_rhmi_bundles(root, app_ids)
-
-    # Under MGU Store (MGU_OUT set), drop the redundant staging tree & .mgu archive so peak disk
-    # usage stays compact inside the updater's RAM scratch budget while dist/<id>@<ver>.tgz remains.
-    if os.environ.get('MGU_OUT'):
-        dist_dir = os.path.join(root, 'dist')
-        for app_id in app_ids:
-            shutil.rmtree(os.path.join(dist_dir, app_id), ignore_errors=True)
-            if os.path.isdir(dist_dir):
-                for fn in os.listdir(dist_dir):
-                    if fn.startswith(app_id + '@') and fn.endswith('.mgu'):
-                        try:
-                            os.remove(os.path.join(dist_dir, fn))
-                        except OSError:
-                            pass
+    root = os.path.abspath(args.app_root) if args.app_root else DEFAULT_ROOT
+    apps_dir = os.path.join(root, 'apps')
+    ids = args.apps or sorted(
+        d for d in os.listdir(apps_dir)
+        if os.path.isfile(os.path.join(apps_dir, d, 'app.json'))
+    )
+    omit_sdk = args.omit_sdk or os.environ.get('OAP_OMIT_SDK') == '1'
+    for app_id in ids:
+        build_app(root, app_id, preview_only=args.preview_only, omit_sdk=omit_sdk, stub_sdk=args.stub_sdk)
 
 
 if __name__ == '__main__':
