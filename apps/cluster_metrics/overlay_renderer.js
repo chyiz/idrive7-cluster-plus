@@ -32,6 +32,7 @@ const { installStockBmwFonts, getFontSource } = require('./bmw_font');
 const {
     formatTemp, formatSpeed, formatEvEff, formatFuelEff, formatPress, formatPowerKw,
 } = require('./units');
+const { tr } = require('./i18n');
 const {
     NW: HUD_NAV_W, NH: HUD_NAV_H, ROAD_W: HUD_ROAD_W, ROAD_H: HUD_ROAD_H,
     drawHudNav, drawHudRoadBanner, drawHudAlertCard, drawHudAlertBanner, drawHudAlertStandalonePill,
@@ -765,7 +766,7 @@ function resolveCornerRightMode(settingVal, profile, t, hvSocGaugeOn) {
     return 'iat';
 }
 
-function formatCornerRightMetric(t, units, mode) {
+function formatCornerRightMetric(t, units, mode, lang) {
     let tag = '12V';
     let valText = '--';
     let col = COL.dim;
@@ -780,7 +781,7 @@ function formatCornerRightMetric(t, units, mode) {
             valText = '--%';
         }
     } else if (mode === 'soc') {
-        tag = 'SOC';
+        tag = tr(lang, 'ov.soc', 'SOC');
         if (typeof t.soc === 'number' && isFinite(t.soc)) {
             const pct = clamp(Math.round(t.soc), 0, 100);
             valText = pct + '%';
@@ -789,7 +790,7 @@ function formatCornerRightMetric(t, units, mode) {
             valText = '--%';
         }
     } else if (mode === 'batt') {
-        tag = 'BAT';
+        tag = tr(lang, 'ov.tag.batt', 'BAT');
         valText = formatTemp(t.battTempC, units).text;
         if (typeof t.battTempC === 'number') {
             col = t.battTempC < 18 ? COL.icyBlue
@@ -797,7 +798,7 @@ function formatCornerRightMetric(t, units, mode) {
                 : COL.white;
         }
     } else if (mode === 'gbx') {
-        tag = 'GBX';
+        tag = tr(lang, 'ov.tag.gbx', 'GBX');
         valText = formatTemp(t.gearboxOilC, units).text;
         col = (typeof t.gearboxOilC === 'number' && t.gearboxOilC >= 105) ? COL.amber : COL.white;
     } else if (mode === 'v12') {
@@ -805,7 +806,7 @@ function formatCornerRightMetric(t, units, mode) {
         valText = (typeof t.v12 === 'number' && isFinite(t.v12)) ? (t.v12.toFixed(1) + 'V') : '--';
         col = (typeof t.v12 === 'number' && t.v12 < 12.1) ? COL.amber : COL.white;
     } else {
-        tag = 'IAT';
+        tag = tr(lang, 'ov.tag.iat', 'IAT');
         valText = formatTemp(t.iatC, units).text;
         col = COL.white;
     }
@@ -1044,6 +1045,7 @@ class OverlayRenderer {
         const profile = model.profile;
         const t = model.telemetry || {};
         const eff = model.efficiency || {};
+        const lang = (model && model.lang === 'es') ? 'es' : 'en';
 
         // Consistent Cluster Display Mode ('auto' removed):
         //   - 'panel_only' (default): always render all 5 outer zones + re-implemented Right-Wing Widget on 0x203
@@ -1298,7 +1300,9 @@ class OverlayRenderer {
                 bolt: hasChgKw,
             };
             heroCol = COL.cyan;
-            subText = chg.maxAmps ? ('CHARGING ' + Math.round(chg.maxAmps) + 'A') : 'CHARGING';
+            subText = chg.maxAmps
+                ? tr(lang, 'ov.chargingAmps', 'CHARGING {0}A', Math.round(chg.maxAmps))
+                : tr(lang, 'ov.charging', 'CHARGING');
             subCol = COL.softBlue;
         } else {
             hero = profile.isEv
@@ -1454,7 +1458,7 @@ class OverlayRenderer {
                     h: CABIN_TEMP_BASE.h,
                 };
                 const lCt = this._ensureOrLocal('cabin_temp', Object.assign({ target: 'panel', visible: true, z: 14 }, ctRect));
-                this._paintCabinTemp(lCt.cv, t.cabinTempC, units, t.cabinHvacMode);
+                this._paintCabinTemp(lCt.cv, t.cabinTempC, units, t.cabinHvacMode, lang);
                 this._setVisible('cabin_temp', true);
                 this._upload('cabin_temp');
             } else {
@@ -1490,7 +1494,7 @@ class OverlayRenderer {
             };
             const lCl = this._ensureOrLocal('corner_left', Object.assign({ target: 'panel', visible: cornerLeftMode !== 'off', z: 12 }, clRect));
             if (cornerLeftMode !== 'off') {
-                this._paintCornerLeft(lCl.cv, t, units, cornerLeftMode, Number(s.coldOilC) || 75);
+                this._paintCornerLeft(lCl.cv, t, units, cornerLeftMode, Number(s.coldOilC) || 75, lang);
                 this._setVisible('corner_left', true);
                 this._upload('corner_left');
             } else {
@@ -1506,7 +1510,7 @@ class OverlayRenderer {
             };
             const lCr = this._ensureOrLocal('corner_right', Object.assign({ target: 'panel', visible: cornerRightMode !== 'off', z: 12 }, crRect));
             if (cornerRightMode !== 'off') {
-                this._paintCornerRight(lCr.cv, t, units, cornerRightMode);
+                this._paintCornerRight(lCr.cv, t, units, cornerRightMode, lang);
                 this._setVisible('corner_right', true);
                 this._upload('corner_right');
             } else {
@@ -1522,7 +1526,7 @@ class OverlayRenderer {
                     h: HV_SOC_GAUGE_BASE.h,
                 };
                 const lHg = this._ensureOrLocal('hv_soc_gauge', Object.assign({ target: 'panel', visible: true, z: 15 }, hgRect));
-                this._paintHvSocGauge(lHg.cv, t.soc);
+                this._paintHvSocGauge(lHg.cv, t.soc, lang);
                 this._setVisible('hv_soc_gauge', true);
                 this._upload('hv_soc_gauge');
             } else {
@@ -1542,6 +1546,7 @@ class OverlayRenderer {
                 if (rightWidgetPage === 'backdrop_cal') {
                     const calCoverRev = (media && media.cover) ? (media.coverRev || 1) : 0;
                     const rwKey = 'CAL|' + [
+                        lang,
                         rwRect.x, rwRect.y, wg.rev, calCoverRev,
                         backdropCal.curve || 'outer',
                         backdropCal.pointIdx || 0,
@@ -1553,7 +1558,7 @@ class OverlayRenderer {
                         this.lastRightWidgetKey = rwKey;
                     }
                 } else if (rightWidgetPage === 'cal_grid') {
-                    const rwKey = 'G|' + rwRect.x + ',' + rwRect.y + '|' + wg.rev;
+                    const rwKey = 'G|' + lang + '|' + rwRect.x + ',' + rwRect.y + '|' + wg.rev;
                     if (rwKey !== this.lastRightWidgetKey || !lRw.prevBuf) {
                         this._paintRightGaugeGrid(lRw.cv, rwRect.x, rwRect.y);
                         this.lastRightWidgetKey = rwKey;
@@ -1562,6 +1567,7 @@ class OverlayRenderer {
                     const hvVKey = (typeof t.hvVolts === 'number' && isFinite(t.hvVolts)) ? Math.round(t.hvVolts) : -1;
                     const battTKey = (typeof t.battTempC === 'number' && isFinite(t.battTempC)) ? Math.round(t.battTempC) : -99;
                     const rwKey = 'C|' + [
+                        lang,
                         chg ? chg.finishTimeText : '--:--',
                         chg ? chg.remainText : '',
                         chg && chg.plugLocked ? 1 : 0,
@@ -1571,7 +1577,7 @@ class OverlayRenderer {
                         units.tempUnit,
                     ].join('|');
                     if (rwKey !== this.lastRightWidgetKey || !lRw.prevBuf) {
-                        this._paintRightCharging(lRw.cv, chg, t, units);
+                        this._paintRightCharging(lRw.cv, chg, t, units, lang);
                         this.lastRightWidgetKey = rwKey;
                     }
                 } else if (rightWidgetPage === 'media') {
@@ -1584,12 +1590,12 @@ class OverlayRenderer {
                     const titleInfo = (media && media.active && media.title)
                         ? paginateTitle(lRw.cv, media.title, hasAlbumLine ? 390 : 392, titleSizes, titleSizes[titleSizes.length - 1], tElapsed)
                         : null;
-                    const rwKey = 'M|' + rwRect.x + ',' + rwRect.y + '|wg' + wg.rev + '|a' + (hasAlbumLine ? 1 : 0) + '|' + (media
+                    const rwKey = 'M|' + lang + '|' + rwRect.x + ',' + rwRect.y + '|wg' + wg.rev + '|a' + (hasAlbumLine ? 1 : 0) + '|' + (media
                         ? [media.active ? 1 : 0, media.playing ? 1 : 0, media.title, media.artist, hasAlbumLine ? (media.album || '') : '',
                             media.coverRev, titleInfo ? titleInfo.page : 0, remKey, totKey].join('|')
                         : 'none');
                     if (rwKey !== this.lastRightWidgetKey || !lRw.prevBuf) {
-                        this._paintRightMedia(lRw.cv, media, titleInfo, rwRect.x, rwRect.y, { showAlbum: hasAlbumLine });
+                        this._paintRightMedia(lRw.cv, media, titleInfo, rwRect.x, rwRect.y, { showAlbum: hasAlbumLine, lang });
                         this.lastRightWidgetKey = rwKey;
                     }
                 } else if (rightWidgetPage === 'consumption' || rightWidgetPage === 'efficiency') {
@@ -1598,6 +1604,7 @@ class OverlayRenderer {
                         ? Boolean((profile && profile.mode === 'ev_regen') || (typeof t.hvKw === 'number' && t.hvKw <= -0.5))
                         : Boolean(eff.isDfco || (typeof t.hvKw === 'number' && t.hvKw <= -1.0));
                     const rwKey = 'K|' + [
+                        lang,
                         isEvNow ? 'E' : 'F',
                         isRegenNow ? 1 : 0,
                         t.sailing ? 1 : 0,
@@ -1616,7 +1623,7 @@ class OverlayRenderer {
                         isRegenNow && typeof t.hvKw === 'number' ? Math.round(t.hvKw) : 0,
                     ].join('|');
                     if (rwKey !== this.lastRightWidgetKey || !lRw.prevBuf) {
-                        this._paintRightConsumption(lRw.cv, t, eff, profile, units);
+                        this._paintRightConsumption(lRw.cv, t, eff, profile, units, lang);
                         this.lastRightWidgetKey = rwKey;
                     }
                 } else if (rightWidgetPage === 'performance') {
@@ -1625,6 +1632,7 @@ class OverlayRenderer {
                     const maxTyreC = maxTpmsTempC(t.tpms);
                     const bHeat = (profile && typeof profile.brakeHeatPct === 'number') ? profile.brakeHeatPct : 0;
                     const rwKey = 'F|' + [
+                        lang,
                         t.driveMode || 'comfort',
                         profile ? profile.vehicleType : 'phev',
                         profile && profile.isEv ? 1 : 0,
@@ -1650,7 +1658,7 @@ class OverlayRenderer {
                         maxTyreC !== null ? Math.round(maxTyreC) : -99,
                     ].join('|');
                     if (rwKey !== this.lastRightWidgetKey || !lRw.prevBuf) {
-                        this._paintRightPerformance(lRw.cv, t, profile, units, Number(s.coldOilC) || 75);
+                        this._paintRightPerformance(lRw.cv, t, profile, units, Number(s.coldOilC) || 75, lang);
                         this.lastRightWidgetKey = rwKey;
                     }
                 } else if (rightWidgetPage === 'health') {
@@ -1663,6 +1671,7 @@ class OverlayRenderer {
                         return pb + ':' + tc;
                     }).join(',');
                     const rwKey = 'V|' + [
+                        lang,
                         units.pressUnit, units.tempUnit, profile ? profile.vehicleType : 'phev',
                         cKey,
                         typeof t.v12 === 'number' ? t.v12.toFixed(1) : '--',
@@ -1673,7 +1682,7 @@ class OverlayRenderer {
                         Math.round(t.gearboxOilC || -99),
                     ].join('|');
                     if (rwKey !== this.lastRightWidgetKey || !lRw.prevBuf) {
-                        this._paintRightHealth(lRw.cv, t, profile, units);
+                        this._paintRightHealth(lRw.cv, t, profile, units, lang);
                         this.lastRightWidgetKey = rwKey;
                     }
                 } else if (rightWidgetPage === 'tpms' || rightWidgetPage === 'alert:tpms') {
@@ -1689,11 +1698,11 @@ class OverlayRenderer {
                     const badgeTxt = (tpAlert && alertList.length > 1)
                         ? ((alertList.indexOf(tpAlert) + 1) + '/' + alertList.length) : '';
                     const rwKey = 'P|' + [
-                        units.pressUnit, units.tempUnit, cKey, badgeTxt, this._alertDismissed ? 1 : 0,
+                        lang, units.pressUnit, units.tempUnit, cKey, badgeTxt, this._alertDismissed ? 1 : 0,
                         tpAlert ? [tpAlert.id, tpAlert.severity, tpAlert.title || tpAlert.label, tpAlert.heroVal || '', tpAlert.detail || ''].join(':') : 'ok',
                     ].join('|');
                     if (rwKey !== this.lastRightWidgetKey || !lRw.prevBuf) {
-                        this._paintRightTpmsAlerts(lRw.cv, t, tpAlert, units, { badgeTxt, dismissed: this._alertDismissed });
+                        this._paintRightTpmsAlerts(lRw.cv, t, tpAlert, units, { badgeTxt, dismissed: this._alertDismissed, lang });
                         this.lastRightWidgetKey = rwKey;
                     }
                 } else if (rightWidgetPage === 'thermals' || rightWidgetPage === 'alert:thermals') {
@@ -1701,13 +1710,13 @@ class OverlayRenderer {
                     const badgeTxt = (thAlert && alertList.length > 1)
                         ? ((alertList.indexOf(thAlert) + 1) + '/' + alertList.length) : '';
                     const rwKey = 'H|' + [
-                        units.tempUnit, profile ? profile.vehicleType : 'phev', badgeTxt, this._alertDismissed ? 1 : 0,
+                        lang, units.tempUnit, profile ? profile.vehicleType : 'phev', badgeTxt, this._alertDismissed ? 1 : 0,
                         Math.round(t.gearboxOilC || -99), Math.round(t.oilTempC || -99),
                         Math.round(t.coolantTempC || -99), Math.round(t.battTempC || -99), Math.round(t.iatC || -99),
                         thAlert ? [thAlert.id, thAlert.severity, thAlert.title || thAlert.label, thAlert.heroVal || '', thAlert.detail || ''].join(':') : 'ok',
                     ].join('|');
                     if (rwKey !== this.lastRightWidgetKey || !lRw.prevBuf) {
-                        this._paintRightThermals(lRw.cv, t, profile, thAlert, units, { badgeTxt, dismissed: this._alertDismissed });
+                        this._paintRightThermals(lRw.cv, t, profile, thAlert, units, { badgeTxt, dismissed: this._alertDismissed, lang });
                         this.lastRightWidgetKey = rwKey;
                     }
                 } else if (rightWidgetPage === 'electrical' || rightWidgetPage === 'alert:electrical') {
@@ -1715,7 +1724,7 @@ class OverlayRenderer {
                     const badgeTxt = (elAlert && alertList.length > 1)
                         ? ((alertList.indexOf(elAlert) + 1) + '/' + alertList.length) : '';
                     const rwKey = 'E|' + [
-                        profile ? profile.vehicleType : 'phev', badgeTxt, this._alertDismissed ? 1 : 0,
+                        lang, profile ? profile.vehicleType : 'phev', badgeTxt, this._alertDismissed ? 1 : 0,
                         typeof t.v12 === 'number' ? t.v12.toFixed(1) : '--',
                         typeof t.soc12 === 'number' ? Math.round(t.soc12) : -1,
                         typeof t.hvVolts === 'number' ? Math.round(t.hvVolts) : -1,
@@ -1723,7 +1732,7 @@ class OverlayRenderer {
                         elAlert ? [elAlert.id, elAlert.severity, elAlert.title || elAlert.label, elAlert.heroVal || '', elAlert.detail || ''].join(':') : 'ok',
                     ].join('|');
                     if (rwKey !== this.lastRightWidgetKey || !lRw.prevBuf) {
-                        this._paintRightElectrical(lRw.cv, t, profile, elAlert, units, { badgeTxt, dismissed: this._alertDismissed });
+                        this._paintRightElectrical(lRw.cv, t, profile, elAlert, units, { badgeTxt, dismissed: this._alertDismissed, lang });
                         this.lastRightWidgetKey = rwKey;
                     }
                 } else if (rightWidgetPage === 'brakes' || rightWidgetPage === 'alert:brakes') {
@@ -1732,7 +1741,7 @@ class OverlayRenderer {
                     const badgeTxt = (brAlert && alertList.length > 1)
                         ? ((alertList.indexOf(brAlert) + 1) + '/' + alertList.length) : '';
                     const rwKey = 'B|' + [
-                        units.tempUnit, units.speedUnit, bHeat, badgeTxt, this._alertDismissed ? 1 : 0,
+                        lang, units.tempUnit, units.speedUnit, bHeat, badgeTxt, this._alertDismissed ? 1 : 0,
                         typeof t.brakeBar === 'number' ? Math.round(t.brakeBar) : -1,
                         Math.round((t.frictionG || 0) * 100),
                         Math.round(t.ambientC || -99),
@@ -1740,12 +1749,12 @@ class OverlayRenderer {
                         brAlert ? [brAlert.id, brAlert.severity, brAlert.title || brAlert.label, brAlert.heroVal || '', brAlert.detail || ''].join(':') : 'ok',
                     ].join('|');
                     if (rwKey !== this.lastRightWidgetKey || !lRw.prevBuf) {
-                        this._paintRightBrakes(lRw.cv, t, profile, brAlert, units, { badgeTxt, dismissed: this._alertDismissed });
+                        this._paintRightBrakes(lRw.cv, t, profile, brAlert, units, { badgeTxt, dismissed: this._alertDismissed, lang });
                         this.lastRightWidgetKey = rwKey;
                     }
                 } else {
                     const rwKey = 'T|' + [
-                        units.system, units.tempUnit, units.distUnit,
+                        lang, units.system, units.tempUnit, units.distUnit,
                         Math.round(t.erangeKm || -1), Math.round(t.frangeKm || -1),
                         Math.round((t.tripDistKm || -1) * 10), t.tripMinutes || -1,
                         Math.round(t.gearboxOilC || -99), Math.round(t.battTempC || -99),
@@ -1754,7 +1763,7 @@ class OverlayRenderer {
                         hero.value, hero.unit,
                     ].join('|');
                     if (rwKey !== this.lastRightWidgetKey || !lRw.prevBuf) {
-                        this._paintRightTrip(lRw.cv, t, hero, profile, units);
+                        this._paintRightTrip(lRw.cv, t, hero, profile, units, lang);
                         this.lastRightWidgetKey = rwKey;
                     }
                 }
@@ -1828,7 +1837,7 @@ class OverlayRenderer {
                 hero, heroCol, heroUnitCol, subText, subCol, subBolt,
                 gearDisplay !== 'off' ? dGearText : '',
                 t, profile, units, fg, brakeLit, brakeHold, activeAlert,
-                showHudTopRow, showHudHeadway, iceChargeKw
+                showHudTopRow, showHudHeadway, iceChargeKw, lang
             );
             this._setVisible('hud_main', true);
             this._upload('hud_main');
@@ -1862,21 +1871,22 @@ class OverlayRenderer {
                 x: navX, y: navY, w: HUD_NAV_W, h: HUD_NAV_H, visible: true, z: 13,
             });
             const nk = showHudAlertCard
-                ? ('A:' + hudAlertKey(hudNavAlert) + '|f=' + (alertInFlash ? 1 : 0) + '|p=' + (alertPulseDim ? 1 : 0))
+                ? ('A:' + lang + '|' + hudAlertKey(hudNavAlert) + '|f=' + (alertInFlash ? 1 : 0) + '|p=' + (alertPulseDim ? 1 : 0))
                 : (showHudAlertPillOnly
-                    ? ('P:' + hudAlertKey(hudNavAlert))
-                    : ('N:' + hudNavKey(hn.show) + '|hr=' + (showHudTopRow ? 1 : 0) +
+                    ? ('P:' + lang + '|' + hudAlertKey(hudNavAlert))
+                    : ('N:' + lang + '|' + hudNavKey(hn.show) + '|hr=' + (showHudTopRow ? 1 : 0) +
                         (showHudAlertCoexist ? ('|ca=' + hudAlertKey(hudNavAlert) + '|p=' + (alertPulseDim ? 1 : 0)) : '')));
             if (nk !== this.lastHudNavKey || !lHudNav.prevBuf) {
                 if (showHudAlertCard) {
-                    drawHudAlertCard(lHudNav.cv, hudNavAlert, { flashing: alertInFlash, pulseDim: alertPulseDim });
+                    drawHudAlertCard(lHudNav.cv, hudNavAlert, { flashing: alertInFlash, pulseDim: alertPulseDim, lang });
                 } else if (showHudAlertPillOnly) {
-                    drawHudAlertStandalonePill(lHudNav.cv, hudNavAlert, { pulseDim: false });
+                    drawHudAlertStandalonePill(lHudNav.cv, hudNavAlert, { pulseDim: false, lang });
                 } else {
                     drawHudNav(lHudNav.cv, hn.show, {
                         hideRoad: showHudTopRow,
                         alert: showHudAlertCoexist ? hudNavAlert : null,
                         pulseDim: showHudAlertCoexist && alertPulseDim,
+                        lang,
                     });
                 }
                 this.lastHudNavKey = nk;
@@ -1920,7 +1930,7 @@ class OverlayRenderer {
                 visible: cornerLeftMode !== 'off', z: 20,
             });
             if (cornerLeftMode !== 'off') {
-                this._paintMapLeft(lMapLeft.cv, t, units, cornerLeftMode, Number(s.coldOilC) || 75);
+                this._paintMapLeft(lMapLeft.cv, t, units, cornerLeftMode, Number(s.coldOilC) || 75, lang);
                 this._setVisible('map_left', true);
                 this._upload('map_left');
             } else {
@@ -1945,7 +1955,7 @@ class OverlayRenderer {
                 this._paintMapRight(
                     lMapRight.cv, gearOnMapRight, t, units, cornerRightMode,
                     showBrakeRail, brakeMode === 'bar_num' && (brakeLit === 0 || !brakeHold),
-                    fg, brakeLit, Boolean(t.absActive), alertMap, iceChargeKw
+                    fg, brakeLit, Boolean(t.absActive), alertMap, iceChargeKw, lang
                 );
                 this._setVisible('map_right', true);
                 this._upload('map_right');
@@ -2043,7 +2053,7 @@ class OverlayRenderer {
      *   - `'heating'` (Heating/Defrost) -> Orange (`#ff9f43`)
      *   - `'fan'` / `'off'` / `null` -> White (`#f2f5fa`)
      */
-    _paintCabinTemp(cv, cabinTempC, units, hvacMode) {
+    _paintCabinTemp(cv, cabinTempC, units, hvacMode, lang) {
         cv.clear(COL.clear);
         const tf = formatTemp(cabinTempC, units);
         const numPart = String(tf.value);
@@ -2051,7 +2061,7 @@ class OverlayRenderer {
         const pal = cabinHvacPalette(hvacMode);
         const cx = Math.round(cv.w / 2);
 
-        drawTextOutline(cv, 'CABIN', cx, 17, 11, '#9ab0c9', { font: 'bold', align: 'center' });
+        drawTextOutline(cv, tr(lang, 'ov.cabin', 'CABIN'), cx, 17, 11, '#9ab0c9', { font: 'bold', align: 'center' });
 
         let numSz = 20;
         let unitSz = 14;
@@ -2073,11 +2083,11 @@ class OverlayRenderer {
      * PHEV-only HV Battery State of Charge (%) centered in the upper dark pocket of the bottom-right HV battery gauge,
      * with the 'SOC' micro-label tucked tightly above the digits and ample clearance above the '50' mark.
      */
-    _paintHvSocGauge(cv, soc) {
+    _paintHvSocGauge(cv, soc, lang) {
         cv.clear(COL.clear);
         const pct = clamp(Math.round(soc), 0, 100);
         const col = pct <= 10 ? COL.red : (pct <= 20 ? COL.amber : COL.white);
-        drawTextOutline(cv, 'SOC', 46, 20, 13, COL.tagBlue, { font: 'bold', align: 'center' });
+        drawTextOutline(cv, tr(lang, 'ov.soc', 'SOC'), 46, 20, 13, COL.tagBlue, { font: 'bold', align: 'center' });
         drawTextOutline(cv, pct + '%', 46, 47, 29, col, { font: 'num', align: 'center' });
     }
 
@@ -2113,28 +2123,28 @@ class OverlayRenderer {
         }
     }
 
-    _paintCornerLeft(cv, t, units, mode, coldOilC) {
+    _paintCornerLeft(cv, t, units, mode, coldOilC, lang) {
         cv.clear(COL.clear);
         const oil = formatTemp(t.oilTempC, units);
         const isColdOil = typeof t.oilTempC === 'number' && t.oilTempC < coldOilC;
         const isHotOil = typeof t.oilTempC === 'number' && t.oilTempC >= 118;
         const colOil = isColdOil ? COL.icyBlue : (isHotOil ? COL.amber : COL.white);
-        drawTextOutline(cv, 'OIL ' + oil.text, 3, 24, 22, colOil, { font: 'bold', align: 'left' });
+        drawTextOutline(cv, tr(lang, 'ov.tag.oil', 'OIL') + ' ' + oil.text, 3, 24, 22, colOil, { font: 'bold', align: 'left' });
 
         if (mode === 'oil_gbx') {
             const gbx = formatTemp(t.gearboxOilC, units);
             const colGbx = (typeof t.gearboxOilC === 'number' && t.gearboxOilC >= 105) ? COL.amber : COL.softBlue;
-            drawTextOutline(cv, 'GBX ' + gbx.text, 3, 53, 21, colGbx, { font: 'bold', align: 'left' });
+            drawTextOutline(cv, tr(lang, 'ov.tag.gbx', 'GBX') + ' ' + gbx.text, 3, 53, 21, colGbx, { font: 'bold', align: 'left' });
         } else {
             const cool = formatTemp(t.coolantTempC, units);
             const colCool = (typeof t.coolantTempC === 'number' && t.coolantTempC >= 108) ? COL.red : COL.softBlue;
-            drawTextOutline(cv, 'CL ' + cool.text, 3, 53, 22, colCool, { font: 'bold', align: 'left' });
+            drawTextOutline(cv, tr(lang, 'ov.tag.cl', 'CL') + ' ' + cool.text, 3, 53, 22, colCool, { font: 'bold', align: 'left' });
         }
     }
 
-    _paintCornerRight(cv, t, units, mode) {
+    _paintCornerRight(cv, t, units, mode, lang) {
         cv.clear(COL.clear);
-        const m = formatCornerRightMetric(t, units, mode);
+        const m = formatCornerRightMetric(t, units, mode, lang);
         drawTextOutline(cv, m.tag, cv.w - 4, 21, 16, COL.tagGray, { font: 'bold', align: 'right' });
         drawTextOutline(cv, m.valText, cv.w - 4, 55, 28, m.col, { font: 'num', align: 'right' });
     }
@@ -2410,6 +2420,7 @@ class OverlayRenderer {
     _paintRightMedia(cv, media, titleInfoPre, ox, oy, opts) {
         cv.clear(COL.clear);
         const o = opts || {};
+        const lang = o.lang || 'en';
         const hasMedia = Boolean(media && media.active && media.title);
         const showAlbum = Boolean(o.showAlbum && hasMedia && media.album);
         const fgCx = 220; // world x = 1464
@@ -2442,7 +2453,8 @@ class OverlayRenderer {
         }
 
         if (!hasMedia) {
-            drawTextClean(cv, 'No Media Playing', fgCx, 344, 30, COL.mediaSub, { font: 'bold', align: 'center' });
+            const noMediaFit = fitTextLine(cv, tr(lang, 'ov.noMedia', 'No Media Playing'), 376, [30, 27, 24], 'bold');
+            drawTextClean(cv, noMediaFit.text, fgCx, 344, noMediaFit.size, COL.mediaSub, { font: 'bold', align: 'center' });
             return;
         }
 
@@ -2452,7 +2464,8 @@ class OverlayRenderer {
             drawTextClean(cv, tInfo.text, fgCx, showAlbum ? 296 : 338, tInfo.size, COL.white, { font: 'bold', align: 'center' });
         }
 
-        const subRaw = media.artist || media.source || '';
+        const srcDisp = media.source ? tr(lang, 'media.src.' + media.source, media.source) : '';
+        const subRaw = media.artist || srcDisp || '';
         if (subRaw) {
             const aFit = fitTextLine(cv, subRaw, showAlbum ? 384 : 388, showAlbum ? [26, 24, 22] : [31, 28, 25], 'label');
             drawTextClean(cv, aFit.text, fgCx, showAlbum ? 336 : 382, aFit.size, '#dde3ec', { font: 'label', align: 'center' });
@@ -2475,13 +2488,13 @@ class OverlayRenderer {
             const frac = clamp(media.frac || 0, 0, 1);
             const fillW = Math.max(barH + 2, Math.round(barW * frac));
             const rem = typeof media.remainSec === 'number' ? Math.max(0, media.remainSec) : Math.max(0, media.totalSec - media.elapsedSec);
-            const remLabel = media.playing === false ? ('PAUSED  -' + formatDuration(rem)) : ('-' + formatDuration(rem));
+            const remLabel = media.playing === false ? (tr(lang, 'ov.paused', 'PAUSED') + '  -' + formatDuration(rem)) : ('-' + formatDuration(rem));
             drawTextClean(cv, remLabel, barX1, showAlbum ? 424 : 426, showAlbum ? 21 : 22, media.playing === false ? COL.amber : '#e4eaf2', { font: 'label', align: 'right' });
 
             fillSlantBar(cv, barX0, barY, barW, barH, barW, COL.progTrack);
             fillSlantBar(cv, barX0, barY, barW, barH, fillW, media.playing === false ? [255, 179, 71, 255] : [69, 214, 255, 255]);
         } else {
-            const liveTag = media.playing === false ? 'PAUSED' : (media.source || 'LIVE AUDIO');
+            const liveTag = media.playing === false ? tr(lang, 'ov.paused', 'PAUSED') : (srcDisp || tr(lang, 'ov.liveAudio', 'LIVE AUDIO'));
             drawTextClean(cv, liveTag, barX1, 428, 20, media.playing === false ? COL.amber : COL.mediaTime, { font: 'label', align: 'right' });
         }
     }
@@ -2494,7 +2507,7 @@ class OverlayRenderer {
      *     concentric with the right-wing gauge bezel, with stock wide scales (`0..90 MPG`, `0..20 mi/kWh`),
      *     left-side `top/mid/0` ticks, right-side `Ø` average pointer, and compact bottom 3 trip readouts.
      */
-    _paintRightConsumption(cv, t, eff, profile, units) {
+    _paintRightConsumption(cv, t, eff, profile, units, lang) {
         cv.clear(COL.clear);
         const leftX = 26;
         const botLeft = 30;
@@ -2569,7 +2582,8 @@ class OverlayRenderer {
         paintWingContrastBackdrop(cv, 210, 260, isEv ? [56, 199, 255] : [172, 198, 228], isEv ? 28 : 18);
 
         // Left-aligned Car Status range tag only when confirmed by in-car selection (omitted if unavailable)
-        const rangeLbl = (t && t.bcResetLabel) ? String(t.bcResetLabel).trim() : '';
+        const rawRangeLbl = (t && t.bcResetLabel) ? String(t.bcResetLabel).trim() : '';
+        const rangeLbl = rawRangeLbl ? tr(lang, 'ov.reset.' + rawRangeLbl.toUpperCase(), rawRangeLbl) : '';
         if (rangeLbl) {
             const rngFit = fitTextLine(cv, rangeLbl, 148, [16, 15, 14], 'bold');
             drawTextOutline(cv, rngFit.text, leftX, 92, rngFit.size, COL.tagBlue, { font: 'bold', align: 'left' });
@@ -2708,11 +2722,14 @@ class OverlayRenderer {
         drawTextOutline(cv, heroFit.text, heroX, 214, heroFit.size, heroCol, { font: 'num', align: 'right' });
         const unitFit = fitTextLine(cv, scale.unit, 188, [23, 20, 18], 'bold');
         drawTextOutline(cv, unitFit.text, heroX, 250, unitFit.size, isEv ? COL.softBlue : '#d6e0ec', { font: 'bold', align: 'right' });
-        const pwrTag = isEv ? (isRegen ? 'EV REGEN' : 'EV DRIVE') : (isDfco ? 'COASTING' : 'GAS ENGINE');
-        drawTextOutline(cv, pwrTag, heroX, 280, 17, isEv ? COL.cyan : '#b6c6d8', { font: 'bold', align: 'right' });
+        const pwrTag = isEv
+            ? (isRegen ? tr(lang, 'ov.eff.evRegen', 'EV REGEN') : tr(lang, 'ov.eff.evDrive', 'EV DRIVE'))
+            : (isDfco ? tr(lang, 'ov.eff.coasting', 'COASTING') : tr(lang, 'ov.eff.gasEngine', 'GAS ENGINE'));
+        const pwrFit = fitTextLine(cv, pwrTag, 188, [17, 15, 14], 'bold');
+        drawTextOutline(cv, pwrFit.text, heroX, 280, pwrFit.size, isEv ? COL.cyan : '#b6c6d8', { font: 'bold', align: 'right' });
 
         // 8. Frameless Hybrid / Powertrain Context Status Line (compact lower placement giving more room to gauge)
-        const stInfo = formatEfficiencyStatus(t, eff, profile, units);
+        const stInfo = formatEfficiencyStatus(t, eff, profile, units, lang);
         const stFit = fitTextLine(cv, stInfo.text, 354, [18, 17, 16, 15], 'bold');
         const stW = cv.textWidth(stFit.text, stFit.size, { font: 'bold' });
         const dotX = Math.max(leftX + 2, Math.round(midX - (stW + 16) / 2) + 5);
@@ -2735,22 +2752,27 @@ class OverlayRenderer {
         const tripVal = (t && typeof t.tripDistKm === 'number' && isFinite(t.tripDistKm) && t.tripDistKm >= 0)
             ? fmtDist(t.tripDistKm) : fmtTime(t && t.tripMinutes);
 
+        const lblEdrive = tr(lang, 'ov.eff.lblEdrive', 'eDRIVE');
+        const lblCoast = tr(lang, 'ov.eff.lblCoast', 'COAST');
+        const lblAvgSpd = tr(lang, 'ov.eff.lblAvgSpd', 'AVG SPD');
+        const lblTrip = tr(lang, 'ov.eff.lblTrip', 'TRIP');
+        const lblTime = tr(lang, 'ov.eff.lblTime', 'TIME');
         let cols;
         if (isPhev) {
             cols = [
-                { lbl: 'eDRIVE', val: fmtDist(t && t.bcEdriveKm), col: COL.cyan },
+                { lbl: lblEdrive, val: fmtDist(t && t.bcEdriveKm), col: COL.cyan },
                 hasCoast
-                    ? { lbl: 'COAST', val: fmtDist(t.bcCoastingKm), col: COL.white }
-                    : { lbl: 'AVG SPD', val: avgSpdStr, col: COL.white },
-                { lbl: 'TRIP', val: tripVal, col: COL.white },
+                    ? { lbl: lblCoast, val: fmtDist(t.bcCoastingKm), col: COL.white }
+                    : { lbl: lblAvgSpd, val: avgSpdStr, col: COL.white },
+                { lbl: lblTrip, val: tripVal, col: COL.white },
             ];
         } else {
             cols = [
                 hasCoast
-                    ? { lbl: 'COAST', val: fmtDist(t.bcCoastingKm), col: COL.white }
-                    : { lbl: 'TIME', val: fmtTime(t && t.tripMinutes), col: COL.white },
-                { lbl: 'AVG SPD', val: avgSpdStr, col: COL.white },
-                { lbl: 'TRIP', val: tripVal, col: COL.white },
+                    ? { lbl: lblCoast, val: fmtDist(t.bcCoastingKm), col: COL.white }
+                    : { lbl: lblTime, val: fmtTime(t && t.tripMinutes), col: COL.white },
+                { lbl: lblAvgSpd, val: avgSpdStr, col: COL.white },
+                { lbl: lblTrip, val: tripVal, col: COL.white },
             ];
         }
         const xs = [botLeft, botCx, botRight];
@@ -2774,7 +2796,7 @@ class OverlayRenderer {
      *     reticle + `34px` Peak G | Brakes & smart `xDRIVE -> GRIP -> THROTTLE` bar, and `34px`
      *     4-limiter thermal headroom strip down to `y=450` (matching Media height).
      */
-    _paintRightPerformance(cv, t, profile, units, coldOilC) {
+    _paintRightPerformance(cv, t, profile, units, coldOilC, lang) {
         cv.clear(COL.clear);
         const tel = t || {};
         const prof = profile || {};
@@ -2783,7 +2805,7 @@ class OverlayRenderer {
         const isPhev = prof.vehicleType !== 'ice';
         const isCold = Boolean(prof.isCold);
         const driveMode = tel.driveMode || 'comfort';
-        const pal = performanceDrivePalette(driveMode, isEv, isCold);
+        const pal = performanceDrivePalette(driveMode, isEv, isCold, lang);
 
         const leftX = 26;
         const rightX = 398;
@@ -2825,35 +2847,36 @@ class OverlayRenderer {
 
         // Single semantic clutch pill + last shift speed (or Cold Start RPM ceiling) on row 2 of top pocket
         const cState = gbx.clutchState || (stage === 'P' ? 'parked' : (gearNum ? 'locked' : 'idle'));
-        let clLabel = 'IDLE';
+        let clLabel = tr(lang, 'ov.perf.clutch.idle', 'IDLE');
         let clCol = '#cbd5e1';
         let clBg = [22, 34, 50, 228];
         let clRim = [100, 128, 160, 185];
         if (cState === 'locked') {
-            clLabel = 'DIRECT';
+            clLabel = tr(lang, 'ov.perf.clutch.locked', 'DIRECT');
             clCol = COL.green;
             clBg = [14, 52, 42, 234];
             clRim = [52, 211, 153, 215];
         } else if (cState === 'sailing') {
-            clLabel = 'SAILING';
+            clLabel = tr(lang, 'ov.perf.clutch.sailing', 'SAILING');
             clCol = COL.cyan;
             clBg = [12, 42, 62, 234];
             clRim = [56, 199, 255, 215];
         } else if (cState === 'shifting') {
-            clLabel = 'SHIFT';
+            clLabel = tr(lang, 'ov.perf.clutch.shifting', 'SHIFT');
             clCol = COL.amber;
             clBg = [64, 42, 12, 234];
             clRim = [255, 179, 71, 220];
         } else if (cState === 'slip') {
             const sl = typeof gbx.slipRpm === 'number' ? Math.round(gbx.slipRpm) : 0;
-            clLabel = 'SLIP ' + (sl >= 0 ? ('+' + sl) : String(sl));
+            const slStr = sl >= 0 ? ('+' + sl) : String(sl);
+            clLabel = tr(lang, 'ov.perf.clutch.slip', 'SLIP {0}', slStr);
             clCol = COL.amber;
             clBg = [64, 42, 12, 234];
             clRim = [255, 179, 71, 220];
         } else if (cState === 'open') {
-            clLabel = 'OPEN';
+            clLabel = tr(lang, 'ov.perf.clutch.open', 'OPEN');
         } else if (cState === 'parked') {
-            clLabel = 'PARK';
+            clLabel = tr(lang, 'ov.perf.clutch.parked', 'PARK');
         }
         const pillX = 128;
         const pillW = 92;
@@ -2866,7 +2889,7 @@ class OverlayRenderer {
         const hasTimedShift = Boolean(ls && ls.from && ls.to && ls.from !== ls.to &&
             typeof ls.durationMs === 'number' && isFinite(ls.durationMs) && ls.durationMs > 0);
         if (isCold && prof.coldCeilingRpm) {
-            const coldTxt = 'MAX ' + Math.round(prof.coldCeilingRpm);
+            const coldTxt = tr(lang, 'ov.perf.maxRpm', 'MAX {0}', Math.round(prof.coldCeilingRpm));
             const cFit = fitTextLine(cv, coldTxt, topRightSafe - (pillX + pillW + 8), [19, 17, 16], 'bold');
             drawTextOutline(cv, cFit.text, topRightSafe, 137, cFit.size, '#93c5fd', { font: 'bold', align: 'right' });
         } else if (hasTimedShift) {
@@ -2881,7 +2904,9 @@ class OverlayRenderer {
         const shaftRpm = (typeof gbx.shaftRpm === 'number' && isFinite(gbx.shaftRpm) && gbx.shaftRpm > 0)
             ? Math.round(gbx.shaftRpm)
             : (typeof tel.rpm === 'number' && tel.rpm > 0 ? Math.round(tel.rpm) : 0);
-        const shaftLbl = (gbx.shaftSource === 'emotor' || isEv) ? 'E-MOTOR' : 'IN SHAFT';
+        const shaftLbl = (gbx.shaftSource === 'emotor' || isEv)
+            ? tr(lang, 'ov.perf.emotor', 'E-MOTOR')
+            : tr(lang, 'ov.perf.inShaft', 'IN SHAFT');
         const shaftStr = shaftRpm > 0 ? formatCommaInt(shaftRpm) : '--';
         drawTextOutline(cv, shaftLbl, leftX, 176, 17, pal.labelCol, { font: 'bold', align: 'left' });
         const shW = drawTextOutline(cv, shaftStr, leftX, 212, 34, COL.white, { font: 'num', align: 'left' });
@@ -2894,12 +2919,12 @@ class OverlayRenderer {
         const hasTq = typeof gbx.inputTorqueNm === 'number' && isFinite(gbx.inputTorqueNm);
         const isUs = units && units.system === 'us';
         const isPsi = units && units.pressUnit === 'psi';
-        let outLbl = isEv ? 'E-TORQUE' : 'TORQUE';
+        let outLbl = isEv ? tr(lang, 'ov.perf.etorque', 'E-TORQUE') : tr(lang, 'ov.perf.torque', 'TORQUE');
         let outVal = '--';
         let outCol = COL.white;
         let loadFrac = 0;
         if (hasBoost) {
-            outLbl = 'BOOST';
+            outLbl = tr(lang, 'ov.perf.boost', 'BOOST');
             outVal = isPsi ? ((tel.boostBar * 14.5037738).toFixed(1) + ' psi') : (tel.boostBar.toFixed(2) + ' bar');
             outCol = tel.boostBar >= 1.1 ? COL.amber : pal.accent;
             loadFrac = clamp(tel.boostBar / 1.5, 0.06, 1);
@@ -2944,10 +2969,10 @@ class OverlayRenderer {
         cv.circle(gx, gy, 8.5, [gDotCol[0], gDotCol[1], gDotCol[2], 95]);
         cv.circle(gx, gy, 5.0, gDotCol);
 
-        const gSub = gLong <= -0.25 ? 'BRAKING'
-            : (gLong >= 0.25 ? 'ACCEL'
-                : (Math.abs(gLat) >= 0.25 ? 'CORNER' : 'SMOOTH'));
-        drawTextOutline(cv, 'PEAK G', 206, 276, 17, pal.labelCol, { font: 'bold', align: 'right' });
+        const gSub = gLong <= -0.25 ? tr(lang, 'ov.perf.gBraking', 'BRAKING')
+            : (gLong >= 0.25 ? tr(lang, 'ov.perf.gAccel', 'ACCEL')
+                : (Math.abs(gLat) >= 0.25 ? tr(lang, 'ov.perf.gCorner', 'CORNER') : tr(lang, 'ov.perf.gSmooth', 'SMOOTH')));
+        drawTextOutline(cv, tr(lang, 'ov.perf.peakG', 'PEAK G'), 206, 276, 17, pal.labelCol, { font: 'bold', align: 'right' });
         drawTextOutline(cv, peakG.toFixed(2) + 'g', 206, 316, 34, peakG >= 0.75 ? COL.amber : COL.white, { font: 'num', align: 'right' });
         drawTextOutline(cv, gSub, 206, 344, 17, COL.tagGray, { font: 'bold', align: 'right' });
 
@@ -2964,7 +2989,7 @@ class OverlayRenderer {
         if (activeBrake) {
             const calVal = hasBar ? (Math.round(tel.brakeBar) + ' bar') : (tel.frictionG.toFixed(2) + 'g');
             const calFrac = hasBar ? clamp(tel.brakeBar / 70, 0.08, 1) : clamp(tel.frictionG / 0.85, 0.08, 1);
-            drawTextOutline(cv, 'CALIPER', rx0, 279, 17, pal.labelCol, { font: 'bold', align: 'left' });
+            drawTextOutline(cv, tr(lang, 'ov.perf.caliper', 'CALIPER'), rx0, 279, 17, pal.labelCol, { font: 'bold', align: 'left' });
             const cFit = fitTextLine(cv, calVal, rW - 76, [26, 23, 20], 'num');
             drawTextOutline(cv, cFit.text, rightX, 281, cFit.size, COL.amber, { font: 'num', align: 'right' });
             cv.roundRect(rx0, 291, rW, 9, 4, [20, 34, 52, 228]);
@@ -2972,15 +2997,15 @@ class OverlayRenderer {
 
             const rCol = bHeat >= 85 ? COL.red : (bHeat >= 55 ? COL.amber : COL.white);
             const rBar = bHeat >= 85 ? [239, 68, 68, 255] : (bHeat >= 55 ? [255, 179, 71, 255] : [52, 211, 153, 245]);
-            drawTextOutline(cv, 'ROTOR', rx0, 330, 17, pal.labelCol, { font: 'bold', align: 'left' });
+            drawTextOutline(cv, tr(lang, 'ov.perf.rotor', 'ROTOR'), rx0, 330, 17, pal.labelCol, { font: 'bold', align: 'left' });
             drawTextOutline(cv, bHeat + '%', rightX, 332, 26, rCol, { font: 'num', align: 'right' });
             cv.roundRect(rx0, 342, rW, 9, 4, [20, 34, 52, 228]);
             cv.roundRect(rx0, 342, Math.max(10, Math.round(rW * Math.max(0.06, bHeat / 100))), 9, 4, rBar);
         } else {
-            const bStr = bHeat < 10 ? 'COOL' : (bHeat + '%');
+            const bStr = bHeat < 10 ? tr(lang, 'ov.brk.cool', 'COOL') : (bHeat + '%');
             const bValCol = bHeat >= 85 ? COL.red : (bHeat >= 55 ? COL.amber : COL.white);
             const bBarCol = bHeat >= 85 ? [239, 68, 68, 255] : (bHeat >= 55 ? [255, 179, 71, 255] : [52, 211, 153, 245]);
-            drawTextOutline(cv, 'ROTOR', rx0, 279, 17, pal.labelCol, { font: 'bold', align: 'left' });
+            drawTextOutline(cv, tr(lang, 'ov.perf.rotor', 'ROTOR'), rx0, 279, 17, pal.labelCol, { font: 'bold', align: 'left' });
             drawTextOutline(cv, bStr, rightX, 281, 26, bValCol, { font: 'num', align: 'right' });
             cv.roundRect(rx0, 291, rW, 9, 4, [20, 34, 52, 228]);
             cv.roundRect(rx0, 291, Math.max(10, Math.round(rW * Math.max(0.08, bHeat / 100))), 9, 4, bBarCol);
@@ -2999,17 +3024,20 @@ class OverlayRenderer {
                 if (rW - fw - 3 > 4) cv.roundRect(rx0 + fw + 3, 342, rW - fw - 3, 9, 4, pal.accentRgba);
             } else if (hasGrip) {
                 const mu = tel.roadGripMu;
-                const gTxt = mu >= 0.80 ? 'HIGH' : (mu >= 0.55 ? 'MED' : 'LOW');
+                const gTxt = mu >= 0.80
+                    ? tr(lang, 'ov.perf.gripHigh', 'HIGH')
+                    : (mu >= 0.55 ? tr(lang, 'ov.perf.gripMed', 'MED') : tr(lang, 'ov.perf.gripLow', 'LOW'));
                 const gCol = mu < 0.55 ? COL.amber : pal.accent;
-                drawTextOutline(cv, 'GRIP', rx0, 330, 17, pal.labelCol, { font: 'bold', align: 'left' });
-                const gFit = fitTextLine(cv, gTxt + ' ' + mu.toFixed(2), rW - cv.textWidth('GRIP', 17, { font: 'bold' }) - 10, [26, 23, 21], 'num');
+                const gripLbl = tr(lang, 'ov.perf.grip', 'GRIP');
+                drawTextOutline(cv, gripLbl, rx0, 330, 17, pal.labelCol, { font: 'bold', align: 'left' });
+                const gFit = fitTextLine(cv, gTxt + ' ' + mu.toFixed(2), rW - cv.textWidth(gripLbl, 17, { font: 'bold' }) - 10, [26, 23, 21], 'num');
                 drawTextOutline(cv, gFit.text, rightX, 332, gFit.size, gCol, { font: 'num', align: 'right' });
                 cv.roundRect(rx0, 342, rW, 9, 4, [20, 34, 52, 228]);
                 cv.roundRect(rx0, 342, Math.max(10, Math.round(rW * clamp(mu / 1.15, 0.08, 1))), 9, 4, mu < 0.55 ? [255, 179, 71, 245] : pal.accentRgba);
             } else {
                 // Live Throttle % fallback for non-xDrive vehicles when road-grip sensor is inactive (never static RWD 100%)
                 const ped = (typeof tel.pedalPct === 'number' && isFinite(tel.pedalPct)) ? clamp(Math.round(tel.pedalPct), 0, 100) : 0;
-                drawTextOutline(cv, 'THROTTLE', rx0, 330, 17, pal.labelCol, { font: 'bold', align: 'left' });
+                drawTextOutline(cv, tr(lang, 'ov.perf.throttle', 'THROTTLE'), rx0, 330, 17, pal.labelCol, { font: 'bold', align: 'left' });
                 drawTextOutline(cv, ped + '%', rightX, 332, 26, ped >= 80 ? COL.amber : pal.accent, { font: 'num', align: 'right' });
                 cv.roundRect(rx0, 342, rW, 9, 4, [20, 34, 52, 228]);
                 if (ped > 0) {
@@ -3023,12 +3051,12 @@ class OverlayRenderer {
         // ---- ZONE 3: BIG 4-LIMITER THERMAL HEADROOM STRIP (y = 368..450, ZERO BOXES) ----
         const maxTyreC = maxTpmsTempC(tel.tpms);
         const limSpecs = [
-            { lbl: 'OIL', valC: tel.oilTempC, lo: 20, warn: 118, crit: 132, coldLo: coldOilC || 75 },
-            { lbl: 'GBX', valC: tel.gearboxOilC, lo: 20, warn: 105, crit: 115, coldLo: 40 },
+            { lbl: tr(lang, 'ov.tag.oil', 'OIL'), valC: tel.oilTempC, lo: 20, warn: 118, crit: 132, coldLo: coldOilC || 75 },
+            { lbl: tr(lang, 'ov.tag.gbx', 'GBX'), valC: tel.gearboxOilC, lo: 20, warn: 105, crit: 115, coldLo: 40 },
             isPhev
-                ? { lbl: 'HV', valC: tel.battTempC, lo: -10, warn: 42, crit: 48, coldLo: 5 }
-                : { lbl: 'IAT', valC: tel.iatC, lo: 0, warn: 55, crit: 70, coldLo: null },
-            { lbl: 'TYR', valC: maxTyreC, lo: 10, warn: 75, crit: 85, coldLo: 15 },
+                ? { lbl: tr(lang, 'ov.tag.hv', 'HV'), valC: tel.battTempC, lo: -10, warn: 42, crit: 48, coldLo: 5 }
+                : { lbl: tr(lang, 'ov.tag.iat', 'IAT'), valC: tel.iatC, lo: 0, warn: 55, crit: 70, coldLo: null },
+            { lbl: tr(lang, 'ov.tag.tyr', 'TYR'), valC: maxTyreC, lo: 10, warn: 75, crit: 85, coldLo: 15 },
         ];
         const stepX = Math.round(spanW / 4); // 93
         const bw = 76;
@@ -3117,7 +3145,7 @@ class OverlayRenderer {
      *     redundant corner labels (`FL`/`FR`/`RL`/`RR`) and nominal status filler (`ALL OK`/`OPTIMAL`)
      *     disappear, keeping the cluster calm and scannable until an alert demands attention.
      */
-    _paintRightHealth(cv, t, profile, units) {
+    _paintRightHealth(cv, t, profile, units, lang) {
         cv.clear(COL.clear);
         const tel = t || {};
         const isPhev = !profile || profile.vehicleType !== 'ice';
@@ -3174,7 +3202,7 @@ class OverlayRenderer {
         if (anyCheck) {
             const badgeRgb = anyCrit ? [239, 68, 68, 255] : [255, 179, 71, 255];
             cv.circle(leftX + 6, 86, 5, badgeRgb);
-            drawTextOutline(cv, 'CHECK', leftX + 18, 92, 17, anyCrit ? COL.red : COL.amber, { font: 'bold', align: 'left' });
+            drawTextOutline(cv, tr(lang, 'ov.hlth.check', 'CHECK'), leftX + 18, 92, 17, anyCrit ? COL.red : COL.amber, { font: 'bold', align: 'left' });
         }
 
         // Top-down BMW sedan + 4-corner TPMS readouts (car spans y=104..320, FR strictly below '40')
@@ -3186,7 +3214,7 @@ class OverlayRenderer {
             severityFn: cornerSeverity,
         });
         if (!carRes.anyLive) {
-            drawTextOutline(cv, 'Updates when driving', midX, 328, 14, COL.tagGray, { font: 'label', align: 'center' });
+            drawTextOutline(cv, tr(lang, 'ov.hlth.updatesDriving', 'Updates when driving'), midX, 328, 14, COL.tagGray, { font: 'label', align: 'center' });
         }
 
         // Hairline divider + 3 clean centered mechanical vitals columns (y <= 446, well above dots at y=468)
@@ -3194,11 +3222,16 @@ class OverlayRenderer {
         cv.fillRect(152, 354, 1, 84, [68, 102, 142, 75]);
         cv.fillRect(272, 354, 1, 84, [68, 102, 142, 75]);
 
+        const lowTxt = tr(lang, 'ov.hlth.low', 'LOW');
+        const hotTxt = tr(lang, 'ov.hlth.hot', 'HOT');
+        const coldTxt = tr(lang, 'ov.hlth.cold', 'COLD');
+        const warmTxt = tr(lang, 'ov.hlth.warm', 'WARM');
+
         const v12Val = hasV12 ? tel.v12.toFixed(1) : (hasSoc12 ? (Math.round(tel.soc12) + '%') : '--');
         const v12Unit = hasV12 ? 'V' : '';
         const v12Sub = hasV12 && hasSoc12
-            ? (Math.round(tel.soc12) + '%' + (v12Crit || v12Warn ? ' LOW' : ''))
-            : ((v12Crit || v12Warn) ? 'LOW' : '');
+            ? (Math.round(tel.soc12) + '%' + (v12Crit || v12Warn ? (' ' + lowTxt) : ''))
+            : ((v12Crit || v12Warn) ? lowTxt : '');
         const v12Col = v12Crit ? COL.red : (v12Warn ? COL.amber : COL.white);
         const v12SubCol = v12Crit ? COL.red : (v12Warn ? COL.amber : '#88acc9');
 
@@ -3208,9 +3241,9 @@ class OverlayRenderer {
             const btOk = typeof tel.battTempC === 'number' && isFinite(tel.battTempC);
             const hvCold = btOk && tel.battTempC <= 0 && tel.battTempC > -45;
             const btTxt = btOk ? formatTemp(tel.battTempC, units).text : '';
-            const hvSub = btOk ? (btTxt + (hvHot ? ' HOT' : (hvCold ? ' COLD' : ''))) : '';
+            const hvSub = btOk ? (btTxt + (hvHot ? (' ' + hotTxt) : (hvCold ? (' ' + coldTxt) : ''))) : '';
             midCol = {
-                lbl: 'HV',
+                lbl: tr(lang, 'ov.tag.hv', 'HV'),
                 val: hvVal,
                 unit: hasHvV ? 'V' : '',
                 sub: hvSub,
@@ -3222,10 +3255,10 @@ class OverlayRenderer {
             const hasOil = typeof tel.oilTempC === 'number' && isFinite(tel.oilTempC);
             const oCold = hasOil && tel.oilTempC < 75;
             midCol = {
-                lbl: 'OIL',
+                lbl: tr(lang, 'ov.tag.oil', 'OIL'),
                 val: hasOil ? formatTemp(tel.oilTempC, units).text : '--',
                 unit: '',
-                sub: hasOil ? (oilHot ? 'HOT' : (oCold ? 'COLD' : '')) : '',
+                sub: hasOil ? (oilHot ? hotTxt : (oCold ? coldTxt : '')) : '',
                 col: oilHot ? COL.amber : (oCold ? COL.icyBlue : COL.white),
                 unitCol: '#7fa3c7',
                 subCol: oilHot ? COL.amber : (oCold ? COL.icyBlue : '#88acc9'),
@@ -3235,10 +3268,10 @@ class OverlayRenderer {
         const hasGbx = typeof tel.gearboxOilC === 'number' && isFinite(tel.gearboxOilC);
         const gCold = hasGbx && tel.gearboxOilC < 40;
         const rightCol = {
-            lbl: 'GBX',
+            lbl: tr(lang, 'ov.tag.gbx', 'GBX'),
             val: hasGbx ? formatTemp(tel.gearboxOilC, units).text : '--',
             unit: '',
-            sub: hasGbx ? (gbxCrit ? 'HOT' : (gbxHot ? 'WARM' : (gCold ? 'COLD' : ''))) : '',
+            sub: hasGbx ? (gbxCrit ? hotTxt : (gbxHot ? warmTxt : (gCold ? coldTxt : ''))) : '',
             col: gbxCrit ? COL.red : (gbxHot ? COL.amber : (gCold ? COL.icyBlue : COL.white)),
             unitCol: '#7fa3c7',
             subCol: gbxCrit ? COL.red : (gbxHot ? COL.amber : (gCold ? COL.icyBlue : '#88acc9')),
@@ -3269,7 +3302,7 @@ class OverlayRenderer {
     /**
      * Right-Wing Trip & Powertrain Summary Widget (centered identically at world x=1438, BC-cycled):
      */
-    _paintRightTrip(cv, t, hero, profile, units) {
+    _paintRightTrip(cv, t, hero, profile, units, lang) {
         cv.clear(COL.clear);
         const midX = 194;
         const leftX = 48;
@@ -3278,22 +3311,23 @@ class OverlayRenderer {
         const dUnit = isMi ? ' mi' : ' km';
         const dScale = isMi ? 0.621371 : 1;
 
-        drawTextOutline(cv, 'TRIP & POWERTRAIN', midX, 122, 17, COL.tagGray, { font: 'bold', align: 'center' });
+        const hdrFit = fitTextLine(cv, tr(lang, 'ov.trip.header', 'TRIP & POWERTRAIN'), rightX - leftX, [17, 15, 14], 'bold');
+        drawTextOutline(cv, hdrFit.text, midX, 122, hdrFit.size, COL.tagGray, { font: 'bold', align: 'center' });
         cv.fillRect(leftX, 134, rightX - leftX, 2, COL.divider);
 
         if (profile && profile.vehicleType === 'phev') {
             const evStr = (typeof t.erangeKm === 'number' && isFinite(t.erangeKm))
                 ? (Math.round(t.erangeKm * dScale) + dUnit) : ('--' + dUnit);
-            drawTextOutline(cv, 'EV RANGE', leftX, 168, 15, COL.tagBlue, { font: 'bold', align: 'left' });
+            drawTextOutline(cv, tr(lang, 'ov.trip.evRange', 'EV RANGE'), leftX, 168, 15, COL.tagBlue, { font: 'bold', align: 'left' });
             drawTextOutline(cv, evStr, leftX, 202, 28, COL.cyan, { font: 'num', align: 'left' });
         } else {
-            drawTextOutline(cv, 'EFFICIENCY', leftX, 168, 15, COL.tagBlue, { font: 'bold', align: 'left' });
+            drawTextOutline(cv, tr(lang, 'ov.trip.efficiency', 'EFFICIENCY'), leftX, 168, 15, COL.tagBlue, { font: 'bold', align: 'left' });
             drawTextOutline(cv, hero.value + ' ' + hero.unit, leftX, 202, 24, COL.white, { font: 'bold', align: 'left' });
         }
 
         const fuelStr = (typeof t.frangeKm === 'number' && isFinite(t.frangeKm))
             ? (Math.round(t.frangeKm * dScale) + dUnit) : ('--' + dUnit);
-        drawTextOutline(cv, 'FUEL RANGE', rightX, 168, 15, COL.tagBlue, { font: 'bold', align: 'right' });
+        drawTextOutline(cv, tr(lang, 'ov.trip.fuelRange', 'FUEL RANGE'), rightX, 168, 15, COL.tagBlue, { font: 'bold', align: 'right' });
         drawTextOutline(cv, fuelStr, rightX, 202, 28, COL.white, { font: 'num', align: 'right' });
 
         let tripStr = '--';
@@ -3302,21 +3336,21 @@ class OverlayRenderer {
         } else if (typeof t.tripMinutes === 'number' && t.tripMinutes >= 0) {
             tripStr = Math.floor(t.tripMinutes / 60) + 'h ' + (t.tripMinutes % 60) + 'm';
         }
-        drawTextOutline(cv, 'TRIP DIST', leftX, 254, 15, COL.tagBlue, { font: 'bold', align: 'left' });
+        drawTextOutline(cv, tr(lang, 'ov.trip.tripDist', 'TRIP DIST'), leftX, 254, 15, COL.tagBlue, { font: 'bold', align: 'left' });
         drawTextOutline(cv, tripStr, leftX, 288, 28, COL.white, { font: 'num', align: 'left' });
 
         const gbxStr = formatTemp(t.gearboxOilC, units).text;
         const gbxCol = (typeof t.gearboxOilC === 'number' && t.gearboxOilC >= 105) ? COL.amber : COL.white;
-        drawTextOutline(cv, 'GEARBOX', rightX, 254, 15, COL.tagBlue, { font: 'bold', align: 'right' });
+        drawTextOutline(cv, tr(lang, 'ov.trip.gearbox', 'GEARBOX'), rightX, 254, 15, COL.tagBlue, { font: 'bold', align: 'right' });
         drawTextOutline(cv, gbxStr, rightX, 288, 28, gbxCol, { font: 'num', align: 'right' });
 
         if (profile && profile.vehicleType === 'phev') {
             const btStr = formatTemp(t.battTempC, units).text;
-            drawTextOutline(cv, 'HV BATT', leftX, 340, 15, COL.tagBlue, { font: 'bold', align: 'left' });
+            drawTextOutline(cv, tr(lang, 'ov.trip.hvBatt', 'HV BATT'), leftX, 340, 15, COL.tagBlue, { font: 'bold', align: 'left' });
             drawTextOutline(cv, btStr, leftX, 374, 28, COL.white, { font: 'num', align: 'left' });
         } else {
             const iatStr = formatTemp(t.iatC, units).text;
-            drawTextOutline(cv, 'INTAKE', leftX, 340, 15, COL.tagBlue, { font: 'bold', align: 'left' });
+            drawTextOutline(cv, tr(lang, 'ov.trip.intake', 'INTAKE'), leftX, 340, 15, COL.tagBlue, { font: 'bold', align: 'left' });
             drawTextOutline(cv, iatStr, leftX, 374, 28, COL.white, { font: 'num', align: 'left' });
         }
 
@@ -3332,7 +3366,7 @@ class OverlayRenderer {
         }
         const v12Low = (hasV12 && t.v12 < 12.1) || (hasSoc12 && t.soc12 < 55);
         const v12Col = (hasSoc12 && t.soc12 < 40) ? COL.red : (v12Low ? COL.amber : COL.white);
-        drawTextOutline(cv, '12V AUX', rightX, 340, 15, COL.tagBlue, { font: 'bold', align: 'right' });
+        drawTextOutline(cv, tr(lang, 'ov.trip.aux12v', '12V AUX'), rightX, 340, 15, COL.tagBlue, { font: 'bold', align: 'right' });
         drawTextOutline(cv, v12Str, rightX, 374, (hasV12 && hasSoc12) ? 23 : 28, v12Col, { font: (hasV12 && hasSoc12) ? 'bold' : 'num', align: 'right' });
     }
 
@@ -3360,7 +3394,7 @@ class OverlayRenderer {
         cv.strokeRoundRect(bannerX0, boxY, bannerW, 42, 9, 1.8, bannerRim);
 
         const badge = o.badgeTxt ? ('  [' + o.badgeTxt + ']') : '';
-        const cleanTitle = String((alertObj && (alertObj.title || alertObj.hudText || alertObj.label)) || 'VEHICLE ALERT')
+        const cleanTitle = String((alertObj && (alertObj.title || alertObj.hudText || alertObj.label)) || tr(o.lang || 'en', 'ov.alert.fallback', 'VEHICLE ALERT'))
             .replace(/^!\s*/, '').toUpperCase() + badge;
         const iconW = 26;
         const iconGap = 10;
@@ -3395,6 +3429,7 @@ class OverlayRenderer {
     _paintRightTpmsAlerts(cv, t, alertObj, units, opts) {
         cv.clear(COL.clear);
         const o = opts || {};
+        const lang = o.lang || 'en';
         const midX = 212;
 
         const isTireAlert = Boolean(alertObj && (
@@ -3437,7 +3472,7 @@ class OverlayRenderer {
                 isTempOnlyFn,
             });
             if (!carRes.anyLive) {
-                drawTextOutline(cv, 'Updates when driving', midX, 368, 18, COL.tagGray, { font: 'label', align: 'center' });
+                drawTextOutline(cv, tr(lang, 'ov.hlth.updatesDriving', 'Updates when driving'), midX, 368, 18, COL.tagGray, { font: 'label', align: 'center' });
             }
             return;
         }
@@ -3459,7 +3494,10 @@ class OverlayRenderer {
             const dFit = fitTextLine(cv, alertObj.detail, 372, [22, 20, 18], 'bold');
             drawTextOutline(cv, dFit.text, midX, 412, dFit.size, COL.white, { font: 'bold', align: 'center' });
         }
-        drawTextOutline(cv, o.dismissed ? 'Monitoring - HUD dismissed' : 'Press BC to dismiss', midX, 447, 17, COL.tagGray, { font: 'label', align: 'center' });
+        const tpFooter = o.dismissed
+            ? tr(lang, 'ov.alert.dismissed', 'Monitoring - HUD dismissed')
+            : tr(lang, 'ov.alert.pressBc', 'Press BC to dismiss');
+        drawTextOutline(cv, tpFooter, midX, 447, 17, COL.tagGray, { font: 'label', align: 'center' });
     }
 
     /**
@@ -3470,6 +3508,7 @@ class OverlayRenderer {
     _paintRightThermals(cv, t, profile, alertObj, units, opts) {
         cv.clear(COL.clear);
         const o = opts || {};
+        const lang = o.lang || 'en';
         const midX = 212;
         const botLeft = 30;
         const botRight = 396;
@@ -3504,15 +3543,15 @@ class OverlayRenderer {
             const tw = 174, th = 104, gap = 16;
             const c0 = midX - tw - Math.round(gap / 2);
             const c1 = midX + Math.round(gap / 2);
-            drawTile(c0, 140, tw, th, 'GEARBOX', t && t.gearboxOilC, 20, 105, 115);
-            drawTile(c1, 140, tw, th, 'ENGINE OIL', t && t.oilTempC, 20, 125, 132);
-            drawTile(c0, 260, tw, th, 'COOLANT', t && t.coolantTempC, 20, 108, 114);
+            drawTile(c0, 140, tw, th, tr(lang, 'ov.therm.gearbox', 'GEARBOX'), t && t.gearboxOilC, 20, 105, 115);
+            drawTile(c1, 140, tw, th, tr(lang, 'ov.therm.engineOil', 'ENGINE OIL'), t && t.oilTempC, 20, 125, 132);
+            drawTile(c0, 260, tw, th, tr(lang, 'ov.therm.coolant', 'COOLANT'), t && t.coolantTempC, 20, 108, 114);
             if (isPhev) {
-                drawTile(c1, 260, tw, th, 'HV BATT', t && t.battTempC, -10, 42, 48, 0);
+                drawTile(c1, 260, tw, th, tr(lang, 'ov.therm.hvBatt', 'HV BATT'), t && t.battTempC, -10, 42, 48, 0);
             } else {
-                drawTile(c1, 260, tw, th, 'INTAKE', t && t.iatC, 0, 55, 70);
+                drawTile(c1, 260, tw, th, tr(lang, 'ov.therm.intake', 'INTAKE'), t && t.iatC, 0, 55, 70);
             }
-            drawTextOutline(cv, 'All temperatures nominal', midX, 412, 19, COL.tagGray, { font: 'label', align: 'center' });
+            drawTextOutline(cv, tr(lang, 'ov.therm.nominal', 'All temperatures nominal'), midX, 412, 19, COL.tagGray, { font: 'label', align: 'center' });
             return;
         }
 
@@ -3541,15 +3580,18 @@ class OverlayRenderer {
 
         cv.fillRect(botLeft, 336, botRight - botLeft, 1, COL.divider);
         const c3 = [
-            { lbl: alertObj.id === 'oil_temp' ? 'GEARBOX' : 'ENG OIL', val: formatTemp(alertObj.id === 'oil_temp' ? (t && t.gearboxOilC) : (t && t.oilTempC), units).text, x: botLeft, align: 'left' },
-            { lbl: alertObj.id === 'coolant_temp' ? 'GEARBOX' : 'COOLANT', val: formatTemp(alertObj.id === 'coolant_temp' ? (t && t.gearboxOilC) : (t && t.coolantTempC), units).text, x: midX, align: 'center' },
-            { lbl: isPhev ? (alertObj.id === 'hv_temp' ? 'GEARBOX' : 'HV BATT') : 'INTAKE', val: formatTemp(isPhev ? (alertObj.id === 'hv_temp' ? (t && t.gearboxOilC) : (t && t.battTempC)) : (t && t.iatC), units).text, x: botRight, align: 'right' },
+            { lbl: alertObj.id === 'oil_temp' ? tr(lang, 'ov.therm.gearbox', 'GEARBOX') : tr(lang, 'ov.therm.engOil', 'ENG OIL'), val: formatTemp(alertObj.id === 'oil_temp' ? (t && t.gearboxOilC) : (t && t.oilTempC), units).text, x: botLeft, align: 'left' },
+            { lbl: alertObj.id === 'coolant_temp' ? tr(lang, 'ov.therm.gearbox', 'GEARBOX') : tr(lang, 'ov.therm.coolantShort', 'COOLANT'), val: formatTemp(alertObj.id === 'coolant_temp' ? (t && t.gearboxOilC) : (t && t.coolantTempC), units).text, x: midX, align: 'center' },
+            { lbl: isPhev ? (alertObj.id === 'hv_temp' ? tr(lang, 'ov.therm.gearbox', 'GEARBOX') : tr(lang, 'ov.therm.hvBattShort', 'HV BATT')) : tr(lang, 'ov.therm.intake', 'INTAKE'), val: formatTemp(isPhev ? (alertObj.id === 'hv_temp' ? (t && t.gearboxOilC) : (t && t.battTempC)) : (t && t.iatC), units).text, x: botRight, align: 'right' },
         ];
         for (let i = 0; i < c3.length; i++) {
             drawTextOutline(cv, c3[i].lbl, c3[i].x, 366, 17, COL.tagBlue, { font: 'bold', align: c3[i].align });
             drawTextOutline(cv, c3[i].val, c3[i].x, 412, 32, COL.white, { font: 'num', align: c3[i].align });
         }
-        drawTextOutline(cv, o.dismissed ? 'Monitoring - HUD dismissed' : 'Press BC to dismiss', midX, 447, 18, COL.tagGray, { font: 'label', align: 'center' });
+        const thFooter = o.dismissed
+            ? tr(lang, 'ov.alert.dismissed', 'Monitoring - HUD dismissed')
+            : tr(lang, 'ov.alert.pressBc', 'Press BC to dismiss');
+        drawTextOutline(cv, thFooter, midX, 447, 18, COL.tagGray, { font: 'label', align: 'center' });
     }
 
     /**
@@ -3560,6 +3602,7 @@ class OverlayRenderer {
     _paintRightElectrical(cv, t, profile, alertObj, units, opts) {
         cv.clear(COL.clear);
         const o = opts || {};
+        const lang = o.lang || 'en';
         const midX = 212;
         const botLeft = 30;
         const botRight = 396;
@@ -3573,7 +3616,7 @@ class OverlayRenderer {
             const cardX = botLeft, cardW = botRight - botLeft;
             cv.roundRect(cardX, 148, cardW, 114, 10, [12, 22, 36, 225]);
             cv.strokeRoundRect(cardX, 148, cardW, 114, 10, 1.5, [62, 114, 168, 170]);
-            drawTextOutline(cv, '12V BATTERY', cardX + 16, 178, 17, COL.tagBlue, { font: 'bold', align: 'left' });
+            drawTextOutline(cv, tr(lang, 'ov.elec.batt12v', '12V BATTERY'), cardX + 16, 178, 17, COL.tagBlue, { font: 'bold', align: 'left' });
             const socStr = hasSoc12 ? (Math.round(t.soc12) + '%') : '--%';
             const vStr = hasV12 ? (t.v12.toFixed(1) + ' V') : '-- V';
             const vCol = (hasV12 && t.v12 < 11.7) || (hasSoc12 && t.soc12 < 40) ? COL.red
@@ -3586,17 +3629,23 @@ class OverlayRenderer {
             cv.roundRect(cardX + 16, 242, cardW - 32, 9, 4, [18, 30, 48, 225]);
             if (pct > 0) cv.roundRect(cardX + 16, 242, Math.max(10, Math.round((cardW - 32) * pct)), 9, 4, barCol);
 
-            const lLabel = isPhev ? 'HV PACK' : 'ALTERNATOR';
-            const lVal = isPhev ? (hasHvV ? (Math.round(t.hvVolts) + ' V') : '-- V') : (hasV12 && t.v12 >= 13.0 ? 'Charging' : (hasV12 ? 'Standby' : '--'));
-            const rLabel = '12V SYSTEM';
-            const rVal = hasV12 ? (t.v12 >= 13.0 ? 'Charging' : (t.v12 >= 12.2 ? 'Nominal' : 'Low')) : (hasSoc12 ? 'OK' : '--');
-            const rCol = rVal === 'Low' ? COL.amber : (rVal === 'Charging' ? COL.cyan : COL.white);
+            const lLabel = isPhev ? tr(lang, 'ov.elec.hvPack', 'HV PACK') : tr(lang, 'ov.elec.alternator', 'ALTERNATOR');
+            const lVal = isPhev
+                ? (hasHvV ? (Math.round(t.hvVolts) + ' V') : '-- V')
+                : (hasV12 && t.v12 >= 13.0 ? tr(lang, 'ov.elec.charging', 'Charging') : (hasV12 ? tr(lang, 'ov.elec.standby', 'Standby') : '--'));
+            const rLabel = tr(lang, 'ov.elec.sys12v', '12V SYSTEM');
+            const rState = hasV12 ? (t.v12 >= 13.0 ? 'charging' : (t.v12 >= 12.2 ? 'nominal' : 'low')) : (hasSoc12 ? 'ok' : 'none');
+            const rVal = rState === 'charging' ? tr(lang, 'ov.elec.charging', 'Charging')
+                : (rState === 'nominal' ? tr(lang, 'ov.elec.nominal', 'Nominal')
+                    : (rState === 'low' ? tr(lang, 'ov.elec.low', 'Low')
+                        : (rState === 'ok' ? tr(lang, 'ov.elec.ok', 'OK') : '--')));
+            const rCol = rState === 'low' ? COL.amber : (rState === 'charging' ? COL.cyan : COL.white);
             drawTextOutline(cv, lLabel, botLeft, 314, 17, COL.tagBlue, { font: 'bold', align: 'left' });
             drawTextOutline(cv, lVal, botLeft, 358, 34, COL.white, { font: 'num', align: 'left' });
             drawTextOutline(cv, rLabel, botRight, 314, 17, COL.tagBlue, { font: 'bold', align: 'right' });
             drawTextOutline(cv, rVal, botRight, 358, 32, rCol, { font: 'bold', align: 'right' });
 
-            drawTextOutline(cv, 'Electrical system normal', midX, 422, 19, COL.tagGray, { font: 'label', align: 'center' });
+            drawTextOutline(cv, tr(lang, 'ov.elec.normal', 'Electrical system normal'), midX, 422, 19, COL.tagGray, { font: 'label', align: 'center' });
             return;
         }
 
@@ -3626,10 +3675,10 @@ class OverlayRenderer {
         cv.fillRect(botLeft, 336, botRight - botLeft, 1, COL.divider);
         if (alertObj.id === 'chg_fault') {
             const hvTxt = hasHvV ? (Math.round(t.hvVolts) + ' V') : '-- V';
-            const amps = t && t.charging && typeof t.charging.maxAmps === 'number' ? (Math.round(t.charging.maxAmps) + ' A') : 'Fault';
-            drawTextOutline(cv, 'HV PACK', botLeft, 366, 18, COL.tagBlue, { font: 'bold', align: 'left' });
+            const amps = t && t.charging && typeof t.charging.maxAmps === 'number' ? (Math.round(t.charging.maxAmps) + ' A') : tr(lang, 'ov.elec.fault', 'Fault');
+            drawTextOutline(cv, tr(lang, 'ov.elec.hvPack', 'HV PACK'), botLeft, 366, 18, COL.tagBlue, { font: 'bold', align: 'left' });
             drawTextOutline(cv, hvTxt, botLeft, 412, 36, COL.white, { font: 'num', align: 'left' });
-            drawTextOutline(cv, 'CHARGER', botRight, 366, 18, COL.tagBlue, { font: 'bold', align: 'right' });
+            drawTextOutline(cv, tr(lang, 'ov.elec.charger', 'CHARGER'), botRight, 366, 18, COL.tagBlue, { font: 'bold', align: 'right' });
             drawTextOutline(cv, amps, botRight, 412, 36, aCol, { font: 'bold', align: 'right' });
         } else {
             const isPreview = alertObj.seq !== undefined;
@@ -3639,12 +3688,15 @@ class OverlayRenderer {
             const sTxt = sFromHero ? alertObj.heroVal : (hasSoc12 ? (Math.round(t.soc12) + '%') : '--%');
             const vValCol = (alertObj.id === 'v12' || alertObj.id === 'v12_chg') ? aCol : COL.white;
             const sValCol = alertObj.id === 'soc12' ? aCol : COL.white;
-            drawTextOutline(cv, '12V VOLTS', botLeft, 366, 18, COL.tagBlue, { font: 'bold', align: 'left' });
+            drawTextOutline(cv, tr(lang, 'ov.elec.v12', '12V VOLTS'), botLeft, 366, 18, COL.tagBlue, { font: 'bold', align: 'left' });
             drawTextOutline(cv, vTxt, botLeft, 412, 36, vValCol, { font: 'num', align: 'left' });
-            drawTextOutline(cv, '12V CHARGE', botRight, 366, 18, COL.tagBlue, { font: 'bold', align: 'right' });
+            drawTextOutline(cv, tr(lang, 'ov.elec.chg12', '12V CHARGE'), botRight, 366, 18, COL.tagBlue, { font: 'bold', align: 'right' });
             drawTextOutline(cv, sTxt, botRight, 412, 36, sValCol, { font: 'num', align: 'right' });
         }
-        drawTextOutline(cv, o.dismissed ? 'Monitoring - HUD dismissed' : 'Press BC to dismiss', midX, 447, 18, COL.tagGray, { font: 'label', align: 'center' });
+        const elFooter = o.dismissed
+            ? tr(lang, 'ov.alert.dismissed', 'Monitoring - HUD dismissed')
+            : tr(lang, 'ov.alert.pressBc', 'Press BC to dismiss');
+        drawTextOutline(cv, elFooter, midX, 447, 18, COL.tagGray, { font: 'label', align: 'center' });
     }
 
     /**
@@ -3656,6 +3708,7 @@ class OverlayRenderer {
     _paintRightBrakes(cv, t, profile, alertObj, units, opts) {
         cv.clear(COL.clear);
         const o = opts || {};
+        const lang = o.lang || 'en';
         const midX = 212;
         const botLeft = 30;
         const botRight = 396;
@@ -3669,8 +3722,10 @@ class OverlayRenderer {
             const cardX = botLeft, cardW = botRight - botLeft;
             cv.roundRect(cardX, 148, cardW, 114, 10, [12, 22, 36, 225]);
             cv.strokeRoundRect(cardX, 148, cardW, 114, 10, 1.5, [62, 114, 168, 170]);
-            drawTextOutline(cv, 'ROTOR HEAT EST.', cardX + 16, 178, 17, COL.tagBlue, { font: 'bold', align: 'left' });
-            const stateTxt = heatPct >= 85 ? 'HOT' : (heatPct >= 55 ? 'WARM' : 'COOL');
+            drawTextOutline(cv, tr(lang, 'ov.brk.rotorHeat', 'ROTOR HEAT EST.'), cardX + 16, 178, 17, COL.tagBlue, { font: 'bold', align: 'left' });
+            const stateTxt = heatPct >= 85
+                ? tr(lang, 'ov.brk.hot', 'HOT')
+                : (heatPct >= 55 ? tr(lang, 'ov.brk.warm', 'WARM') : tr(lang, 'ov.brk.cool', 'COOL'));
             const stateCol = heatPct >= 85 ? COL.red : (heatPct >= 55 ? COL.amber : COL.green);
             drawTextOutline(cv, stateTxt, cardX + 16, 228, 38, stateCol, { font: 'bold', align: 'left' });
             drawTextOutline(cv, heatPct + '%', cardX + cardW - 16, 228, 34, COL.white, { font: 'num', align: 'right' });
@@ -3679,15 +3734,15 @@ class OverlayRenderer {
             cv.roundRect(cardX + 16, 242, cardW - 32, 9, 4, [18, 30, 48, 225]);
             if (heatPct > 0) cv.roundRect(cardX + 16, 242, Math.max(10, Math.round((cardW - 32) * (heatPct / 100))), 9, 4, barCol);
 
-            const brkLbl = hasBar ? 'CALIPER' : 'FRICTION';
+            const brkLbl = hasBar ? tr(lang, 'ov.brk.caliper', 'CALIPER') : tr(lang, 'ov.brk.friction', 'FRICTION');
             const brkVal = hasBar ? (t.brakeBar.toFixed(0) + ' bar') : (hasFg ? (t.frictionG.toFixed(2) + ' g') : '0 bar');
             const ambVal = formatTemp(t && t.ambientC, units).text;
             drawTextOutline(cv, brkLbl, botLeft, 314, 17, COL.tagBlue, { font: 'bold', align: 'left' });
             drawTextOutline(cv, brkVal, botLeft, 358, 34, COL.white, { font: 'num', align: 'left' });
-            drawTextOutline(cv, 'OUTSIDE', botRight, 314, 17, COL.tagBlue, { font: 'bold', align: 'right' });
+            drawTextOutline(cv, tr(lang, 'ov.brk.outside', 'OUTSIDE'), botRight, 314, 17, COL.tagBlue, { font: 'bold', align: 'right' });
             drawTextOutline(cv, ambVal, botRight, 358, 34, COL.white, { font: 'num', align: 'right' });
 
-            drawTextOutline(cv, 'Hydraulic brake heat nominal', midX, 422, 19, COL.tagGray, { font: 'label', align: 'center' });
+            drawTextOutline(cv, tr(lang, 'ov.brk.nominal', 'Hydraulic brake heat nominal'), midX, 422, 19, COL.tagGray, { font: 'label', align: 'center' });
             return;
         }
 
@@ -3728,12 +3783,15 @@ class OverlayRenderer {
         cv.fillRect(botLeft, 336, botRight - botLeft, 1, COL.divider);
         const spd = formatSpeed(t && t.speedKmh, units);
         const spdTxt = spd.value + ' ' + spd.unit;
-        const brkTxt = hasBar ? (Math.round(t.brakeBar) + ' bar') : (hasFg && t.frictionG > 0.02 ? (t.frictionG.toFixed(2) + ' g') : 'Heavy');
-        drawTextOutline(cv, 'SPEED', botLeft, 366, 18, COL.tagBlue, { font: 'bold', align: 'left' });
+        const brkTxt = hasBar ? (Math.round(t.brakeBar) + ' bar') : (hasFg && t.frictionG > 0.02 ? (t.frictionG.toFixed(2) + ' g') : tr(lang, 'ov.brk.heavy', 'Heavy'));
+        drawTextOutline(cv, tr(lang, 'ov.brk.speed', 'SPEED'), botLeft, 366, 18, COL.tagBlue, { font: 'bold', align: 'left' });
         drawTextOutline(cv, spdTxt, botLeft, 412, 36, COL.white, { font: 'num', align: 'left' });
-        drawTextOutline(cv, 'BRAKE FORCE', botRight, 366, 18, COL.tagBlue, { font: 'bold', align: 'right' });
+        drawTextOutline(cv, tr(lang, 'ov.brk.force', 'BRAKE FORCE'), botRight, 366, 18, COL.tagBlue, { font: 'bold', align: 'right' });
         drawTextOutline(cv, brkTxt, botRight, 412, 36, aCol, { font: 'num', align: 'right' });
-        drawTextOutline(cv, o.dismissed ? 'Monitoring - HUD dismissed' : 'Press BC to dismiss', midX, 447, 18, COL.tagGray, { font: 'label', align: 'center' });
+        const brFooter = o.dismissed
+            ? tr(lang, 'ov.alert.dismissed', 'Monitoring - HUD dismissed')
+            : tr(lang, 'ov.alert.pressBc', 'Press BC to dismiss');
+        drawTextOutline(cv, brFooter, midX, 447, 18, COL.tagGray, { font: 'label', align: 'center' });
     }
 
     /**
@@ -3744,7 +3802,7 @@ class OverlayRenderer {
      *   - Keeps live non-redundant HV sensors (`HV PACK` V + `BATT TEMP`) strictly `ry <= 416 < 428`
      *     (leaving full clearance above BMW's charging-screen `20 mi / 100 %` range text at `world y = 550`).
      */
-    _paintRightCharging(cv, chg, t, units) {
+    _paintRightCharging(cv, chg, t, units, lang) {
         cv.clear(COL.clear);
         const c = chg || {};
         const midX = 212;
@@ -3753,14 +3811,14 @@ class OverlayRenderer {
 
         paintWingContrastBackdrop(cv, midX, 232, [56, 178, 246], 38, { maxY: 424 });
         const hdr = c.preconActive
-            ? 'PRECOND'
-            : (c.plugLocked ? 'CHARGING  -  LOCKED' : 'CHARGING');
+            ? tr(lang, 'ov.chg.precon', 'PRECOND')
+            : (c.plugLocked ? tr(lang, 'ov.chg.locked', 'CHARGING  -  LOCKED') : tr(lang, 'ov.chg.active', 'CHARGING'));
         drawTextOutline(cv, hdr, 26, 94, 18, COL.cyan, { font: 'bold', align: 'left' });
 
         const cards = [];
         if (t && typeof t.hvVolts === 'number' && isFinite(t.hvVolts)) {
             cards.push({
-                label: 'HV PACK',
+                label: tr(lang, 'ov.chg.hvPack', 'HV PACK'),
                 val: Math.round(t.hvVolts) + ' V',
                 col: COL.white,
             });
@@ -3768,25 +3826,33 @@ class OverlayRenderer {
         if (t && typeof t.battTempC === 'number' && isFinite(t.battTempC)) {
             const btCol = t.battTempC < 10 ? COL.icyBlue : (t.battTempC >= 42 ? COL.amber : COL.white);
             cards.push({
-                label: 'BATT TEMP',
+                label: tr(lang, 'ov.chg.battTemp', 'BATT TEMP'),
                 val: formatTemp(t.battTempC, units).text,
                 col: btCol,
             });
         }
 
-        const finStr = c.finishTimeText || '--:--';
-        const remLabel = c.remainText ? (c.remainText + ' remaining') : 'Plugged in';
+        const finRaw = c.finishTimeText || '--:--';
+        const finStr = finRaw === 'FULL' ? tr(lang, 'ov.chg.full', 'FULL') : finRaw;
+        const remLabel = c.remainText
+            ? tr(lang, 'ov.chg.remaining', '{0} remaining', c.remainText)
+            : tr(lang, 'ov.chg.pluggedIn', 'Plugged in');
+        const estLbl = tr(lang, 'ov.chg.estFinish', 'EST. FINISH');
 
         if (!cards.length) {
-            drawTextOutline(cv, 'EST. FINISH', midX, 168, 20, COL.tagGray, { font: 'bold', align: 'center' });
-            drawTextOutline(cv, finStr, midX, 276, 112, COL.white, { font: 'num', align: 'center' });
-            drawTextOutline(cv, remLabel, midX, 332, 38, COL.icyBlue, { font: 'bold', align: 'center' });
+            drawTextOutline(cv, estLbl, midX, 168, 20, COL.tagGray, { font: 'bold', align: 'center' });
+            const finFit = fitTextLine(cv, finStr, 360, [112, 92, 74, 58], 'num');
+            drawTextOutline(cv, finFit.text, midX, 276, finFit.size, COL.white, { font: 'num', align: 'center' });
+            const remFit = fitTextLine(cv, remLabel, 360, [38, 32, 26], 'bold');
+            drawTextOutline(cv, remFit.text, midX, 332, remFit.size, COL.icyBlue, { font: 'bold', align: 'center' });
             return;
         }
 
-        drawTextOutline(cv, 'EST. FINISH', midX, 146, 20, COL.tagGray, { font: 'bold', align: 'center' });
-        drawTextOutline(cv, finStr, midX, 244, 102, COL.white, { font: 'num', align: 'center' });
-        drawTextOutline(cv, remLabel, midX, 294, 36, COL.icyBlue, { font: 'bold', align: 'center' });
+        drawTextOutline(cv, estLbl, midX, 146, 20, COL.tagGray, { font: 'bold', align: 'center' });
+        const finFit = fitTextLine(cv, finStr, 360, [102, 86, 70, 56], 'num');
+        drawTextOutline(cv, finFit.text, midX, 244, finFit.size, COL.white, { font: 'num', align: 'center' });
+        const remFit = fitTextLine(cv, remLabel, 360, [36, 30, 24], 'bold');
+        drawTextOutline(cv, remFit.text, midX, 294, remFit.size, COL.icyBlue, { font: 'bold', align: 'center' });
 
         cv.fillRect(leftX, 322, rightX - leftX, 1, COL.divider);
 
@@ -3841,16 +3907,18 @@ class OverlayRenderer {
         }
     }
 
-    _paintHud(cv, lineModes, hero, heroCol, heroUnitCol, subText, subCol, subBolt, gearStr, t, profile, units, fg, brakeLit, brakeHold, alertObj, compactBelowRoad, headwayShown, iceChargeKw) {
+    _paintHud(cv, lineModes, hero, heroCol, heroUnitCol, subText, subCol, subBolt, gearStr, t, profile, units, fg, brakeLit, brakeHold, alertObj, compactBelowRoad, headwayShown, iceChargeKw, lang) {
         cv.clear(COL.clear); // Borderless 3-line black-outlined text (strictly y=100..200 <= 202 ACC)
         const modes = Array.isArray(lineModes) ? lineModes.slice(0, 3) : ['efficiency_gear', 'power', 'brake'];
         // Always use one uniform, non-jumping layout below hud_road (py >= 38) and strictly left of hud_headway
         // (local x <= 144 < 148 on Rows 1-2; Row 3 sits cleanly below hud_headway at py=82..97).
         const baselines = [56, 72, 95];
-        const socStr = (typeof t.soc === 'number' && isFinite(t.soc)) ? ('SOC ' + Math.round(t.soc) + '%') : 'SOC --%';
+        const socStr = (typeof t.soc === 'number' && isFinite(t.soc))
+            ? (tr(lang, 'ov.soc', 'SOC') + ' ' + Math.round(t.soc) + '%')
+            : (tr(lang, 'ov.soc', 'SOC') + ' --%');
         const socCol = (typeof t.soc === 'number' && t.soc <= 10) ? COL.red : ((typeof t.soc === 'number' && t.soc <= 20) ? COL.amber : COL.white);
-        const oilStr = 'OIL ' + formatTemp(t.oilTempC, units).text;
-        const coolStr = 'CL ' + formatTemp(t.coolantTempC, units).text;
+        const oilStr = tr(lang, 'ov.tag.oil', 'OIL') + ' ' + formatTemp(t.oilTempC, units).text;
+        const coolStr = tr(lang, 'ov.tag.cl', 'CL') + ' ' + formatTemp(t.coolantTempC, units).text;
         const tempCol = profile.isCold ? COL.icyBlue : COL.softBlue;
 
         for (let idx = 0; idx < 3; idx++) {
@@ -3981,29 +4049,29 @@ class OverlayRenderer {
         }
     }
 
-    _paintMapLeft(cv, t, units, mode, coldOilC) {
+    _paintMapLeft(cv, t, units, mode, coldOilC, lang) {
         cv.clear(COL.clear);
         const oil = formatTemp(t.oilTempC, units);
         const isColdOil = typeof t.oilTempC === 'number' && t.oilTempC < coldOilC;
         const isHotOil = typeof t.oilTempC === 'number' && t.oilTempC >= 118;
         const colOil = isColdOil ? COL.icyBlue : (isHotOil ? COL.amber : COL.white);
-        drawTextOutline(cv, 'OIL', 4, 27, 18, COL.tagBlue, { font: 'bold', align: 'left' });
+        drawTextOutline(cv, tr(lang, 'ov.tag.oil', 'OIL'), 4, 27, 18, COL.tagBlue, { font: 'bold', align: 'left' });
         drawTextOutline(cv, oil.text, 50, 28, 24, colOil, { font: 'bold', align: 'left' });
 
         if (mode === 'oil_gbx') {
             const gbx = formatTemp(t.gearboxOilC, units);
             const colGbx = (typeof t.gearboxOilC === 'number' && t.gearboxOilC >= 105) ? COL.amber : COL.white;
-            drawTextOutline(cv, 'GBX', 4, 58, 18, COL.tagBlue, { font: 'bold', align: 'left' });
+            drawTextOutline(cv, tr(lang, 'ov.tag.gbx', 'GBX'), 4, 58, 18, COL.tagBlue, { font: 'bold', align: 'left' });
             drawTextOutline(cv, gbx.text, 50, 59, 24, colGbx, { font: 'bold', align: 'left' });
         } else {
             const cool = formatTemp(t.coolantTempC, units);
             const colCool = (typeof t.coolantTempC === 'number' && t.coolantTempC >= 108) ? COL.red : COL.white;
-            drawTextOutline(cv, 'CL', 4, 58, 18, COL.tagBlue, { font: 'bold', align: 'left' });
+            drawTextOutline(cv, tr(lang, 'ov.tag.cl', 'CL'), 4, 58, 18, COL.tagBlue, { font: 'bold', align: 'left' });
             drawTextOutline(cv, cool.text, 50, 59, 24, colCool, { font: 'bold', align: 'left' });
         }
     }
 
-    _paintMapRight(cv, gearStr, t, units, cornerRightMode, showBrakeRail, showBrakeNum, fg, litCount, absActive, alertObj, iceChargeKw) {
+    _paintMapRight(cv, gearStr, t, units, cornerRightMode, showBrakeRail, showBrakeNum, fg, litCount, absActive, alertObj, iceChargeKw, lang) {
         cv.clear(COL.clear);
 
         const mapAlertTxt = alertObj && (alertObj.hudText || alertObj.label);
@@ -4050,7 +4118,7 @@ class OverlayRenderer {
         }
 
         if (cornerRightMode !== 'off') {
-            const m = formatCornerRightMetric(t, units, cornerRightMode);
+            const m = formatCornerRightMetric(t, units, cornerRightMode, lang);
             const valX = cv.w - 6;
             const valW = drawTextOutline(cv, m.valText, valX, 60, 28, m.col, { font: 'num', align: 'right' });
             drawTextOutline(cv, m.tag, valX - valW - 6, 58, 18, COL.tagGray, { font: 'bold', align: 'right' });
@@ -4077,7 +4145,7 @@ class OverlayRenderer {
 /**
  * Plain-English hybrid/eco status line for the frameless Efficiency widget.
  */
-function formatEfficiencyStatus(t, eff, profile, units) {
+function formatEfficiencyStatus(t, eff, profile, units, lang) {
     const tel = t || {};
     const isEv = Boolean(profile && profile.isEv);
     const isPhev = !profile || profile.vehicleType !== 'ice';
@@ -4088,18 +4156,18 @@ function formatEfficiencyStatus(t, eff, profile, units) {
         : Boolean(isDfco || (hvKw !== null && hvKw <= -1.0));
 
     if (tel.sailing === true) {
-        return { text: 'SAILING  -  COASTING FREE', color: COL.cyan, dotRgb: [56, 199, 255, 255] };
+        return { text: tr(lang, 'ov.effSt.sailing', 'SAILING  -  COASTING FREE'), color: COL.cyan, dotRgb: [56, 199, 255, 255] };
     }
     if (isEv) {
         if (typeof tel.regenRecoveryPct === 'number' && isFinite(tel.regenRecoveryPct)) {
             return {
-                text: 'eDRIVE  -  ' + Math.round(tel.regenRecoveryPct) + '% REGEN RECOVERY',
+                text: tr(lang, 'ov.effSt.regenPct', 'eDRIVE  -  {0}% REGEN RECOVERY', Math.round(tel.regenRecoveryPct)),
                 color: COL.cyan,
                 dotRgb: [56, 199, 255, 255],
             };
         }
         return {
-            text: isRegen ? 'eDRIVE  -  REGEN ACTIVE' : 'eDRIVE ACTIVE',
+            text: isRegen ? tr(lang, 'ov.effSt.regenActive', 'eDRIVE  -  REGEN ACTIVE') : tr(lang, 'ov.effSt.edriveActive', 'eDRIVE ACTIVE'),
             color: COL.cyan,
             dotRgb: [56, 199, 255, 255],
         };
@@ -4107,32 +4175,32 @@ function formatEfficiencyStatus(t, eff, profile, units) {
     if (isPhev) {
         const r = String(tel.iceStartReason || '').toUpperCase();
         const reasonMap = {
-            LOW_SOC: 'ENGINE ON  -  LOW BATTERY',
-            COLD_ENG: 'ENGINE ON  -  WARM-UP',
-            COLD_HV: 'ENGINE ON  -  COLD BATTERY',
-            HVAC: 'ENGINE ON  -  CLIMATE CONTROL',
-            DRIVER: 'ENGINE ON  -  POWER DEMAND',
-            SYSTEM: 'ENGINE ON  -  SYSTEM REQUEST',
+            LOW_SOC: tr(lang, 'ov.effSt.ice.LOW_SOC', 'ENGINE ON  -  LOW BATTERY'),
+            COLD_ENG: tr(lang, 'ov.effSt.ice.COLD_ENG', 'ENGINE ON  -  WARM-UP'),
+            COLD_HV: tr(lang, 'ov.effSt.ice.COLD_HV', 'ENGINE ON  -  COLD BATTERY'),
+            HVAC: tr(lang, 'ov.effSt.ice.HVAC', 'ENGINE ON  -  CLIMATE CONTROL'),
+            DRIVER: tr(lang, 'ov.effSt.ice.DRIVER', 'ENGINE ON  -  POWER DEMAND'),
+            SYSTEM: tr(lang, 'ov.effSt.ice.SYSTEM', 'ENGINE ON  -  SYSTEM REQUEST'),
         };
         if (reasonMap[r]) {
             return { text: reasonMap[r], color: COL.amber, dotRgb: [255, 179, 71, 255] };
         }
         if (isDfco) {
-            return { text: 'COASTING  -  FUEL CUT', color: COL.cyan, dotRgb: [56, 199, 255, 255] };
+            return { text: tr(lang, 'ov.effSt.coastingCut', 'COASTING  -  FUEL CUT'), color: COL.cyan, dotRgb: [56, 199, 255, 255] };
         }
         if (hvKw !== null && hvKw <= -1.0) {
-            return { text: 'HYBRID  -  BATTERY CHARGING', color: COL.cyan, dotRgb: [56, 199, 255, 255] };
+            return { text: tr(lang, 'ov.effSt.hybridChg', 'HYBRID  -  BATTERY CHARGING'), color: COL.cyan, dotRgb: [56, 199, 255, 255] };
         }
-        return { text: 'HYBRID DRIVE', color: '#cbd5e1', dotRgb: [165, 185, 210, 235] };
+        return { text: tr(lang, 'ov.effSt.hybridDrive', 'HYBRID DRIVE'), color: '#cbd5e1', dotRgb: [165, 185, 210, 235] };
     }
     if (isDfco) {
-        return { text: 'COASTING  -  FUEL CUT', color: COL.cyan, dotRgb: [56, 199, 255, 255] };
+        return { text: tr(lang, 'ov.effSt.coastingCut', 'COASTING  -  FUEL CUT'), color: COL.cyan, dotRgb: [56, 199, 255, 255] };
     }
     if (typeof tel.bcAvgSpeedKmh === 'number' && isFinite(tel.bcAvgSpeedKmh) && tel.bcAvgSpeedKmh > 1) {
         const sp = formatSpeed(tel.bcAvgSpeedKmh, units);
-        return { text: 'AVG SPEED  ' + sp.value + ' ' + sp.unit, color: '#cbd5e1', dotRgb: [148, 176, 206, 230] };
+        return { text: tr(lang, 'ov.effSt.avgSpeed', 'AVG SPEED  {0}', sp.value + ' ' + sp.unit), color: '#cbd5e1', dotRgb: [148, 176, 206, 230] };
     }
-    return { text: 'FUEL EFFICIENCY', color: '#cbd5e1', dotRgb: [148, 176, 206, 230] };
+    return { text: tr(lang, 'ov.effSt.fuelEff', 'FUEL EFFICIENCY'), color: '#cbd5e1', dotRgb: [148, 176, 206, 230] };
 }
 
 function formatCommaInt(n) {
@@ -4160,7 +4228,7 @@ function maxTpmsTempC(tpms) {
  *   - Eco Pro -> BMW Electric Cyan-Blue accents
  *   - Comfort -> eDrive Cyan-Blue in EV mode, Warm Comfort Bronze-Amber accents in Gas mode
  */
-function performanceDrivePalette(driveMode, isEv, isCold) {
+function performanceDrivePalette(driveMode, isEv, isCold, lang) {
     const mode = String(driveMode || 'comfort').toLowerCase();
     if (mode === 'sport') {
         return {
@@ -4171,7 +4239,7 @@ function performanceDrivePalette(driveMode, isEv, isCold) {
             gearCol: '#ff6b4a',
             labelCol: '#fca5a5',
             headerCol: '#fda4af',
-            headerText: isEv ? 'PERFORMANCE  -  SPORT eDRIVE' : 'PERFORMANCE  -  SPORT',
+            headerText: isEv ? tr(lang, 'ov.perf.sportEv', 'PERFORMANCE  -  SPORT eDRIVE') : tr(lang, 'ov.perf.sport', 'PERFORMANCE  -  SPORT'),
             divider: [180, 74, 66, 130],
             subDivider: [148, 62, 58, 90],
             reticleRing: [176, 84, 76, 170],
@@ -4188,7 +4256,7 @@ function performanceDrivePalette(driveMode, isEv, isCold) {
             gearCol: '#38c7ff',
             labelCol: '#7dd3fc',
             headerCol: '#7dd3fc',
-            headerText: isEv ? 'PERFORMANCE  -  ECO eDRIVE' : 'PERFORMANCE  -  ECO PRO',
+            headerText: isEv ? tr(lang, 'ov.perf.ecoEv', 'PERFORMANCE  -  ECO eDRIVE') : tr(lang, 'ov.perf.eco', 'PERFORMANCE  -  ECO PRO'),
             divider: [64, 126, 178, 125],
             subDivider: [54, 102, 146, 85],
             reticleRing: [72, 134, 184, 175],
@@ -4205,7 +4273,7 @@ function performanceDrivePalette(driveMode, isEv, isCold) {
             gearCol: '#38c7ff',
             labelCol: '#7dd3fc',
             headerCol: COL.tagGray,
-            headerText: 'PERFORMANCE  -  eDRIVE',
+            headerText: tr(lang, 'ov.perf.comfortEv', 'PERFORMANCE  -  eDRIVE'),
             divider: [76, 114, 158, 120],
             subDivider: [64, 96, 134, 85],
             reticleRing: [82, 122, 168, 175],
@@ -4221,7 +4289,7 @@ function performanceDrivePalette(driveMode, isEv, isCold) {
         gearCol: '#f8fafc',
         labelCol: '#cbd5e1',
         headerCol: COL.tagGray,
-        headerText: 'PERFORMANCE',
+        headerText: tr(lang, 'ov.perf.comfort', 'PERFORMANCE'),
         divider: [156, 112, 74, 125],
         subDivider: [124, 92, 64, 88],
         reticleRing: [152, 122, 94, 168],

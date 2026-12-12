@@ -520,6 +520,99 @@ def fetch_missing_deps(root, lock, miss_vendor, miss_npm):
     print('mgu_build: verified dependencies (%.1f KiB)' % (total_bytes / 1024.0))
 
 
+def _resolve_built_app_ids(root, app_ids):
+    if app_ids:
+        return list(app_ids)
+    apps_dir = os.path.join(root, 'apps')
+    if not os.path.isdir(apps_dir):
+        return []
+    out = []
+    for name in sorted(os.listdir(apps_dir)):
+        if os.path.isfile(os.path.join(apps_dir, name, 'app.json')):
+            out.append(name)
+    return out
+
+
+def _gz_header_free(path):
+    """Gzip stream with mtime=0 matching kit/tools/build.py gz_header_free."""
+    return gzip.GzipFile(path, 'wb', mtime=0)
+
+
+def inject_spanish_rhmi_bundles(root, app_ids):
+    """Write translated es_ES.json and es_MX.json RHMI string tables using the exact same
+    StringId keys as en_GB.json and repack dist/<id>@<ver>.tgz (plus .mgu unless MGU_OUT)."""
+    dist_dir = os.path.join(root, 'dist')
+    if not os.path.isdir(dist_dir):
+        return
+    for app_id in _resolve_built_app_ids(root, app_ids):
+        stage = os.path.join(dist_dir, app_id)
+        src_dir = os.path.join(stage, 'source')
+        app_json_path = os.path.join(root, 'apps', app_id, 'app.json')
+        locales_es_path = os.path.join(root, 'apps', app_id, 'locales', 'es.json')
+        if not os.path.isdir(stage) or not os.path.isfile(app_json_path) or not os.path.isfile(locales_es_path):
+            continue
+        with open(app_json_path, 'r', encoding='utf-8') as f:
+            spec = json.load(f)
+        ver = spec.get('version')
+        if not ver:
+            continue
+        with open(locales_es_path, 'r', encoding='utf-8') as f:
+            es_cat = json.load(f)
+        rhmi_map = es_cat.get('rhmi') or {}
+        if not isinstance(rhmi_map, dict) or not rhmi_map:
+            continue
+
+        updated_any = False
+        for bundle_dir in ('rhmiData', 'rhmiDataStartWidget'):
+            pkg_texts_dir = os.path.join(src_dir, bundle_dir, 'variantGroups', 'Common', 'texts')
+            inst_strings_dir = os.path.join(stage, bundle_dir, 'strings')
+            en_path = os.path.join(pkg_texts_dir, 'en_GB.json')
+            if not os.path.isfile(en_path):
+                en_path = os.path.join(inst_strings_dir, 'en_GB.json')
+            if not os.path.isfile(en_path):
+                continue
+
+            with open(en_path, 'r', encoding='utf-8') as f:
+                en_tbl = json.load(f)
+            if len(en_tbl) > 1024:
+                raise RuntimeError('%s %s exceeds 1024 RHMI StringId limit (%d)' % (app_id, bundle_dir, len(en_tbl)))
+
+            es_tbl = {}
+            for sid, text in en_tbl.items():
+                es_tbl[sid] = rhmi_map.get(text, text) if text else text
+            if len(es_tbl) > 1024:
+                raise RuntimeError('%s %s Spanish bundle exceeds 1024 StringId limit (%d)' % (app_id, bundle_dir, len(es_tbl)))
+
+            for out_dir in (pkg_texts_dir, inst_strings_dir):
+                if not os.path.isdir(out_dir):
+                    continue
+                for lang_code in ('es_ES', 'es_MX'):
+                    out_file = os.path.join(out_dir, lang_code + '.json')
+                    with open(out_file, 'w', encoding='utf-8', newline='\n') as f:
+                        json.dump(es_tbl, f, ensure_ascii=False)
+                updated_any = True
+
+        if not updated_any:
+            continue
+
+        tgz_path = os.path.join(dist_dir, '%s@%s.tgz' % (app_id, ver))
+        if os.path.isfile(tgz_path) and os.path.isdir(src_dir):
+            tmp_tgz = tgz_path + '.tmp'
+            with _gz_header_free(tmp_tgz) as gz, tarfile.open(fileobj=gz, mode='w') as tf:
+                tf.add(src_dir, arcname='package')
+            os.replace(tmp_tgz, tgz_path)
+
+        mgu_path = os.path.join(dist_dir, '%s@%s.mgu' % (app_id, ver))
+        if os.path.isfile(mgu_path) and not os.environ.get('MGU_OUT'):
+            tmp_mgu = mgu_path + '.tmp'
+            with _gz_header_free(tmp_mgu) as gz, tarfile.open(fileobj=gz, mode='w') as tf:
+                for entry in ('meta.json', 'source', 'rhmiData', 'rhmiDataStartWidget', 'oapgen'):
+                    ep = os.path.join(stage, entry)
+                    if os.path.exists(ep):
+                        tf.add(ep, arcname=entry)
+            os.replace(tmp_mgu, mgu_path)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, add_help=True)
     parser.add_argument('--update-lock', action='store_true',
@@ -573,6 +666,8 @@ def main():
     res = subprocess.run(cmd, cwd=root)
     if res.returncode != 0:
         raise SystemExit(res.returncode)
+
+    inject_spanish_rhmi_bundles(root, app_ids)
 
     # Under MGU Store (MGU_OUT set), drop the redundant staging tree & .mgu archive so peak disk
     # usage stays compact inside the updater's RAM scratch budget while dist/<id>@<ver>.tgz remains.
