@@ -7,6 +7,8 @@
  * Strict Node 8.16.2 (ES2017): no optional chaining, no ??, no dependencies.
  */
 
+const { tr } = require('./i18n');
+
 function clamp(v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; }
 
 function coldRevCeilingRpm(oilTempC, coldOilThresholdC) {
@@ -78,6 +80,7 @@ function detectAnomalies(telemetry, settings, units, state, nowMs, ctxInfo) {
     const st = state || createAlertState();
     const now = typeof nowMs === 'number' && isFinite(nowMs) ? nowMs : Date.now();
     const info = ctxInfo || {};
+    const lang = info.lang === 'es' ? 'es' : 'en';
 
     // Legacy compatibility: if smartAlerts was explicitly false and no per-category flag is true, mute all
     const anyExplicitCat = s.alertTires === true || s.alertThermals === true ||
@@ -104,7 +107,12 @@ function detectAnomalies(telemetry, settings, units, state, nowMs, ctxInfo) {
         if (typeof bar !== 'number' || !isFinite(bar)) return '--';
         return (units && units.pressUnit === 'bar') ? (bar.toFixed(1) + ' bar') : (Math.round(bar * 14.5038) + ' psi');
     };
-    const cornerName = { FL: 'Front Left', FR: 'Front Right', RL: 'Rear Left', RR: 'Rear Right' };
+    const cornerName = {
+        FL: tr(lang, 'cornerName.FL', 'Front Left'),
+        FR: tr(lang, 'cornerName.FR', 'Front Right'),
+        RL: tr(lang, 'cornerName.RL', 'Rear Left'),
+        RR: tr(lang, 'cornerName.RR', 'Rear Right'),
+    };
     const alertsByPage = {};
 
     // 1. TIRES DOMAIN (`tpms`): under-pressure, hot tire, slow leak, axle imbalance
@@ -127,7 +135,7 @@ function detectAnomalies(telemetry, settings, units, state, nowMs, ctxInfo) {
                 const deficit = hasTarget ? (target - p) : (p < 1.72 ? 1.72 - p : 0);
                 if (deficit >= 0.28) {
                     const sev = (deficit >= 0.50 || p < 1.50) ? 'red' : 'amber';
-                    const tgtTxt = hasTarget ? (' (Target ' + fmtPressSpaced(target) + ')') : '';
+                    const tgtTxt = hasTarget ? tr(lang, 'alert.tpms.target', ' (Target {0})', fmtPressSpaced(target)) : '';
                     worstTpms = pickHigherAlert(worstTpms, {
                         id: 'tpms',
                         page: 'tpms',
@@ -135,11 +143,11 @@ function detectAnomalies(telemetry, settings, units, state, nowMs, ctxInfo) {
                         severity: sev,
                         corner: c,
                         label: c + ' ' + fmtPress(p),
-                        hudText: sev === 'red' ? 'Tire Pressure Critical' : 'Tire Pressure Low',
-                        title: sev === 'red' ? 'TIRE FLAT - CRITICAL' : 'TIRE PRESSURE LOW',
+                        hudText: sev === 'red' ? tr(lang, 'alert.tpms.hudCrit', 'Tire Pressure Critical') : tr(lang, 'alert.tpms.hudLow', 'Tire Pressure Low'),
+                        title: sev === 'red' ? tr(lang, 'alert.tpms.titleCrit', 'TIRE FLAT - CRITICAL') : tr(lang, 'alert.tpms.titleLow', 'TIRE PRESSURE LOW'),
                         heroVal: fmtPressSpaced(p),
-                        detail: cornerName[c] + ': ' + fmtPressSpaced(p) + tgtTxt,
-                        advice: sev === 'red' ? 'Stop safely & inspect tire' : 'Inflate tire when safe',
+                        detail: tr(lang, 'alert.tpms.detail', '{0}: {1}{2}', cornerName[c], fmtPressSpaced(p), tgtTxt),
+                        advice: sev === 'red' ? tr(lang, 'alert.tpms.adviceCrit', 'Stop safely & inspect tire') : tr(lang, 'alert.tpms.adviceLow', 'Inflate tire when safe'),
                     });
                 }
 
@@ -162,12 +170,12 @@ function detectAnomalies(telemetry, settings, units, state, nowMs, ctxInfo) {
                             priority: 75,
                             severity: (peakP - p >= 0.35) ? 'red' : 'amber',
                             corner: c,
-                            label: c + ' LEAK',
-                            hudText: 'Slow Tire Leak (' + c + ')',
-                            title: 'POSSIBLE TIRE LEAK',
+                            label: tr(lang, 'alert.leak.label', '{0} LEAK', c),
+                            hudText: tr(lang, 'alert.leak.hud', 'Slow Tire Leak ({0})', c),
+                            title: tr(lang, 'alert.leak.title', 'POSSIBLE TIRE LEAK'),
                             heroVal: fmtPressSpaced(p),
-                            detail: cornerName[c] + ' dropped ' + fmtPressSpaced(peakP - p) + ' in <5 min',
-                            advice: 'Check tire for puncture soon',
+                            detail: tr(lang, 'alert.leak.detail', '{0} dropped {1} in <5 min', cornerName[c], fmtPressSpaced(peakP - p)),
+                            advice: tr(lang, 'alert.leak.advice', 'Check tire for puncture soon'),
                         });
                     }
                 } else {
@@ -185,19 +193,21 @@ function detectAnomalies(telemetry, settings, units, state, nowMs, ctxInfo) {
                     severity: hotCrit ? 'red' : 'amber',
                     corner: c,
                     label: c + ' ' + fmtTemp(tempC),
-                    hudText: hotCrit ? 'Tire Temp Critical' : 'Tire Temp High',
-                    title: hotCrit ? 'TIRE TEMP CRITICAL' : 'TIRE TEMP HIGH',
+                    hudText: hotCrit ? tr(lang, 'alert.tpmsTemp.hudCrit', 'Tire Temp Critical') : tr(lang, 'alert.tpmsTemp.hudHigh', 'Tire Temp High'),
+                    title: hotCrit ? tr(lang, 'alert.tpmsTemp.titleCrit', 'TIRE TEMP CRITICAL') : tr(lang, 'alert.tpmsTemp.titleHigh', 'TIRE TEMP HIGH'),
                     heroVal: fmtTemp(tempC),
-                    detail: cornerName[c] + ': ' + fmtTemp(tempC) + ' (Limit ' + maxTxt + ')',
-                    advice: 'Reduce speed & let tire cool',
+                    detail: tr(lang, 'alert.tpmsTemp.detail', '{0}: {1} (Limit {2})', cornerName[c], fmtTemp(tempC), maxTxt),
+                    advice: tr(lang, 'alert.tpmsTemp.advice', 'Reduce speed & let tire cool'),
                 });
             }
         }
 
         // Axle L/R pressure imbalance (>= 0.28 bar / ~4.1 psi difference across same axle)
-        const axles = [['FL', 'FR', 'Front'], ['RL', 'RR', 'Rear']];
+        const axles = [['FL', 'FR', 'front', 'Front'], ['RL', 'RR', 'rear', 'Rear']];
         for (let i = 0; i < axles.length; i++) {
-            const cL = axles[i][0], cR = axles[i][1], axName = axles[i][2];
+            const cL = axles[i][0], cR = axles[i][1];
+            const axKey = axles[i][2], axDef = axles[i][3];
+            const axName = tr(lang, 'axle.' + axKey, axDef);
             const pL = t.tpms[cL] && t.tpms[cL].pressureBar;
             const pR = t.tpms[cR] && t.tpms[cR].pressureBar;
             if (typeof pL === 'number' && typeof pR === 'number' && isFinite(pL) && isFinite(pR) &&
@@ -212,11 +222,11 @@ function detectAnomalies(telemetry, settings, units, state, nowMs, ctxInfo) {
                     severity: 'amber',
                     corner: lowC,
                     label: lowC + ' ' + fmtPress(lowP),
-                    hudText: axName + ' Tire Imbalance',
-                    title: 'AXLE PRESSURE IMBALANCE',
+                    hudText: tr(lang, 'alert.imbalance.hud', '{0} Tire Imbalance', axName),
+                    title: tr(lang, 'alert.imbalance.title', 'AXLE PRESSURE IMBALANCE'),
                     heroVal: fmtPressSpaced(lowP),
-                    detail: cornerName[lowC] + ' is ' + fmtPressSpaced(diff) + ' below opposite side',
-                    advice: 'Check both ' + axName.toLowerCase() + ' tire pressures',
+                    detail: tr(lang, 'alert.imbalance.detail', '{0} is {1} below opposite side', cornerName[lowC], fmtPressSpaced(diff)),
+                    advice: tr(lang, 'alert.imbalance.advice', 'Check both {0} tire pressures', axName.toLowerCase()),
                 });
             }
         }
@@ -235,12 +245,12 @@ function detectAnomalies(telemetry, settings, units, state, nowMs, ctxInfo) {
                 page: 'thermals',
                 priority: 85,
                 severity: gCrit ? 'red' : 'amber',
-                label: 'GBX ' + fmtTemp(t.gearboxOilC),
-                hudText: gCrit ? 'Gearbox Critical' : 'Gearbox Hot',
-                title: gCrit ? 'GEARBOX TEMP CRITICAL' : 'GEARBOX OIL HOT',
+                label: tr(lang, 'alert.gbx.label', 'GBX {0}', fmtTemp(t.gearboxOilC)),
+                hudText: gCrit ? tr(lang, 'alert.gbx.hudCrit', 'Gearbox Critical') : tr(lang, 'alert.gbx.hudHot', 'Gearbox Hot'),
+                title: gCrit ? tr(lang, 'alert.gbx.titleCrit', 'GEARBOX TEMP CRITICAL') : tr(lang, 'alert.gbx.titleHot', 'GEARBOX OIL HOT'),
                 heroVal: fmtTemp(t.gearboxOilC),
-                detail: 'Transmission oil > ' + limTxt,
-                advice: gCrit ? 'Pull over safely & cool down' : 'Reduce load & allow cooling',
+                detail: tr(lang, 'alert.gbx.detail', 'Transmission oil > {0}', limTxt),
+                advice: gCrit ? tr(lang, 'alert.gbx.adviceCrit', 'Pull over safely & cool down') : tr(lang, 'alert.gbx.adviceHot', 'Reduce load & allow cooling'),
             });
         }
 
@@ -252,12 +262,12 @@ function detectAnomalies(telemetry, settings, units, state, nowMs, ctxInfo) {
                 page: 'thermals',
                 priority: 88,
                 severity: oCrit ? 'red' : 'amber',
-                label: 'OIL ' + fmtTemp(t.oilTempC),
-                hudText: oCrit ? 'Engine Oil Critical' : 'Engine Oil Hot',
-                title: oCrit ? 'ENGINE OIL CRITICAL' : 'ENGINE OIL HOT',
+                label: tr(lang, 'alert.oil.label', 'OIL {0}', fmtTemp(t.oilTempC)),
+                hudText: oCrit ? tr(lang, 'alert.oil.hudCrit', 'Engine Oil Critical') : tr(lang, 'alert.oil.hudHot', 'Engine Oil Hot'),
+                title: oCrit ? tr(lang, 'alert.oil.titleCrit', 'ENGINE OIL CRITICAL') : tr(lang, 'alert.oil.titleHot', 'ENGINE OIL HOT'),
                 heroVal: fmtTemp(t.oilTempC),
-                detail: 'Engine oil temperature > ' + limTxt,
-                advice: oCrit ? 'Ease off immediately & cool engine' : 'Reduce engine load to cool oil',
+                detail: tr(lang, 'alert.oil.detail', 'Engine oil temperature > {0}', limTxt),
+                advice: oCrit ? tr(lang, 'alert.oil.adviceCrit', 'Ease off immediately & cool engine') : tr(lang, 'alert.oil.adviceHot', 'Reduce engine load to cool oil'),
             });
         }
 
@@ -269,12 +279,12 @@ function detectAnomalies(telemetry, settings, units, state, nowMs, ctxInfo) {
                 page: 'thermals',
                 priority: 92,
                 severity: cCrit ? 'red' : 'amber',
-                label: 'COOL ' + fmtTemp(t.coolantTempC),
-                hudText: cCrit ? 'Coolant Critical' : 'Coolant Temp High',
-                title: cCrit ? 'COOLANT OVERHEAT' : 'COOLANT TEMP HIGH',
+                label: tr(lang, 'alert.coolant.label', 'COOL {0}', fmtTemp(t.coolantTempC)),
+                hudText: cCrit ? tr(lang, 'alert.coolant.hudCrit', 'Coolant Critical') : tr(lang, 'alert.coolant.hudHot', 'Coolant Temp High'),
+                title: cCrit ? tr(lang, 'alert.coolant.titleCrit', 'COOLANT OVERHEAT') : tr(lang, 'alert.coolant.titleHot', 'COOLANT TEMP HIGH'),
                 heroVal: fmtTemp(t.coolantTempC),
-                detail: 'Engine coolant > ' + limTxt,
-                advice: cCrit ? 'Stop safely & shut off engine' : 'Avoid heavy load & watch temp',
+                detail: tr(lang, 'alert.coolant.detail', 'Engine coolant > {0}', limTxt),
+                advice: cCrit ? tr(lang, 'alert.coolant.adviceCrit', 'Stop safely & shut off engine') : tr(lang, 'alert.coolant.adviceHot', 'Avoid heavy load & watch temp'),
             });
         }
 
@@ -287,12 +297,12 @@ function detectAnomalies(telemetry, settings, units, state, nowMs, ctxInfo) {
                     page: 'thermals',
                     priority: 78,
                     severity: hvCrit ? 'red' : 'amber',
-                    label: 'HV ' + fmtTemp(t.battTempC),
-                    hudText: hvCrit ? 'HV Battery Critical' : 'HV Battery Hot',
-                    title: hvCrit ? 'HV BATTERY OVER-TEMP' : 'HV BATTERY HOT',
+                    label: tr(lang, 'alert.hvTemp.label', 'HV {0}', fmtTemp(t.battTempC)),
+                    hudText: hvCrit ? tr(lang, 'alert.hvTemp.hudCrit', 'HV Battery Critical') : tr(lang, 'alert.hvTemp.hudHot', 'HV Battery Hot'),
+                    title: hvCrit ? tr(lang, 'alert.hvTemp.titleCrit', 'HV BATTERY OVER-TEMP') : tr(lang, 'alert.hvTemp.titleHot', 'HV BATTERY HOT'),
                     heroVal: fmtTemp(t.battTempC),
-                    detail: 'HV pack temperature > ' + limTxt,
-                    advice: 'EV power & regen may be reduced',
+                    detail: tr(lang, 'alert.hvTemp.detailOver', 'HV pack temperature > {0}', limTxt),
+                    advice: tr(lang, 'alert.hvTemp.adviceOver', 'EV power & regen may be reduced'),
                 });
             } else if (t.battTempC <= 0 && t.battTempC > -45) {
                 const limTxt = (units && units.tempUnit === 'F') ? '32\u00B0F' : '0\u00B0C';
@@ -301,12 +311,12 @@ function detectAnomalies(telemetry, settings, units, state, nowMs, ctxInfo) {
                     page: 'thermals',
                     priority: 60,
                     severity: 'amber',
-                    label: 'HV ' + fmtTemp(t.battTempC),
-                    hudText: 'HV Battery Cold',
-                    title: 'HV BATTERY COLD',
+                    label: tr(lang, 'alert.hvTemp.label', 'HV {0}', fmtTemp(t.battTempC)),
+                    hudText: tr(lang, 'alert.hvTemp.hudCold', 'HV Battery Cold'),
+                    title: tr(lang, 'alert.hvTemp.titleCold', 'HV BATTERY COLD'),
                     heroVal: fmtTemp(t.battTempC),
-                    detail: 'HV pack below ' + limTxt,
-                    advice: 'EV power & regen temporarily limited',
+                    detail: tr(lang, 'alert.hvTemp.detailCold', 'HV pack below {0}', limTxt),
+                    advice: tr(lang, 'alert.hvTemp.adviceCold', 'EV power & regen temporarily limited'),
                 });
             }
         }
@@ -321,12 +331,12 @@ function detectAnomalies(telemetry, settings, units, state, nowMs, ctxInfo) {
                 page: 'thermals',
                 priority: 55,
                 severity: 'amber',
-                label: Math.round(t.rpm) + ' RPM',
-                hudText: 'Cold Oil - Ease RPM',
-                title: 'COLD ENGINE RPM HIGH',
+                label: tr(lang, 'alert.coldRpm.label', '{0} RPM', Math.round(t.rpm)),
+                hudText: tr(lang, 'alert.coldRpm.hud', 'Cold Oil - Ease RPM'),
+                title: tr(lang, 'alert.coldRpm.title', 'COLD ENGINE RPM HIGH'),
                 heroVal: Math.round(t.rpm) + ' RPM',
-                detail: 'Oil ' + fmtTemp(t.oilTempC) + ' (Limit ' + Math.round(info.coldCeilingRpm) + ' RPM)',
-                advice: 'Keep revs gentle until oil warms',
+                detail: tr(lang, 'alert.coldRpm.detail', 'Oil {0} (Limit {1} RPM)', fmtTemp(t.oilTempC), Math.round(info.coldCeilingRpm)),
+                advice: tr(lang, 'alert.coldRpm.advice', 'Keep revs gentle until oil warms'),
             });
         }
     } else {
@@ -348,11 +358,11 @@ function detectAnomalies(telemetry, settings, units, state, nowMs, ctxInfo) {
                     priority: 80,
                     severity: sCrit ? 'red' : 'amber',
                     label: '12V ' + Math.round(t.soc12) + '%',
-                    hudText: sCrit ? '12V Battery Critical' : '12V Battery Low',
-                    title: sCrit ? '12V BATTERY CRITICAL' : '12V BATTERY LOW',
+                    hudText: sCrit ? tr(lang, 'alert.soc12.hudCrit', '12V Battery Critical') : tr(lang, 'alert.soc12.hudLow', '12V Battery Low'),
+                    title: sCrit ? tr(lang, 'alert.soc12.titleCrit', '12V BATTERY CRITICAL') : tr(lang, 'alert.soc12.titleLow', '12V BATTERY LOW'),
                     heroVal: Math.round(t.soc12) + '%',
-                    detail: '12V Aux State of Charge < ' + (sCrit ? '40%' : '55%'),
-                    advice: 'Drive or charge to replenish 12V',
+                    detail: tr(lang, 'alert.soc12.detail', '12V Aux State of Charge < {0}', sCrit ? '40%' : '55%'),
+                    advice: tr(lang, 'alert.soc12.advice', 'Drive or charge to replenish 12V'),
                 });
             }
         } else {
@@ -369,11 +379,11 @@ function detectAnomalies(telemetry, settings, units, state, nowMs, ctxInfo) {
                     priority: 86,
                     severity: vCrit ? 'red' : 'amber',
                     label: '12V ' + t.v12.toFixed(1) + 'V',
-                    hudText: vCrit ? '12V Battery Critical' : '12V Battery Low',
-                    title: vCrit ? '12V VOLTAGE CRITICAL' : '12V BATTERY LOW',
+                    hudText: vCrit ? tr(lang, 'alert.v12.hudCrit', '12V Battery Critical') : tr(lang, 'alert.v12.hudLow', '12V Battery Low'),
+                    title: vCrit ? tr(lang, 'alert.v12.titleCrit', '12V VOLTAGE CRITICAL') : tr(lang, 'alert.v12.titleLow', '12V BATTERY LOW'),
                     heroVal: t.v12.toFixed(1) + ' V',
-                    detail: '12V Aux Voltage < ' + (vCrit ? '11.7 V' : '12.1 V'),
-                    advice: vCrit ? 'Check charging system / battery' : 'Drive or charge to replenish 12V',
+                    detail: tr(lang, 'alert.v12.detail', '12V Aux Voltage < {0}', vCrit ? '11.7 V' : '12.1 V'),
+                    advice: vCrit ? tr(lang, 'alert.v12.adviceCrit', 'Check charging system / battery') : tr(lang, 'alert.v12.adviceLow', 'Drive or charge to replenish 12V'),
                 });
             }
         } else {
@@ -391,11 +401,11 @@ function detectAnomalies(telemetry, settings, units, state, nowMs, ctxInfo) {
                     priority: 70,
                     severity: 'amber',
                     label: '12V ' + t.v12.toFixed(1) + 'V',
-                    hudText: '12V Not Charging',
-                    title: '12V NOT CHARGING',
+                    hudText: tr(lang, 'alert.v12Chg.hud', '12V Not Charging'),
+                    title: tr(lang, 'alert.v12Chg.title', '12V NOT CHARGING'),
                     heroVal: t.v12.toFixed(1) + ' V',
-                    detail: 'Voltage < 12.6 V while driving',
-                    advice: 'Check 12V DC-DC / alternator output',
+                    detail: tr(lang, 'alert.v12Chg.detail', 'Voltage < 12.6 V while driving'),
+                    advice: tr(lang, 'alert.v12Chg.advice', 'Check 12V DC-DC / alternator output'),
                 });
             }
         } else {
@@ -409,12 +419,12 @@ function detectAnomalies(telemetry, settings, units, state, nowMs, ctxInfo) {
                 page: 'electrical',
                 priority: 76,
                 severity: 'amber',
-                label: 'CHG FAULT',
-                hudText: 'Charging Interrupted',
-                title: 'CHARGING FAULT',
-                heroVal: 'FAULT',
-                detail: 'Plug-in charger reported an error',
-                advice: 'Check EVSE cable & power outlet',
+                label: tr(lang, 'alert.chgFault.label', 'CHG FAULT'),
+                hudText: tr(lang, 'alert.chgFault.hud', 'Charging Interrupted'),
+                title: tr(lang, 'alert.chgFault.title', 'CHARGING FAULT'),
+                heroVal: tr(lang, 'ov.elec.fault', 'FAULT').toUpperCase(),
+                detail: tr(lang, 'alert.chgFault.detail', 'Plug-in charger reported an error'),
+                advice: tr(lang, 'alert.chgFault.advice', 'Check EVSE cable & power outlet'),
             });
         }
 
@@ -433,12 +443,12 @@ function detectAnomalies(telemetry, settings, units, state, nowMs, ctxInfo) {
                 page: 'brakes',
                 priority: 89,
                 severity: bCrit ? 'red' : 'amber',
-                label: 'BRK ' + hp + '%',
-                hudText: bCrit ? 'Brakes Hot - Downshift' : 'Brake Heat Rising',
-                title: bCrit ? 'BRAKES HOT' : 'BRAKE HEAT HIGH',
+                label: tr(lang, 'alert.brake.label', 'BRK {0}%', hp),
+                hudText: bCrit ? tr(lang, 'alert.brake.hudCrit', 'Brakes Hot - Downshift') : tr(lang, 'alert.brake.hudHigh', 'Brake Heat Rising'),
+                title: bCrit ? tr(lang, 'alert.brake.titleCrit', 'BRAKES HOT') : tr(lang, 'alert.brake.titleHigh', 'BRAKE HEAT HIGH'),
                 heroVal: hp + '%',
-                detail: 'Estimated rotor heat > ' + (bCrit ? '85%' : '65%'),
-                advice: 'Use lower gear / coast to cool',
+                detail: tr(lang, 'alert.brake.detail', 'Estimated rotor heat > {0}', bCrit ? '85%' : '65%'),
+                advice: tr(lang, 'alert.brake.advice', 'Use lower gear / coast to cool'),
             };
         }
     }
@@ -472,10 +482,11 @@ class VehicleProfile {
         this._alertState = createAlertState();
     }
 
-    evaluate(telemetry, settings, units, nowMs) {
+    evaluate(telemetry, settings, units, nowMs, langArg) {
         const t = telemetry || {};
         const s = settings || {};
         const now = typeof nowMs === 'number' && isFinite(nowMs) ? nowMs : Date.now();
+        const lang = langArg === 'es' ? 'es' : 'en';
 
         // 1. Vehicle type ('auto' | 'phev' | 'ice')
         const hasHv = (t.soc !== null && t.soc !== undefined) ||
@@ -543,6 +554,7 @@ class VehicleProfile {
             mode,
             coldCeilingRpm,
             brakeHeatPct,
+            lang,
         });
 
         return {

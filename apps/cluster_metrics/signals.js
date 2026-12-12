@@ -18,6 +18,7 @@ const { decodeCarUnits, resolveUnits } = require('./units');
 const { NavTracker } = require('./nav_tracker');
 const { MediaTracker } = require('./media_tracker');
 const { HudAlertTracker } = require('./hud_alert_tracker');
+const { parseHmiLanguage } = require('./i18n');
 
 const IPC_STALE_MS = 3000;
 const IPC_DIR_DEFAULT = '/dev/shm/cluster-info';
@@ -2186,7 +2187,9 @@ class SignalHub {
             maxLogBytes: this.opts.maxAlertLogBytes,
             disableFileLog: this.opts.disableFileLog,
         });
-        this.live = { tpms: {}, brakeRestVal: null, rawBraking: null };
+        this.live = { tpms: {}, brakeRestVal: null, rawBraking: null, displayLanguage: null };
+        this._langBySource = { hmicontext: null, hmicontext2: null };
+        this.onLanguageChange = typeof this.opts.onLanguageChange === 'function' ? this.opts.onLanguageChange : null;
         this.hvacState = createHvacState();
         this.chargingRaw = { _shorePowerSince: 0 };
         this.tpmsRaw = { p: {}, target: {}, temp: {}, psiSeen: false };
@@ -2758,6 +2761,15 @@ class SignalHub {
                     this.live.carClockOffsetMin = off;
                     this.live.carClockSource = 'hmi_tz';
                 }
+            },
+            currentDisplayLanguage: (v) => {
+                this._handleDisplayLanguage(v, 'HMIContext');
+            },
+        });
+
+        watchInst('de.bmw.infotainment.hmi.hmicontext2.HMIContext2', '1', {
+            currentDisplayLanguage: (v) => {
+                this._handleDisplayLanguage(v, 'HMIContext2');
             },
         });
 
@@ -3903,6 +3915,7 @@ class SignalHub {
             }, now);
             d.peakG = d.gearbox.peakG;
             d.bcRawDiag = 'DEMO';
+            d.displayLanguage = this.live.displayLanguage || null;
             return d;
         }
 
@@ -4082,8 +4095,28 @@ class SignalHub {
             tpms: l.tpms || {},
             smeAnswered: this.uds.smeAnswered,
             ipcActive: ipcFresh,
+            displayLanguage: l.displayLanguage || null,
             demo: false,
         };
+    }
+
+    _handleDisplayLanguage(rawVal, sourceName) {
+        const parsed = parseHmiLanguage(rawVal);
+        if (!parsed) return;
+        const slot = sourceName === 'HMIContext2' ? 'hmicontext2' : 'hmicontext';
+        this._langBySource[slot] = Object.assign({ source: sourceName }, parsed);
+        const primary = this._langBySource.hmicontext;
+        const secondary = this._langBySource.hmicontext2;
+        const chosen = (primary && primary.valid)
+            ? primary
+            : ((secondary && secondary.valid) ? secondary : (primary || secondary));
+        const prev = this.live.displayLanguage;
+        const prevSig = prev ? [prev.enumName, prev.locale, prev.appLang, prev.source].join('|') : '';
+        const nextSig = chosen ? [chosen.enumName, chosen.locale, chosen.appLang, chosen.source].join('|') : '';
+        this.live.displayLanguage = chosen || null;
+        if (nextSig !== prevSig && typeof this.onLanguageChange === 'function') {
+            try { this.onLanguageChange(this.live.displayLanguage); } catch (e) { /* ignore */ }
+        }
     }
 
     stop() {

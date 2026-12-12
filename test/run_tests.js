@@ -11,6 +11,7 @@ const net = require('net');
 const os = require('os');
 const path = require('path');
 const vm = require('vm');
+const zlib = require('zlib');
 
 const ROOT = path.resolve(__dirname, '..');
 const APP_DIR = path.join(ROOT, 'apps', 'cluster_metrics');
@@ -5655,6 +5656,402 @@ function inBox(x, y, box) {
         } finally {
             hub.stop();
             try { fs.unlinkSync(tmpWanted); } catch (e) { /* ignore */ }
+        }
+    });
+
+    await test('i18n.js decodes CommonTypes.Language enums, resolves auto/manual overrides & loads locales.pack + Spanish TTF glyphs', () => {
+        const i18n = require(path.join(APP_DIR, 'i18n'));
+        const esCat = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'locales', 'es.json'), 'utf8'));
+
+        const spEs = i18n.parseHmiLanguage('SPANISCH');
+        assert(spEs && spEs.valid && spEs.locale === 'es-ES' && spEs.sdkFile === 'es_ES' && spEs.appLang === 'es');
+        const spMx = i18n.parseHmiLanguage('SPANISCH__US');
+        assert(spMx && spMx.valid && spMx.locale === 'es-MX' && spMx.sdkFile === 'es_MX' && spMx.appLang === 'es');
+        const spMxNum = i18n.parseHmiLanguage(16);
+        assert(spMxNum && spMxNum.valid && spMxNum.enumName === 'SPANISCH__US' && spMxNum.locale === 'es-MX' && spMxNum.appLang === 'es');
+        const spMxObj = i18n.parseHmiLanguage({ value: 4 });
+        assert(spMxObj && spMxObj.valid && spMxObj.enumName === 'SPANISCH' && spMxObj.sdkFile === 'es_ES');
+
+        const enUk = i18n.parseHmiLanguage('ENGLISCH__UK');
+        assert(enUk && enUk.valid && enUk.locale === 'en-GB' && enUk.appLang === 'en');
+        const enUs = i18n.parseHmiLanguage('ENGLISCH__US');
+        assert(enUs && enUs.valid && enUs.locale === 'en-US' && enUs.appLang === 'en');
+        const de = i18n.parseHmiLanguage('DEUTSCH');
+        assert(de && de.valid && de.locale === 'de-DE' && de.appLang === 'en');
+        const inv = i18n.parseHmiLanguage('KEINE_SPRACHE');
+        assert(inv && inv.valid === false && inv.appLang === '');
+        assert.strictEqual(i18n.parseHmiLanguage(255).valid, false);
+
+        assert.strictEqual(i18n.resolveLanguage('auto', spMx), 'es');
+        assert.strictEqual(i18n.resolveLanguage('auto', enUs), 'en');
+        assert.strictEqual(i18n.resolveLanguage('en', spMx), 'en');
+        assert.strictEqual(i18n.resolveLanguage('es', enUs), 'es');
+        assert.strictEqual(i18n.resolveLanguage('auto', null), 'en');
+
+        assert.strictEqual(i18n.tr('es', 'ov.noMedia', 'No Media Playing'), esCat.runtime['ov.noMedia']);
+        assert.strictEqual(i18n.tr('en', 'ov.noMedia', 'No Media Playing'), 'No Media Playing');
+        assert.strictEqual(i18n.trRhmi('es', 'Display Language'), esCat.rhmi['Display Language']);
+
+        const dWait = i18n.formatDiagLanguage(null, 'auto', 'en');
+        assert(dWait.title.includes('Display Language') && dWait.detail.includes('Waiting for HMIContext'));
+        const dMx = i18n.formatDiagLanguage(Object.assign({ source: 'HMIContext' }, spMx), 'auto', 'es');
+        assert(dMx.detail.includes('SPANISCH__US -> es-MX') && dMx.detail.includes('HMIContext'));
+
+        // Built locales.pack loads cleanly via kit/pack & matches source locales/es.json
+        const packMod = require(path.join(KIT_RT, 'pack'));
+        const builtJsDir = path.join(ROOT, 'dist', 'cluster_metrics', 'source', 'javascript');
+        assert(fs.existsSync(path.join(builtJsDir, 'locales.pack')), 'built javascript/locales.pack must exist');
+        const packedEs = packMod.open(path.join(builtJsDir, 'locales')).json('es.json');
+        assert.deepStrictEqual(packedEs, esCat, 'locales.pack es.json must equal apps/cluster_metrics/locales/es.json');
+
+        // Bundled latin_auto.pack TTF supports every Spanish diacritic/punctuation natively (zero new fonts added)
+        const packBuf = fs.readFileSync(path.join(APP_DIR, 'latin_auto.pack'));
+        assert.strictEqual(packBuf.toString('ascii', 0, 5), 'LAUT1');
+        const ttf = require(path.join(APP_DIR, 'bmw_font')).parseTtf(zlib.inflateSync(packBuf.slice(12)));
+        assert(ttf, 'latin_auto.pack must decode as valid TTF');
+        const esChars = 'áéíóúüñÁÉÍÓÚÜÑ¿¡°';
+        for (let i = 0; i < esChars.length; i++) {
+            const cp = esChars.charCodeAt(i);
+            assert(ttf.cmapLookup(cp) !== 0, 'latin_auto.pack missing native TTF glyph for U+' + cp.toString(16));
+        }
+        assert.deepStrictEqual(
+            fs.readdirSync(path.join(APP_DIR)).filter((f) => /\.(ttf|otf|pack)$/i.test(f)).sort(),
+            ['cjk_gothic.pack', 'latin_auto.pack'],
+            'cluster_metrics must not ship extra font files beyond existing bundled packs'
+        );
+    });
+
+    await test('Built multilingual package ships es_ES.json & es_MX.json with identical StringIds (<= 1024) and compact size inside .tgz', () => {
+        const spec = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'app.json'), 'utf8'));
+        assert(!/-\w+\.\d+$/.test(spec.version), 'multilingual MGU Store version must remain plain x.y.z semver: ' + spec.version);
+        const esCat = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'locales', 'es.json'), 'utf8'));
+        const distStage = path.join(ROOT, 'dist', 'cluster_metrics');
+        const enStrings = JSON.parse(fs.readFileSync(path.join(distStage, 'rhmiData', 'strings', 'en_GB.json'), 'utf8'));
+        const esEsStrings = JSON.parse(fs.readFileSync(path.join(distStage, 'rhmiData', 'strings', 'es_ES.json'), 'utf8'));
+        const esMxStrings = JSON.parse(fs.readFileSync(path.join(distStage, 'rhmiData', 'strings', 'es_MX.json'), 'utf8'));
+        const enPkgTexts = JSON.parse(fs.readFileSync(path.join(distStage, 'source', 'rhmiData', 'variantGroups', 'Common', 'texts', 'en_GB.json'), 'utf8'));
+        const esEsPkgTexts = JSON.parse(fs.readFileSync(path.join(distStage, 'source', 'rhmiData', 'variantGroups', 'Common', 'texts', 'es_ES.json'), 'utf8'));
+        const esMxPkgTexts = JSON.parse(fs.readFileSync(path.join(distStage, 'source', 'rhmiData', 'variantGroups', 'Common', 'texts', 'es_MX.json'), 'utf8'));
+
+        const enKeys = Object.keys(enStrings).sort();
+        assert(enKeys.length <= 1024, 'RHMI StringId table exceeds 1024 limit: ' + enKeys.length);
+        assert.deepStrictEqual(Object.keys(esEsStrings).sort(), enKeys, 'es_ES strings keys must match en_GB');
+        assert.deepStrictEqual(Object.keys(esMxStrings).sort(), enKeys, 'es_MX strings keys must match en_GB');
+        assert.deepStrictEqual(esEsPkgTexts, esEsStrings, 'package variantGroups es_ES must match installed rhmiData');
+        assert.deepStrictEqual(esMxPkgTexts, esMxStrings, 'package variantGroups es_MX must match installed rhmiData');
+        assert.deepStrictEqual(Object.keys(enPkgTexts).sort(), enKeys);
+
+        // Every non-empty non-offset string has Spanish translation matching locales/es.json
+        for (let i = 0; i < enKeys.length; i++) {
+            const k = enKeys[i];
+            if (k.indexOf('SID_CN_DYNAMIC_') === 0 || !enStrings[k]) continue;
+            if (/^-?\d+\s*px$/i.test(enStrings[k])) continue;
+            assert(Object.prototype.hasOwnProperty.call(esCat.rhmi, enStrings[k]),
+                'Missing Spanish rhmi translation for app.json string: ' + JSON.stringify(enStrings[k]));
+            assert.strictEqual(esEsStrings[k], esCat.rhmi[enStrings[k]]);
+            assert.strictEqual(esMxStrings[k], esCat.rhmi[enStrings[k]]);
+        }
+
+        // Verify .tgz archive itself (what MGU Store installs) carries es_ES.json, es_MX.json, locales.pack & fits << 20 MB maxDiskUsage
+        const tgzPath = path.join(ROOT, 'dist', 'cluster_metrics@' + spec.version + '.tgz');
+        assert(fs.existsSync(tgzPath), 'Expected MGU Store archive: ' + tgzPath);
+        const tarBuf = zlib.gunzipSync(fs.readFileSync(tgzPath));
+        const entries = Object.create(null);
+        let extractedBytes = 0;
+        let off = 0;
+        while (off + 512 <= tarBuf.length) {
+            const hdr = tarBuf.subarray(off, off + 512);
+            if (hdr.every((b) => b === 0)) break;
+            const rawName = hdr.subarray(0, 100).toString('utf8').replace(/\0.*$/, '');
+            const prefix = hdr.subarray(345, 500).toString('utf8').replace(/\0.*$/, '');
+            const fullName = prefix ? (prefix + '/' + rawName) : rawName;
+            const sizeStr = hdr.subarray(124, 136).toString('utf8').replace(/\0.*$/, '').trim();
+            const size = sizeStr ? parseInt(sizeStr, 8) : 0;
+            const typeFlag = String.fromCharCode(hdr[156] || 48);
+            off += 512;
+            const data = tarBuf.subarray(off, off + size);
+            off += Math.ceil(size / 512) * 512;
+            if (typeFlag === '0' || typeFlag === '\0') {
+                extractedBytes += size;
+                entries[fullName] = data;
+            }
+        }
+        assert(extractedBytes < 20 * 1024 * 1024, 'Uncompressed .tgz footprint must stay well below 20 MB: ' + extractedBytes);
+        assert(entries['package/rhmiData/variantGroups/Common/texts/es_ES.json'], '.tgz must contain es_ES.json');
+        assert(entries['package/rhmiData/variantGroups/Common/texts/es_MX.json'], '.tgz must contain es_MX.json');
+        assert(entries['package/javascript/locales.pack'], '.tgz must contain locales.pack');
+        assert.deepStrictEqual(
+            JSON.parse(entries['package/rhmiData/variantGroups/Common/texts/es_MX.json'].toString('utf8')),
+            esMxStrings
+        );
+    });
+
+    await test('End-to-end hu-stub.js language auto-detection (SPANISCH__US / HMIContext2), live switcher, StringBundle & DIAG_LANG', async () => {
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-i18n-e2e-'));
+        const dataDir = path.join(tmpDir, 'data');
+        fs.mkdirSync(dataDir);
+        const builtRoot = path.join(ROOT, 'dist', 'cluster_metrics');
+        Object.keys(require.cache).forEach((k) => {
+            if (k.indexOf(builtRoot) === 0) delete require.cache[k];
+        });
+
+        const prevIpc = process.env.CLUSTER_INFO_DIR;
+        const prevSock = process.env.CLUSTER_METRICS_SOCKET;
+        const prevBench = process.env.CLUSTER_METRICS_BENCH;
+        process.env.CLUSTER_INFO_DIR = path.join(tmpDir, 'no-ipc');
+        process.env.CLUSTER_METRICS_SOCKET = path.join(tmpDir, 'unused.sock');
+        process.env.CLUSTER_METRICS_BENCH = '1';
+        const wait = (ms) => new Promise((res) => setTimeout(res, ms));
+        const hu = headUnit(builtRoot, {
+            live: true, dataDir, sets: { demo: 'on', enabled: true, language: 'auto' },
+            log: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} },
+        });
+        const cellWrites = {};
+        const textWrites = {};
+        const bundlePatches = [];
+        const origCells = hu.ui.cells;
+        const origText = hu.ui.text;
+        hu.ui.cells = (n, row, obj) => {
+            cellWrites[n + ':' + row] = Object.assign({}, obj);
+            return origCells(n, row, obj);
+        };
+        hu.ui.text = (n, txt, row, cell) => {
+            textWrites[n + (row ? (':' + row) : '')] = txt;
+            return origText(n, txt, row, cell);
+        };
+        hu.ui.comp('GENERAL').getStringBundle = () => ({
+            setStrings: (patch) => {
+                bundlePatches.push(Object.assign({}, patch));
+                return Promise.resolve();
+            },
+        });
+
+        try {
+            hu.start();
+            await wait(120);
+            await hu.ui.open('DIAG');
+            await wait(40);
+
+            // Initial default before HMIContext arrives: fallback en
+            let diagLang = cellWrites['DIAG_LANG:0'];
+            assert(diagLang && diagLang.Text2ndRow.includes('Waiting for HMIContext'),
+                'Initial DIAG_LANG must report waiting state, got: ' + JSON.stringify(diagLang));
+
+            // Feed North America BMW Spanish (SPANISCH__US -> es-MX) on HMIContext
+            hu.feed('de.bmw.infotainment.hmi.hmicontext.HMIContext', 'currentDisplayLanguage', 'SPANISCH__US');
+            await wait(60);
+            diagLang = cellWrites['DIAG_LANG:0'];
+            assert(diagLang && diagLang.Text1stRow.includes('Idioma de pantalla') && diagLang.Text2ndRow.includes('SPANISCH__US -> es-MX'),
+                'SPANISCH__US must trigger Spanish DIAG_LANG with es-MX detail, got: ' + JSON.stringify(diagLang));
+            assert.strictEqual(textWrites.SET_ENABLED, 'Activar Cluster+',
+                'SET_ENABLED button label must switch live to Spanish');
+            assert(bundlePatches.some((p) => Object.keys(p).some((k) => p[k] === 'Cuadro' || p[k] === 'Idioma')),
+                'StringBundle.setStrings must receive Spanish RHMI strings');
+
+            // Fallback to HMIContext2 ('1') when HMIContext yields KEINE_SPRACHE
+            hu.feed('de.bmw.infotainment.hmi.hmicontext.HMIContext', 'currentDisplayLanguage', 'KEINE_SPRACHE');
+            hu.feed('de.bmw.infotainment.hmi.hmicontext2.HMIContext2', 'currentDisplayLanguage', 4);
+            await wait(60);
+            diagLang = cellWrites['DIAG_LANG:0'];
+            assert(diagLang && diagLang.Text2ndRow.includes('SPANISCH -> es-ES') && diagLang.Text2ndRow.includes('HMIContext2'),
+                'HMIContext2 fallback must detect SPANISCH -> es-ES, got: ' + JSON.stringify(diagLang));
+
+            // Manual override to English via SET_LANGUAGE row 1 even while iDrive stays Spanish
+            bundlePatches.length = 0;
+            hu.ui.comp('SET_LANGUAGE').emit('action', { row: 1 });
+            await wait(60);
+            assert.strictEqual(hu.settings.get('language'), 'en');
+            assert.strictEqual(textWrites.SET_ENABLED, 'Enable Cluster+');
+            diagLang = cellWrites['DIAG_LANG:0'];
+            assert(diagLang && diagLang.Text1stRow.includes('Display Language (Manual: English)'),
+                'Manual EN override must show Manual: English, got: ' + JSON.stringify(diagLang));
+            assert(bundlePatches.some((p) => Object.keys(p).some((k) => p[k] === 'Cluster')),
+                'Manual EN override must restore English StringBundle entries');
+
+            // Feed car back to ENGLISCH__US, then manually switch SET_LANGUAGE row 2 ('es')
+            hu.feed('de.bmw.infotainment.hmi.hmicontext.HMIContext', 'currentDisplayLanguage', 'ENGLISCH__US');
+            await wait(40);
+            hu.ui.comp('SET_LANGUAGE').emit('action', { row: 2 });
+            await wait(60);
+            assert.strictEqual(hu.settings.get('language'), 'es');
+            assert.strictEqual(textWrites.SET_ENABLED, 'Activar Cluster+');
+            diagLang = cellWrites['DIAG_LANG:0'];
+            assert(diagLang && diagLang.Text1stRow.includes('Idioma de pantalla (Manual: Español)') && diagLang.Text2ndRow.includes('ENGLISCH__US -> en-US'),
+                'Manual ES override must show Español UI while still reporting car ENGLISCH__US -> en-US, got: ' + JSON.stringify(diagLang));
+
+            // Back to Auto (row 0) follows ENGLISCH__US -> English, then SPANISCH__US -> Spanish
+            hu.ui.comp('SET_LANGUAGE').emit('action', { row: 0 });
+            await wait(60);
+            assert.strictEqual(hu.settings.get('language'), 'auto');
+            assert.strictEqual(textWrites.SET_ENABLED, 'Enable Cluster+');
+            hu.feed('de.bmw.infotainment.hmi.hmicontext.HMIContext', 'currentDisplayLanguage', 'SPANISCH__US');
+            await wait(60);
+            assert.strictEqual(textWrites.SET_ENABLED, 'Activar Cluster+');
+        } finally {
+            try { await hu.stop(); } catch (e) { /* ignore */ }
+            if (prevIpc === undefined) delete process.env.CLUSTER_INFO_DIR; else process.env.CLUSTER_INFO_DIR = prevIpc;
+            if (prevSock === undefined) delete process.env.CLUSTER_METRICS_SOCKET; else process.env.CLUSTER_METRICS_SOCKET = prevSock;
+            if (prevBench === undefined) delete process.env.CLUSTER_METRICS_BENCH; else process.env.CLUSTER_METRICS_BENCH = prevBench;
+            try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (e) { /* ignore */ }
+        }
+    });
+
+    await test('OverlayRenderer, VehicleProfile & hud_nav_renderer render Spanish overlays, alerts & HUD cards with zero errors', () => {
+        const {
+            detectAnomalies,
+        } = require(path.join(APP_DIR, 'vehicle_profile'));
+        const { formatEfficiencyStatus, performanceDrivePalette } = require(path.join(APP_DIR, 'overlay_renderer'));
+        const {
+            drawHudAlertPill, drawHudTrafficPill, drawHudAlertStandalonePill, drawHudAlertCard,
+        } = require(path.join(APP_DIR, 'hud_nav_renderer'));
+
+        // 1. VehicleProfile & detectAnomalies emit Spanish copy across alert domains
+        const vp = new VehicleProfile();
+        const tpmsSettings = { tpmsAlert: true, thermalAlert: true, electricalAlert: true, brakeAlert: true, coldRpmAlert: true };
+        const alertSample = {
+            speedKmh: 72, rpm: 0, engineTorqueNm: 0, edrivePowerKw: 12,
+            oilTempC: 75, coolantTempC: 85, battTempC: 25,
+            tpms: { FL: { pressureBar: 1.4, targetBar: 2.3, tempC: 35 } },
+            gearboxOilC: 118,
+            soc12: 32,
+            v12: 11.4,
+        };
+        vp.evaluate(alertSample, tpmsSettings, unitsMod.US_PRESET, 1000, 'es');
+        const evResp = vp.evaluate(alertSample, tpmsSettings, unitsMod.US_PRESET, 7000, 'es');
+        assert(evResp.alerts.some((a) => a.title === 'NEUMÁTICO DESINFLADO'), 'TPMS critical alert must be translated to Spanish');
+        assert(evResp.alerts.some((a) => a.title === 'TEMP. CAMBIO CRÍTICA'), 'Gearbox critical alert must be translated to Spanish');
+        assert(evResp.alerts.some((a) => a.title === 'VOLTAJE 12V CRÍTICO'), '12V critical alert must be translated to Spanish');
+
+        const brakeDet = detectAnomalies(
+            { speedKmh: 65, oilTempC: 90, coolantTempC: 90, gearboxOilC: 70 },
+            tpmsSettings,
+            unitsMod.US_PRESET,
+            { tpmsHist: {}, tpmsCooldown: {}, alertSince: {} },
+            5000,
+            { lang: 'es', vehicleType: 'ice', isCold: false, brakeHeatPct: 90 }
+        );
+        assert(brakeDet.alerts.some((a) => a.title === 'FRENOS MUY CALIENTES'), 'Brake alert must be translated to Spanish');
+
+        // 2. Helper exports formatEfficiencyStatus & performanceDrivePalette
+        assert.strictEqual(
+            formatEfficiencyStatus({ sailing: true }, {}, { vehicleType: 'phev', isEv: true }, unitsMod.US_PRESET, 'es').text,
+            'VELA  -  INERCIA LIBRE'
+        );
+        assert.strictEqual(
+            performanceDrivePalette('sport', false, false, 'es').headerText,
+            'RENDIMIENTO  -  SPORT'
+        );
+
+        // 3. HUD road alert cards & pills render in Spanish without errors
+        const countPix = (cv) => {
+            let n = 0;
+            for (let i = 3; i < cv.d.length; i += 4) if (cv.d[i] > 10) n++;
+            return n;
+        };
+        const cvCard = new Canvas(HUD_NAV_W, HUD_NAV_H);
+        drawHudAlertCard(cvCard, { kind: 'speedcam', label: 'MOBILE SPEED CAMERA', severity: 'amber', distanceM: 120 }, { lang: 'es' });
+        assert(countPix(cvCard) > 100, 'Spanish HUD alert card must draw pixels');
+
+        const cvPill = new Canvas(HUD_NAV_W, HUD_NAV_H);
+        drawHudAlertStandalonePill(cvPill, { kind: 'traffic', isTraffic: true, severity: 'amber', distanceM: 350, delaySec: 240, lang: 'es' }, { lang: 'es' });
+        assert(countPix(cvPill) > 60, 'Spanish HUD traffic pill must draw pixels');
+
+        const cvRoadPill = new Canvas(220, 44);
+        drawHudAlertPill(cvRoadPill, { kind: 'hazard', label: 'ANIMAL ON ROAD', severity: 'amber', distanceM: 50 }, 10, 4, { lang: 'es' });
+        assert(countPix(cvRoadPill) > 30, 'Spanish inline HUD alert pill must draw pixels');
+
+        // 4. OverlayRenderer paints all right widgets, corners, map overlays & alert views in Spanish
+        const r = new OverlayRenderer({ allowPanel: true });
+        const baseTel = {
+            speedKmh: 84, rpm: 2400, hvKw: 12.5, soc: 64, stage: 'D', program: 'D', gear: 4, driveMode: 'sport',
+            oilTempC: 92, coolantTempC: 88, gearboxOilC: 76, battTempC: 28, iatC: 24, cabinTempC: 21.5, ambientC: 19,
+            v12: 12.6, soc12: 88, hvVolts: 372, erangeKm: 28, frangeKm: 410, tripDistKm: 42.3,
+            bcResetLabel: 'SINCE CHARGE', bcEdriveKm: 18.2, bcCoastingKm: 4.1, bcAvgSpeedKmh: 58,
+            tpms: {
+                FL: { pressureBar: 2.3, targetBar: 2.3, tempC: 31 },
+                FR: { pressureBar: 2.3, targetBar: 2.3, tempC: 31 },
+                RL: { pressureBar: 2.4, targetBar: 2.4, tempC: 30 },
+                RR: { pressureBar: 2.4, targetBar: 2.4, tempC: 30 },
+            },
+            gearbox: { gear: 4, clutchState: 'locked', shaftRpm: 2400, inputTorqueNm: 310, lastShift: { from: 3, to: 4, durationMs: 180 } },
+            charging: { active: false, connected: false },
+            media: { active: true, playing: false, source: 'FM Radio', title: 'Canción de Prueba', artist: 'Artista', bcStep: 0 },
+        };
+        const pages = ['media', 'efficiency', 'performance', 'health', 'trip', 'charging', 'tpms', 'thermals', 'electrical', 'brakes'];
+        for (let i = 0; i < pages.length; i++) {
+            const p = pages[i];
+            const tel = Object.assign({}, baseTel, {
+                charging: p === 'charging' ? { active: true, connected: true, plugLocked: true, remainText: '1h 15m', finishTimeText: '20:30', currentAmps: 16 } : baseTel.charging,
+                media: Object.assign({}, baseTel.media, { bcStep: i }),
+            });
+            const alertObj = (p === 'tpms' || p === 'thermals' || p === 'electrical' || p === 'brakes') ? evResp.alerts[0] : null;
+            r.render({
+                lang: 'es',
+                units: unitsMod.US_PRESET,
+                profile: {
+                    vehicleType: 'phev', engineOn: p !== 'efficiency', mode: p === 'efficiency' ? 'ev_drive' : 'hybrid',
+                    isEv: p === 'efficiency', isCold: false, coldCeilingRpm: null, alert: alertObj, alerts: alertObj ? [alertObj] : [],
+                },
+                efficiency: { evKmPerKwh: 6.4, fuelLPer100km: 7.2, isDfco: false },
+                telemetry: tel,
+            }, {
+                enabled: true,
+                displayTarget: 'both',
+                clusterSlotMode: 'panel_only',
+                clusterWidget: p,
+                widgetOrder: pages.join(','),
+                belowSpeedLine1: 'efficiency',
+                belowSpeedLine2: 'power',
+                gearDisplay: 'bottom',
+                cornerLeft: 'oil_coolant',
+                cornerRight: 'v12_pct',
+                cabinTemp: true,
+                hvGaugeSoc: true,
+                brakeBar: 'bar_num',
+                hudLine1: 'efficiency_gear',
+                hudLine2: 'temps',
+                hudLine3: 'soc12',
+            }, 2000 + i * 200);
+            assert(r.layers.right_widget && countPix(r.layers.right_widget.cv) > 80,
+                'Spanish right_widget ' + p + ' must draw non-zero pixels');
+            assert(r.layers.hud_main && countPix(r.layers.hud_main.cv) > 40,
+                'Spanish hud_main must draw non-zero pixels');
+            assert(r.layers.corner_left && countPix(r.layers.corner_left.cv) > 40,
+                'Spanish corner_left must draw non-zero pixels');
+            assert(r.layers.corner_right && countPix(r.layers.corner_right.cv) > 40,
+                'Spanish corner_right must draw non-zero pixels');
+            assert(r.layers.cabin_temp && countPix(r.layers.cabin_temp.cv) > 40,
+                'Spanish cabin_temp must draw non-zero pixels');
+        }
+
+        // Also verify Center Map Area Only mode (map_left + map_right) renders in Spanish
+        const tmpWaze = path.join(os.tmpdir(), 'cm-waze-i18n-' + process.pid + '.json');
+        fs.writeFileSync(tmpWaze, JSON.stringify({ state: 'showing', target: 'map' }));
+        try {
+            const rMap = new OverlayRenderer({ allowPanel: true, wazeStatusPath: tmpWaze });
+            rMap.render({
+                lang: 'es',
+                units: unitsMod.US_PRESET,
+                profile: { vehicleType: 'ice', engineOn: true, mode: 'ice', isEv: false, isCold: false, coldCeilingRpm: null, alert: null, alerts: [] },
+                efficiency: { evKmPerKwh: null, fuelLPer100km: 8.1, isDfco: false },
+                telemetry: baseTel,
+            }, {
+                enabled: true,
+                displayTarget: 'cluster',
+                clusterSlotMode: 'map_only',
+                belowSpeedLine1: 'efficiency',
+                belowSpeedLine2: 'power',
+                cornerLeft: 'oil_coolant',
+                cornerRight: 'v12_pct',
+                gearDisplay: 'next_to_d',
+                brakeBar: 'bar_num',
+            }, 5000);
+            assert(rMap.layers.map_left && countPix(rMap.layers.map_left.cv) > 40,
+                'Spanish map_left must draw non-zero pixels');
+            assert(rMap.layers.map_right && countPix(rMap.layers.map_right.cv) > 40,
+                'Spanish map_right must draw non-zero pixels');
+        } finally {
+            try { fs.unlinkSync(tmpWaze); } catch (e) { /* ignore */ }
         }
     });
 
