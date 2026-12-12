@@ -6206,6 +6206,28 @@ function inBox(x, y, box) {
         } finally {
             try { fs.unlinkSync(tmpCover); } catch (e) { /* ignore */ }
         }
+
+        // Paused state in media widget must render neutral silver (zero orange/amber pixels in label & progress bar)
+        const { OverlayRenderer: PausedMediaRenderer, RIGHT_WIDGET_BASE: PM_BASE } = require(path.join(APP_DIR, 'overlay_renderer'));
+        const { Canvas: PMCanvas } = require(path.join(KIT_RT, 'canvas'));
+        const pmr = new PausedMediaRenderer({ log: () => {} });
+        const pmCv = new PMCanvas(PM_BASE.w, PM_BASE.h);
+        pmr._paintRightMedia(pmCv, {
+            active: true, playing: false, source: 'CarPlay', title: 'Midnight City', artist: 'M83',
+            elapsedSec: 75, totalSec: 200, remainSec: 125, frac: 0.375, cover: null,
+        }, null, 1244, 88, { lang: 'en', showAlbum: false });
+        let orangePx = 0;
+        let neutralBarPx = 0;
+        for (let y = 402; y <= 454; y++) {
+            for (let x = 40; x <= 402; x++) {
+                const o = (y * pmCv.w + x) * 4;
+                const rr = pmCv.d[o], gg = pmCv.d[o + 1], bb = pmCv.d[o + 2], aa = pmCv.d[o + 3];
+                if (aa > 120 && rr > 210 && gg > 120 && bb < 110) orangePx++;
+                if (y >= 440 && y <= 451 && aa > 180 && rr >= 135 && gg >= 155 && bb >= 175 && Math.abs(rr - bb) <= 55) neutralBarPx++;
+            }
+        }
+        assert.strictEqual(orangePx, 0, 'paused media widget must use neutral color (zero orange/amber pixels)');
+        assert(neutralBarPx >= 200, 'paused progress bar must render neutral cool-silver fill (got ' + neutralBarPx + ')');
     });
 
     console.log('\nAll ' + passed + ' tests passed.');
