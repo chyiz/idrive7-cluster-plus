@@ -102,28 +102,20 @@ const ISO_LANGUAGE_META = {
     'en-gb': { enumName: 'ENGLISCH__UK', locale: 'en-GB', sdkFile: 'en_GB', appLang: 'en' },
 };
 
-let cachedEs = null;
+const localeCache = Object.create(null);
 
 function loadLocaleCatalog(lang) {
-    if (lang !== 'es') return null;
-    if (cachedEs) return cachedEs;
-    const jsonPath = path.join(__dirname, 'locales', 'es.json');
+    if (!lang || lang === 'en') return null;
+    if (Object.prototype.hasOwnProperty.call(localeCache, lang)) return localeCache[lang];
+    const jsonPath = path.join(__dirname, 'locales', lang + '.json');
     try {
         if (fs.existsSync(jsonPath)) {
-            cachedEs = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
-            return cachedEs;
+            localeCache[lang] = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
+            return localeCache[lang];
         }
-    } catch (e) { /* fall back to locales.pack */ }
-    try {
-        const packPath = path.join(__dirname, 'locales.pack');
-        if (fs.existsSync(packPath)) {
-            const pack = require('./kit/pack');
-            cachedEs = pack.open(path.join(__dirname, 'locales')).json('es.json');
-            return cachedEs;
-        }
-    } catch (e) { /* ignore */ }
-    cachedEs = { rhmi: {}, runtime: {} };
-    return cachedEs;
+    } catch (e) { /* ignore malformed or missing locale */ }
+    localeCache[lang] = { rhmi: {}, runtime: {} };
+    return localeCache[lang];
 }
 
 function parseHmiLanguage(rawVal) {

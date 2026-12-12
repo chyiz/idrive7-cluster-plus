@@ -11,8 +11,8 @@
 
 const fs = require('fs');
 const path = require('path');
-const mgu = require('./kit/mgu');
-const fontsMod = require('./kit/fonts');
+const mgu = require('./lib/runtime');
+const fontsMod = require('./lib/fonts');
 const { installStockBmwFonts, getFontStatus } = require('./bmw_font');
 const { SignalHub } = require('./signals');
 const { EfficiencyTracker } = require('./efficiency');
