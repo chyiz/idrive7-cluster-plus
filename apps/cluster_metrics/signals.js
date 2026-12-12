@@ -1000,7 +1000,7 @@ function resolveEvUnitKind(unitVal, isResetLogic) {
  */
 function bcEvToKmPerKwh(rawInt, unitVal, commaPos, isResetLogic, fallbackEvUnit) {
     if (typeof rawInt !== 'number' || !isFinite(rawInt) || rawInt <= 0) return null;
-    if (rawInt === 4095 || rawInt === 65535 || rawInt >= 0xFFFFFFF0) return null;
+    if ((rawInt >= 4093 && rawInt <= 4095) || rawInt >= 0xFFFFFFF0) return null;
     if (rawInt >= 65530 && rawInt <= 65535) return null;
 
     const kind = resolveEvUnitKind(unitVal, Boolean(isResetLogic)) || fallbackEvUnit || 'kwh_100km';
@@ -1083,7 +1083,8 @@ function decodeResetLogicData(v, fallbackUnits, opts) {
         const evUnitRaw = unitsObj.averageConsumptionElectric !== undefined
             ? unitsObj.averageConsumptionElectric
             : unitsObj.electricConsumption;
-        const isMiles = unitsObj.tachoDigital === 2 || unitsObj.tachoDigital === 'MILES';
+        const isMiles = unitsObj.tachoDigital === 2 || unitsObj.tachoDigital === 'MILES' ||
+            ((unitsObj.tachoDigital === undefined || unitsObj.tachoDigital === 0 || unitsObj.tachoDigital === 'DEFAULT') && fb.distUnit === 'mi');
         const distScale = isMiles ? (0.1 * 1.609344) : 0.1;
 
         const parseEntry = (entry) => {
@@ -1093,7 +1094,7 @@ function decodeResetLogicData(v, fallbackUnits, opts) {
                 ? entry.consumptionCombustionAverageDigit : entry.consumptionAverage;
             const rawEv = entry.consumptionElectricAverageDigit !== undefined
                 ? entry.consumptionElectricAverageDigit : entry.consumptionElectricAverage;
-            const fuelValid = typeof rawFuel === 'number' && isFinite(rawFuel) && rawFuel > 0 && rawFuel !== 4095 && rawFuel < 65530;
+            const fuelValid = typeof rawFuel === 'number' && isFinite(rawFuel) && rawFuel > 0 && rawFuel < 4093;
             const avgFuelL100 = fuelValid ? bcToL100(rawFuel * 0.1, fuelUnit) : null;
             const avgEvKmPerKwh = bcEvToKmPerKwh(rawEv, evUnitRaw, null, true, fbEvKind);
             return { entry, meta, rawFuel, rawEv, avgFuelL100, avgEvKmPerKwh };
@@ -1202,24 +1203,24 @@ function decodeResetLogicData(v, fallbackUnits, opts) {
         const rawFuel = picked ? picked.rawFuel : undefined;
         const rawEv = picked ? picked.rawEv : undefined;
 
+        const isValidU32Dist = (val) => typeof val === 'number' && isFinite(val) &&
+            val >= 0 && val < 0xFFFFFFF0 && !(val >= 16777213 && val <= 16777215);
         let edriveDistKm = null;
-        if (typeof entry.counterDistanceEDrive === 'number' && isFinite(entry.counterDistanceEDrive) &&
-            entry.counterDistanceEDrive >= 0 && entry.counterDistanceEDrive < 0xFFFFFFF0) {
+        if (isValidU32Dist(entry.counterDistanceEDrive)) {
             edriveDistKm = entry.counterDistanceEDrive * distScale;
         }
         let tripDistKm = null;
-        if (typeof entry.counterDistance === 'number' && isFinite(entry.counterDistance) &&
-            entry.counterDistance >= 0 && entry.counterDistance < 0xFFFFFFF0) {
+        if (isValidU32Dist(entry.counterDistance)) {
             tripDistKm = entry.counterDistance * distScale;
         }
         let coastingDistKm = null;
-        if (typeof entry.counterDistanceCoasting === 'number' && isFinite(entry.counterDistanceCoasting) &&
-            entry.counterDistanceCoasting >= 0 && entry.counterDistanceCoasting < 0xFFFFFFF0) {
+        if (isValidU32Dist(entry.counterDistanceCoasting)) {
             coastingDistKm = entry.counterDistanceCoasting * distScale;
         }
         let avgSpeedKmh = null;
+        // BMW 12-bit BN2020 dash/invalid sentinels: 4093 (0xFFD), 4094 (0xFFE), 4095 (0xFFF) + 16-bit 65530..65535
         if (typeof entry.speedAverage === 'number' && isFinite(entry.speedAverage) &&
-            entry.speedAverage > 0 && entry.speedAverage < 65530) {
+            entry.speedAverage > 0 && entry.speedAverage < 4093) {
             avgSpeedKmh = entry.speedAverage * distScale;
         }
         let tripMinutes = null;
@@ -1231,6 +1232,8 @@ function decodeResetLogicData(v, fallbackUnits, opts) {
             }
         }
         return {
+            hasDistanceCounters: Array.isArray(v.bcData3),
+            hasBcList: true,
             resetOption: labelMeta ? labelMeta.id : null,
             resetLabel: labelMeta ? labelMeta.label : '',
             selectionConfirmed: Boolean(labelMeta),
@@ -1257,7 +1260,7 @@ function decodeResetLogicData(v, fallbackUnits, opts) {
             ? v.combustionUnit : fbFuelEnum;
         const rawF = v.consumptionCombustionCurrentDigit;
         const rawE = v.consumptionElectricCurrentDigit;
-        const fuelOk = typeof rawF === 'number' && isFinite(rawF) && rawF > 0 && rawF !== 4095 && rawF < 65530;
+        const fuelOk = typeof rawF === 'number' && isFinite(rawF) && rawF > 0 && rawF < 4093;
         return {
             resetOption: null,
             resetLabel: '',
@@ -2655,57 +2658,89 @@ class SignalHub {
                 if (!v || typeof v !== 'object') return;
                 this.carUnitsRaw.bc = v;
                 let changed = false;
-                if (typeof v.consumptionAverage1BC1 === 'number' && v.consumptionAverage1BC1 < 4095) {
-                    const l100 = bcToL100(v.consumptionAverage1BC1 * 0.1, v.statusUnitOfMeasurementConsumptionBC);
-                    if (l100 !== null) { this.live.bcFuelLPer100km = l100; changed = true; }
+                if (typeof v.consumptionAverage1BC1 === 'number') {
+                    if (v.consumptionAverage1BC1 > 0 && v.consumptionAverage1BC1 < 4093) {
+                        const l100 = bcToL100(v.consumptionAverage1BC1 * 0.1, v.statusUnitOfMeasurementConsumptionBC);
+                        if (l100 !== null) { this.live.bcFuelLPer100km = l100; changed = true; }
+                    } else if (v.consumptionAverage1BC1 >= 4093) {
+                        this.live.bcFuelLPer100km = undefined;
+                        changed = true;
+                    }
                 }
-                if (typeof v.speedAverage1BC1 === 'number' && v.speedAverage1BC1 < 4095) {
-                    const isMph = /MPH/i.test(String(v.statusUnitOfMeasurementSpeedBC || ''));
-                    this.live.bcAvgSpeedKmh = (v.speedAverage1BC1 * 0.1) * (isMph ? 1.609344 : 1);
+                if (typeof v.speedAverage1BC1 === 'number') {
+                    // Reject BMW 12-bit BN2020 dash/invalid sentinels (4093=0xFFD, 4094=0xFFE, 4095=0xFFF)
+                    if (v.speedAverage1BC1 > 0 && v.speedAverage1BC1 < 4093) {
+                        const isMph = /MPH/i.test(String(v.statusUnitOfMeasurementSpeedBC || ''));
+                        this.live.bcAvgSpeedKmh = (v.speedAverage1BC1 * 0.1) * (isMph ? 1.609344 : 1);
+                    } else {
+                        this.live.bcAvgSpeedKmh = undefined;
+                    }
                 }
                 if (changed && typeof this._reapplyResetLogic === 'function') this._reapplyResetLogic();
             },
             statusBordcomputerTravelData: (v) => {
                 if (!v || typeof v !== 'object') return;
-                // KombiIF.statusBordcomputerTravelData.wayPassed is always in km (never display miles)
-                if (typeof v.wayPassed === 'number' && v.wayPassed < 65535) {
-                    this.live.rawWayPassed = v.wayPassed;
-                    this.live.tripDistKm = v.wayPassed;
+                // KombiIF.statusBordcomputerTravelData.wayPassed is a UInt16 in the car's display distance
+                // unit (miles on US/UK cars, km on metric cars); 0xFFFD (65533)..0xFFFF (65535) are BMW
+                // BN2020 unavailable/invalid sentinels (e.g. freshly unplugged "Since Charging").
+                if (typeof v.wayPassed === 'number' && isFinite(v.wayPassed)) {
+                    if (v.wayPassed >= 0 && v.wayPassed < 65530) {
+                        this.live.rawWayPassed = v.wayPassed;
+                        const carDistUnit = this.detectedUnits().distUnit || this.resolvedUnits().distUnit;
+                        this.live.tripDistKm = carDistUnit === 'mi' ? (v.wayPassed * 1.609344) : v.wayPassed;
+                    } else {
+                        this.live.rawWayPassed = undefined;
+                        this.live.tripDistKm = undefined;
+                    }
                 }
-                if (typeof v.rideDurationHours === 'number' && v.rideDurationHours < 4095 &&
-                    typeof v.rideDurationMinutes === 'number' && v.rideDurationMinutes < 60) {
-                    this.live.tripMinutes = v.rideDurationHours * 60 + v.rideDurationMinutes;
+                if (typeof v.rideDurationHours === 'number' && typeof v.rideDurationMinutes === 'number') {
+                    if (v.rideDurationHours >= 0 && v.rideDurationHours < 4093 &&
+                        v.rideDurationMinutes >= 0 && v.rideDurationMinutes < 60) {
+                        this.live.tripMinutes = v.rideDurationHours * 60 + v.rideDurationMinutes;
+                    } else {
+                        this.live.tripMinutes = undefined;
+                    }
                 }
             },
             statusBordcomputerElectricData: (v) => {
                 if (!v || typeof v !== 'object') return;
-                if (typeof v.consumptionAverageElectricBC1 === 'number' && v.consumptionAverageElectricBC1 < 4095) {
-                    this.live.bcEvRaw = v.consumptionAverageElectricBC1;
-                    const kmKwh = bcEvToKmPerKwh(
-                        v.consumptionAverageElectricBC1,
-                        v.statusUnitOfMeasurementConsumptionElectricBC,
-                        v.commaPositionValueBC,
-                        false,
-                        this.resolvedUnits().evEffUnit
-                    );
-                    if (kmKwh !== null) {
-                        this.live.bcEvKmPerKwh = kmKwh;
+                if (typeof v.consumptionAverageElectricBC1 === 'number') {
+                    if (v.consumptionAverageElectricBC1 > 0 && v.consumptionAverageElectricBC1 < 4093) {
+                        this.live.bcEvRaw = v.consumptionAverageElectricBC1;
+                        const kmKwh = bcEvToKmPerKwh(
+                            v.consumptionAverageElectricBC1,
+                            v.statusUnitOfMeasurementConsumptionElectricBC,
+                            v.commaPositionValueBC,
+                            false,
+                            this.resolvedUnits().evEffUnit
+                        );
+                        if (kmKwh !== null) {
+                            this.live.bcEvKmPerKwh = kmKwh;
+                            if (typeof this._reapplyResetLogic === 'function') this._reapplyResetLogic();
+                        }
+                    } else if (v.consumptionAverageElectricBC1 >= 4093) {
+                        this.live.bcEvKmPerKwh = undefined;
                         if (typeof this._reapplyResetLogic === 'function') this._reapplyResetLogic();
                     }
                 }
             },
             statusConsumptionAverageElectricVehicle: (v) => {
                 if (!v || typeof v !== 'object') return;
-                if (typeof v.consumptionAverageElectricVehicleBC1 === 'number' && v.consumptionAverageElectricVehicleBC1 < 4095) {
-                    const kmKwh = bcEvToKmPerKwh(
-                        v.consumptionAverageElectricVehicleBC1,
-                        v.unitOfMeasurementConsumptionElectricVehicleBC,
-                        null,
-                        false,
-                        this.resolvedUnits().evEffUnit
-                    );
-                    if (kmKwh !== null) {
-                        this.live.bcEvKmPerKwh = kmKwh;
+                if (typeof v.consumptionAverageElectricVehicleBC1 === 'number') {
+                    if (v.consumptionAverageElectricVehicleBC1 > 0 && v.consumptionAverageElectricVehicleBC1 < 4093) {
+                        const kmKwh = bcEvToKmPerKwh(
+                            v.consumptionAverageElectricVehicleBC1,
+                            v.unitOfMeasurementConsumptionElectricVehicleBC,
+                            null,
+                            false,
+                            this.resolvedUnits().evEffUnit
+                        );
+                        if (kmKwh !== null) {
+                            this.live.bcEvKmPerKwh = kmKwh;
+                            if (typeof this._reapplyResetLogic === 'function') this._reapplyResetLogic();
+                        }
+                    } else if (v.consumptionAverageElectricVehicleBC1 >= 4093) {
+                        this.live.bcEvKmPerKwh = undefined;
                         if (typeof this._reapplyResetLogic === 'function') this._reapplyResetLogic();
                     }
                 }
@@ -2963,11 +2998,15 @@ class SignalHub {
             this.live.bcResetLabel = dec.resetLabel || '';
             this.live.rlAvgFuelL100 = dec.avgFuelL100 !== null ? dec.avgFuelL100 : undefined;
             this.live.rlAvgEvKmPerKwh = dec.avgEvKmPerKwh !== null ? dec.avgEvKmPerKwh : undefined;
-            if (dec.edriveDistKm !== null) this.live.bcEdriveKm = dec.edriveDistKm;
-            if (dec.tripDistKm !== null) this.live.bcTripDistKm = dec.tripDistKm;
-            if (dec.coastingDistKm !== null) this.live.bcCoastingKm = dec.coastingDistKm;
-            if (dec.avgSpeedKmh !== null) this.live.rlAvgSpeedKmh = dec.avgSpeedKmh;
-            if (dec.tripMinutes !== null) this.live.rlTripMinutes = dec.tripMinutes;
+            if (dec.hasDistanceCounters) {
+                this.live.bcEdriveKm = dec.edriveDistKm !== null ? dec.edriveDistKm : undefined;
+                this.live.bcTripDistKm = dec.tripDistKm !== null ? dec.tripDistKm : undefined;
+                this.live.bcCoastingKm = dec.coastingDistKm !== null ? dec.coastingDistKm : undefined;
+            }
+            if (dec.hasBcList) {
+                this.live.rlAvgSpeedKmh = dec.avgSpeedKmh !== null ? dec.avgSpeedKmh : undefined;
+                this.live.rlTripMinutes = dec.tripMinutes !== null ? dec.tripMinutes : undefined;
+            }
             this.live.bcRawDiag = srcTag.toUpperCase() + ' ' + dec.rawDiag;
             markReal();
         };
@@ -4073,7 +4112,10 @@ class SignalHub {
             charging,
             localClockOffsetMin,
             carClockSource: l.carClockSource || null,
-            tripDistKm: l.bcTripDistKm !== undefined ? l.bcTripDistKm : (l.tripDistKm !== undefined ? l.tripDistKm : null),
+            tripDistKm: l.bcTripDistKm !== undefined ? l.bcTripDistKm
+                : (typeof l.rawWayPassed === 'number'
+                    ? (((this.detectedUnits().distUnit || this.resolvedUnits().distUnit) === 'mi') ? (l.rawWayPassed * 1.609344) : l.rawWayPassed)
+                    : (l.tripDistKm !== undefined ? l.tripDistKm : null)),
             rawWayPassed: l.rawWayPassed !== undefined ? l.rawWayPassed : null,
             odoKm: l.odoKm !== undefined ? l.odoKm : null,
             tripMinutes: l.rlTripMinutes !== undefined ? l.rlTripMinutes : (l.tripMinutes !== undefined ? l.tripMinutes : null),
