@@ -15,7 +15,6 @@ const zlib = require('zlib');
 
 const ROOT = path.resolve(__dirname, '..');
 const APP_DIR = path.join(ROOT, 'apps', 'cluster_metrics');
-const VENDOR = path.join(ROOT, 'vendor', 'cauliflowermossgrape-idrive7-apps');
 
 const visible = require(path.join(ROOT, 'shared', 'visible'));
 const unitsMod = require(path.join(APP_DIR, 'units'));
@@ -784,8 +783,8 @@ function inBox(x, y, box) {
         fs.rmSync(tmpDir, { recursive: true, force: true });
     });
 
-    /* 11. End-to-End Built App Runtime in hu-stub.js (3-Tab Native Settings + Widget Checkboxes + DIAG) */
-    await test('End-to-end built app runtime in hu-stub.js (3-tab General/Cluster/HUD + DIAG screen)', async () => {
+    /* 11. End-to-End Built App Runtime in hu_mock.js (3-Tab Native Settings + Widget Checkboxes + DIAG) */
+    await test('End-to-end built app runtime in hu_mock.js (3-tab General/Cluster/HUD + DIAG screen)', async () => {
         const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cluster-metrics-hu-'));
         const dataDir = path.join(tmpDir, 'data');
         const ipcDir = path.join(tmpDir, 'ipc');
@@ -4117,7 +4116,7 @@ function inBox(x, y, box) {
         const noMediaFallbackSet = Object.assign({}, customSet, { widgetOrder: 'media,efficiency,performance,health' });
         assert.strictEqual(resolveRightWidgetPage(noMediaFallbackSet, { active: false, bcStep: 0 }, false, 0, {}), 'efficiency');
 
-        // 3. End-to-end WIDGET_ORDER RHMI screen in hu-stub.js (4 clean positions!)
+        // 3. End-to-end WIDGET_ORDER RHMI screen in hu_mock.js (4 clean positions!)
         const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-worder-'));
         const dataDir = path.join(tmpDir, 'data');
         fs.mkdirSync(dataDir);
@@ -4407,64 +4406,28 @@ function inBox(x, y, box) {
         checkClear('Performance ICE At-The-Limit');
     });
 
-    await test('MGU Store on-unit build contract (mgu-repo.json, scripts/mgu_build.py, vendor/deps.lock.json sync & Node 8 kit guard)', async () => {
+    await test('MGU Store offline on-unit build contract (mgu-repo.json, standalone mgu_build.py, upstream.json & Node 8 guard)', async () => {
         const crypto = require('crypto');
         const cp = require('child_process');
         const sha256 = (fp) => crypto.createHash('sha256').update(fs.readFileSync(fp)).digest('hex');
 
-        // 1. mgu-repo.json must point to a root-tracked bootstrap script (never inside a git submodule)
+        // 1. mgu-repo.json must declare a self-contained offline build with zero network access
         const repoCfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'mgu-repo.json'), 'utf8'));
         assert.strictEqual(repoCfg.schema, 1);
         const buildCfg = repoCfg.apps && repoCfg.apps.build;
         assert(buildCfg && buildCfg.python === 'scripts/mgu_build.py', 'mgu-repo.json must use scripts/mgu_build.py');
         assert(fs.existsSync(path.join(ROOT, buildCfg.python)), 'scripts/mgu_build.py must exist in repo');
-        assert.strictEqual(buildCfg.network, true, 'mgu-repo.json must enable network proxy for dep bootstrap');
+        assert(!buildCfg.network, 'mgu-repo.json must NOT require network for self-contained offline builds');
         assert(Array.isArray(buildCfg.args) && buildCfg.args.includes('--omit-sdk') && buildCfg.args.includes('{id}'),
             'mgu-repo.json args must pass --omit-sdk and {id}');
-        assert(Array.isArray(buildCfg.shared) && buildCfg.shared.includes('vendor/deps.lock.json') && buildCfg.shared.includes('LICENSE'),
-            'mgu-repo.json shared must include vendor/deps.lock.json and LICENSE');
-
-        // 2. vendor/deps.lock.json must match submodule HEAD, all locked vendor file hashes, app.json deps, and package-lock.json
-        const lock = JSON.parse(fs.readFileSync(path.join(ROOT, 'vendor', 'deps.lock.json'), 'utf8'));
-        assert.strictEqual(lock.schema, 1);
-        const subHead = cp.execFileSync('git', ['-C', VENDOR, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
-        assert.strictEqual(lock.vendor.commit, subHead,
-            'vendor/deps.lock.json commit is stale — run: npm run update-lock');
-        const gitmodules = fs.readFileSync(path.join(ROOT, '.gitmodules'), 'utf8');
-        assert(gitmodules.includes(lock.vendor.repo), 'vendor/deps.lock.json repo must match .gitmodules');
-
-        const lockedVendorFiles = lock.vendor.files || {};
-        assert(Object.keys(lockedVendorFiles).includes('kit/tools/build.py'), 'lock must include kit/tools/build.py');
-        Object.keys(lockedVendorFiles).forEach((rel) => {
-            const abs = path.join(VENDOR, ...rel.split('/'));
-            assert(fs.existsSync(abs), 'locked vendor file missing locally: ' + rel);
-            assert.strictEqual(sha256(abs), lockedVendorFiles[rel],
-                'vendor/deps.lock.json hash mismatch for ' + rel + ' — run: npm run update-lock');
+        assert(Array.isArray(buildCfg.shared) && buildCfg.shared.includes('scripts/permissions.json') &&
+            buildCfg.shared.includes('scripts/oapgen') && buildCfg.shared.includes('LICENSE'),
+            'mgu-repo.json shared must include scripts/permissions.json, scripts/oapgen, and LICENSE');
+        buildCfg.shared.forEach((rel) => {
+            assert(fs.existsSync(path.join(ROOT, ...rel.split('/'))), 'mgu-repo.json shared path missing: ' + rel);
         });
 
-        const appSpec = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'app.json'), 'utf8'));
-        Object.values(appSpec.vendorFiles || {}).forEach((rel) => {
-            assert(Object.prototype.hasOwnProperty.call(lockedVendorFiles, rel),
-                'app.json vendorFile missing from vendor/deps.lock.json: ' + rel);
-        });
-
-        const pkgLock = JSON.parse(fs.readFileSync(path.join(ROOT, 'package-lock.json'), 'utf8'));
-        Object.values(appSpec.npmFiles || {}).forEach((relMod) => {
-            const parts = relMod.split('/');
-            const pkgName = parts[0].startsWith('@') ? parts[0] + '/' + parts[1] : parts[0];
-            const inner = parts.slice(parts[0].startsWith('@') ? 2 : 1).join('/');
-            const lEntry = lock.npm && lock.npm[pkgName];
-            const pEntry = pkgLock.packages && pkgLock.packages['node_modules/' + pkgName];
-            assert(lEntry && pEntry, 'missing npm lock entry for ' + pkgName);
-            assert.strictEqual(lEntry.version, pEntry.version);
-            assert.strictEqual(lEntry.tarball, pEntry.resolved);
-            assert.strictEqual(lEntry.integrity, pEntry.integrity);
-            const absNpm = path.join(ROOT, 'node_modules', ...pkgName.split('/'), ...inner.split('/'));
-            assert.strictEqual(sha256(absNpm), lEntry.files[inner],
-                'vendor/deps.lock.json npm file hash mismatch for ' + relMod);
-        });
-
-        // 2b. upstream.json provenance hashes must match all vendored files on disk
+        // 2. upstream.json provenance hashes must match all vendored files on disk
         const upstreamManifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'upstream.json'), 'utf8'));
         assert.strictEqual(upstreamManifest.schema, 1);
         assert(Array.isArray(upstreamManifest.vendored) && upstreamManifest.vendored.length >= 10);
@@ -4475,15 +4438,52 @@ function inBox(x, y, box) {
                 'upstream.json sha256 mismatch for ' + ent.localPath + ' — update via scripts/upstream.py');
         });
 
-        // 3. Node 8.16.2 compatibility guard across packaged kit/*.js, lib/**/*.js, oapgen, and extract_sdk.js
-        const node8Files = [];
-        const kitStage = path.join(ROOT, 'dist', 'cluster_metrics', 'source', 'javascript', 'kit');
-        if (fs.existsSync(kitStage)) {
-            assert(!fs.existsSync(path.join(kitStage, 'locales')), 'external English build must not bundle raw kit/locales catalogs');
-            fs.readdirSync(kitStage).filter((f) => f.endsWith('.js')).forEach((f) => {
-                node8Files.push(['kit/' + f, path.join(kitStage, f)]);
+        // 2b. Verify truly isolated offline MGU Store on-unit build (copy ONLY app + build script + shared paths)
+        const isoDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-mgu-offline-'));
+        const copyTree = (srcPath, dstPath) => {
+            const st = fs.statSync(srcPath);
+            if (st.isDirectory()) {
+                fs.mkdirSync(dstPath, { recursive: true });
+                fs.readdirSync(srcPath).forEach((entry) => {
+                    copyTree(path.join(srcPath, entry), path.join(dstPath, entry));
+                });
+            } else {
+                fs.mkdirSync(path.dirname(dstPath), { recursive: true });
+                fs.copyFileSync(srcPath, dstPath);
+            }
+        };
+        try {
+            copyTree(APP_DIR, path.join(isoDir, 'apps', 'cluster_metrics'));
+            copyTree(path.join(ROOT, buildCfg.python), path.join(isoDir, buildCfg.python));
+            buildCfg.shared.forEach((rel) => copyTree(path.join(ROOT, ...rel.split('/')), path.join(isoDir, ...rel.split('/'))));
+            cp.execFileSync('python3', [buildCfg.python, '--omit-sdk', 'cluster_metrics'], {
+                cwd: isoDir,
+                env: Object.assign({}, process.env, { MGU_OUT: '1' }),
+                stdio: ['ignore', 'pipe', 'pipe'],
             });
+            const ver = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'app.json'), 'utf8')).version;
+            const isoTgz = path.join(isoDir, 'dist', 'cluster_metrics@' + ver + '.tgz');
+            assert(fs.existsSync(isoTgz), 'isolated offline MGU Store build must emit .tgz');
+            assert(!fs.existsSync(path.join(isoDir, 'dist', 'cluster_metrics')), 'MGU_OUT build must clean staging tree');
+        } finally {
+            const rmTree = (p) => {
+                if (!fs.existsSync(p)) return;
+                if (fs.statSync(p).isDirectory()) {
+                    fs.readdirSync(p).forEach((e) => rmTree(path.join(p, e)));
+                    fs.rmdirSync(p);
+                } else {
+                    fs.unlinkSync(p);
+                }
+            };
+            rmTree(isoDir);
         }
+
+        // 3. Node 8.16.2 compatibility guard across lib/**/*.js, scripts/oapgen/gen.js, and staged package JS
+        const builtJsDir = path.join(ROOT, 'dist', 'cluster_metrics', 'source', 'javascript');
+        if (fs.existsSync(builtJsDir)) {
+            assert(!fs.existsSync(path.join(builtJsDir, 'kit')), 'built package must not bundle dead kit/ directory');
+        }
+        const node8Files = [];
         const collectJs = (dir, prefix) => {
             if (!fs.existsSync(dir)) return;
             fs.readdirSync(dir).forEach((entry) => {
@@ -4495,7 +4495,6 @@ function inBox(x, y, box) {
         };
         collectJs(path.join(APP_DIR, 'lib'), 'lib/');
         node8Files.push(['scripts/oapgen/gen.js', path.join(ROOT, 'scripts', 'oapgen', 'gen.js')]);
-        node8Files.push(['extract_sdk.js', path.join(VENDOR, 'kit', 'tools', 'extract_sdk.js')]);
         node8Files.forEach((pair) => {
             const label = pair[0], fp = pair[1];
             const src = fs.readFileSync(fp, 'utf8');
@@ -5071,7 +5070,7 @@ function inBox(x, y, box) {
                 'legacy JSON without WING_HANDLE_BOTTOM_Y must auto-split pan-handle underside');
             imgMod.resetWingGeometry();
 
-            // 2. End-to-end BACKDROP_CAL RHMI screen inside hu-stub.js
+            // 2. End-to-end BACKDROP_CAL RHMI screen inside hu_mock.js
             const builtRoot = path.join(ROOT, 'dist', 'cluster_metrics');
             Object.keys(require.cache).forEach((k) => {
                 if (k.indexOf(builtRoot) === 0) delete require.cache[k];
@@ -5840,7 +5839,7 @@ function inBox(x, y, box) {
         );
     });
 
-    await test('End-to-end hu-stub.js language auto-detection (SPANISCH__US / HMIContext2), live switcher, StringBundle & DIAG_LANG', async () => {
+    await test('End-to-end hu_mock.js language auto-detection (SPANISCH__US / HMIContext2), live switcher, StringBundle & DIAG_LANG', async () => {
         const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-i18n-e2e-'));
         const dataDir = path.join(tmpDir, 'data');
         fs.mkdirSync(dataDir);
