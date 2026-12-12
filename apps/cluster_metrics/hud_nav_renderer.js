@@ -11,7 +11,7 @@
  * Strict Node 8.16.2 (ES2017) & ASCII-only font glyphs.
  */
 
-const { withAlpha } = require('./kit/canvas');
+const { withAlpha } = require('./lib/canvas');
 const { tr } = require('./i18n');
 const {
     drawArrow,

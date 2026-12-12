@@ -26,8 +26,8 @@
 const fs = require('fs');
 const path = require('path');
 const { ClusterRender, DEFAULT_PATH } = require('./lib/upstream/cluster_render_client');
-const { Canvas } = require('./kit/canvas');
-const fontsMod = require('./kit/fonts');
+const { Canvas } = require('./lib/canvas');
+const fontsMod = require('./lib/fonts');
 const { installStockBmwFonts, getFontSource } = require('./bmw_font');
 const {
     formatTemp, formatSpeed, formatEvEff, formatFuelEff, formatPress, formatPowerKw,

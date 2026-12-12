@@ -573,6 +573,26 @@ def inject_spanish_rhmi_bundles(root, app_ids):
             shutil.copytree(src_lib, dst_lib)
             updated_any = True
 
+        # Ship minified locales/*.json directly for lazy on-demand loading (drop locales.pack)
+        src_locales = os.path.join(root, 'apps', app_id, 'locales')
+        dst_locales = os.path.join(src_dir, 'javascript', 'locales')
+        locales_pack = os.path.join(src_dir, 'javascript', 'locales.pack')
+        if os.path.isfile(locales_pack):
+            os.remove(locales_pack)
+            updated_any = True
+        if os.path.isdir(src_locales):
+            if os.path.isdir(dst_locales):
+                shutil.rmtree(dst_locales)
+            os.makedirs(dst_locales, exist_ok=True)
+            for fn in sorted(os.listdir(src_locales)):
+                if not fn.endswith('.json'):
+                    continue
+                with open(os.path.join(src_locales, fn), 'r', encoding='utf-8') as f:
+                    obj = json.load(f)
+                with open(os.path.join(dst_locales, fn), 'w', encoding='utf-8', newline='\n') as f:
+                    json.dump(obj, f, ensure_ascii=False, separators=(',', ':'))
+            updated_any = True
+
         es_cat = {}
         if os.path.isfile(locales_es_path):
             with open(locales_es_path, 'r', encoding='utf-8') as f:

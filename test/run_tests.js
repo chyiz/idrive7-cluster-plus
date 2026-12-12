@@ -16,18 +16,6 @@ const zlib = require('zlib');
 const ROOT = path.resolve(__dirname, '..');
 const APP_DIR = path.join(ROOT, 'apps', 'cluster_metrics');
 const VENDOR = path.join(ROOT, 'vendor', 'cauliflowermossgrape-idrive7-apps');
-const KIT_RT = path.join(VENDOR, 'kit', 'runtime');
-// Map ./kit/* and ../kit/* during transition just as kit/tools/build.py packages them
-const origLoad = Module._load;
-Module._load = function (req, parent, isMain) {
-    if (req.startsWith('./kit/')) {
-        return origLoad.call(this, path.join(KIT_RT, req.slice(6)), parent, isMain);
-    }
-    if (req.startsWith('../kit/')) {
-        return origLoad.call(this, path.join(KIT_RT, req.slice(7)), parent, isMain);
-    }
-    return origLoad.call(this, req, parent, isMain);
-};
 
 const visible = require(path.join(ROOT, 'shared', 'visible'));
 const unitsMod = require(path.join(APP_DIR, 'units'));
@@ -51,9 +39,9 @@ const {
 } = require(path.join(APP_DIR, 'hud_nav_renderer'));
 const { MediaTracker, parseHmiPlayerMetadata, paginateTitle } = require(path.join(APP_DIR, 'media_tracker'));
 const { decodeCoverThumb, buildStockBackdrop } = require(path.join(APP_DIR, 'image_decode'));
-const { Canvas } = require(path.join(KIT_RT, 'canvas'));
+const { Canvas } = require(path.join(APP_DIR, 'lib', 'canvas'));
 const { check: diagCheck } = require(path.join(APP_DIR, 'lib', 'upstream', 'readonly-diag'));
-const { headUnit } = require(path.join(VENDOR, 'kit', 'tools', 'hu-stub.js'));
+const { headUnit } = require(path.join(ROOT, 'test', 'hu_mock.js'));
 
 let passed = 0;
 async function test(name, fn) {
@@ -2275,7 +2263,7 @@ function inBox(x, y, box) {
         const { decodeDescription } = require(path.join(APP_DIR, 'nav_tracker'));
         const { drawHudRoadBanner, ROAD_W, ROAD_H } = require(path.join(APP_DIR, 'hud_nav_renderer'));
         const { buildStockBackdrop } = require(path.join(APP_DIR, 'image_decode'));
-        const { Canvas } = require('./kit/canvas');
+        const { Canvas } = require(path.join(APP_DIR, 'lib', 'canvas'));
 
         // A. Text extraction: Exit + US-101
         const d1 = decodeDescription({ description: { elements: [{ text: 'Exit 399A US-101 N Bayshore Fwy' }] } }, true);
@@ -2369,7 +2357,7 @@ function inBox(x, y, box) {
     await test('v0.8.6: Two-level stacked HUD lane guidance (rows[0]+rows[1]), dtd ordering & promotion animation', () => {
         const { NavTracker, decodeLanes } = require(path.join(APP_DIR, 'nav_tracker'));
         const { drawHudNav, hudNavKey, NW, NH } = require(path.join(APP_DIR, 'hud_nav_renderer'));
-        const { Canvas } = require('./kit/canvas');
+        const { Canvas } = require(path.join(APP_DIR, 'lib', 'canvas'));
 
         const rowImmediate = {
             uid: '10',
@@ -2652,7 +2640,7 @@ function inBox(x, y, box) {
         assert.strictEqual(cleanMediaText('밤편지 - 아이유'), '밤편지 - 아이유', 'cleanMediaText must preserve NFC Korean Hangul');
         assert.strictEqual(cleanMediaText('Caf\u00E9 R\u00E9sum\u00E9'), 'Cafe Resume', 'cleanMediaText must still fold Latin accents');
 
-        const fontsMod = require('./kit/fonts');
+        const fontsMod = require(path.join(APP_DIR, 'lib', 'fonts'));
         const { getFontStatus } = require(path.join(APP_DIR, 'bmw_font'));
         const fSt = getFontStatus();
         assert(fSt.source === 'bmw_stock_ttf' || fSt.source === 'bundled_vector_sans',
@@ -3036,7 +3024,7 @@ function inBox(x, y, box) {
 
         // 5. Bold, full-height HUD lane guidance arrows (turning height matches straight; straight stem >= 7px wide)
         const { drawHudNav, NW, NH } = require(path.join(APP_DIR, 'hud_nav_renderer'));
-        const { Canvas } = require('./kit/canvas');
+        const { Canvas } = require(path.join(APP_DIR, 'lib', 'canvas'));
         const laneCv = new Canvas(NW, NH);
         drawHudNav(laneCv, {
             kind: 'turn', dir: 'RIGHT', dist: '500', unit: 'ft', road: '',
@@ -4306,7 +4294,7 @@ function inBox(x, y, box) {
     /* 34. Drive-Mode-Matched Frameless Performance Widget (ZF 8HP EV/ICE Gearbox + G-Force + Limiters) */
     await test('Drive-mode-matched frameless Performance widget (Sport/Eco/Comfort palettes, EV/ICE gearbox & clearance)', () => {
         const { OverlayRenderer, performanceDrivePalette } = require(path.join(APP_DIR, 'overlay_renderer'));
-        const { Canvas } = require(path.join(KIT_RT, 'canvas'));
+        const { Canvas } = require(path.join(APP_DIR, 'lib', 'canvas'));
 
         // 1. Verify drive-mode palettes match BMW cluster themes & preserve neutral nominal thermal bars in Sport
         const pSport = performanceDrivePalette('sport', false, false);
@@ -5437,7 +5425,7 @@ function inBox(x, y, box) {
         assert(redRear >= 25, 'rear tail must show distinct red taillight cues (got ' + redRear + ')');
 
         const { OverlayRenderer: HealthRenderer, RIGHT_WIDGET_BASE: RW_BASE } = require(path.join(APP_DIR, 'overlay_renderer'));
-        const { Canvas: HealthCanvas } = require(path.join(KIT_RT, 'canvas'));
+        const { Canvas: HealthCanvas } = require(path.join(APP_DIR, 'lib', 'canvas'));
         const r = new HealthRenderer({ log: () => {} });
         const cv = new HealthCanvas(RW_BASE.w, RW_BASE.h);
         const checkBounds = (label) => {
@@ -5517,7 +5505,7 @@ function inBox(x, y, box) {
             hasSpecialLaneBadge,
             hudNavKey,
         } = require(path.join(APP_DIR, 'hud_nav_renderer'));
-        const { Canvas: LaneCanvas } = require(path.join(KIT_RT, 'canvas'));
+        const { Canvas: LaneCanvas } = require(path.join(APP_DIR, 'lib', 'canvas'));
 
         const BADGES = ['HOV', 'BUS', 'BIKE', 'SCOOTER', 'TOLL_ETC', 'TOLL_CASH', 'TOLL_ETC_CASH'];
         BADGES.forEach((b) => assert.strictEqual(hasSpecialLaneBadge(b), true, b + ' must be recognized as special lane badge'));
@@ -5761,12 +5749,13 @@ function inBox(x, y, box) {
         const dMx = i18n.formatDiagLanguage(Object.assign({ source: 'HMIContext' }, spMx), 'auto', 'es');
         assert(dMx.detail.includes('SPANISCH__US -> es-MX') && dMx.detail.includes('HMIContext'));
 
-        // Built locales.pack loads cleanly via kit/pack & matches source locales/es.json
-        const packMod = require(path.join(KIT_RT, 'pack'));
+        // Built locales/es.json loads directly & matches source locales/es.json (no locales.pack / kit/pack needed)
         const builtJsDir = path.join(ROOT, 'dist', 'cluster_metrics', 'source', 'javascript');
-        assert(fs.existsSync(path.join(builtJsDir, 'locales.pack')), 'built javascript/locales.pack must exist');
-        const packedEs = packMod.open(path.join(builtJsDir, 'locales')).json('es.json');
-        assert.deepStrictEqual(packedEs, esCat, 'locales.pack es.json must equal apps/cluster_metrics/locales/es.json');
+        const builtEsPath = path.join(builtJsDir, 'locales', 'es.json');
+        assert(fs.existsSync(builtEsPath), 'built javascript/locales/es.json must exist');
+        assert(!fs.existsSync(path.join(builtJsDir, 'locales.pack')), 'built package must not ship redundant locales.pack');
+        const packedEs = JSON.parse(fs.readFileSync(builtEsPath, 'utf8'));
+        assert.deepStrictEqual(packedEs, esCat, 'built locales/es.json must equal apps/cluster_metrics/locales/es.json');
 
         // Bundled latin_auto.pack TTF supports every Spanish diacritic/punctuation natively (zero new fonts added)
         const packBuf = fs.readFileSync(path.join(APP_DIR, 'latin_auto.pack'));
@@ -5843,7 +5832,8 @@ function inBox(x, y, box) {
         assert(extractedBytes < 20 * 1024 * 1024, 'Uncompressed .tgz footprint must stay well below 20 MB: ' + extractedBytes);
         assert(entries['package/rhmiData/variantGroups/Common/texts/es_ES.json'], '.tgz must contain es_ES.json');
         assert(entries['package/rhmiData/variantGroups/Common/texts/es_MX.json'], '.tgz must contain es_MX.json');
-        assert(entries['package/javascript/locales.pack'], '.tgz must contain locales.pack');
+        assert(entries['package/javascript/locales/es.json'], '.tgz must contain javascript/locales/es.json');
+        assert(!entries['package/javascript/locales.pack'], '.tgz must not contain redundant locales.pack');
         assert.deepStrictEqual(
             JSON.parse(entries['package/rhmiData/variantGroups/Common/texts/es_MX.json'].toString('utf8')),
             esMxStrings
@@ -6222,7 +6212,7 @@ function inBox(x, y, box) {
 
         // Paused state in media widget must render neutral silver (zero orange/amber pixels in label & progress bar)
         const { OverlayRenderer: PausedMediaRenderer, RIGHT_WIDGET_BASE: PM_BASE } = require(path.join(APP_DIR, 'overlay_renderer'));
-        const { Canvas: PMCanvas } = require(path.join(KIT_RT, 'canvas'));
+        const { Canvas: PMCanvas } = require(path.join(APP_DIR, 'lib', 'canvas'));
         const pmr = new PausedMediaRenderer({ log: () => {} });
         const pmCv = new PMCanvas(PM_BASE.w, PM_BASE.h);
         pmr._paintRightMedia(pmCv, {
@@ -6390,6 +6380,69 @@ function inBox(x, y, box) {
             'currentTrafficSituation alert without per-event delay must fall back to nextDestinationInfo.delayTime');
         assert.strictEqual(measureHudTrafficPillHeight(snapEnriched.activeAlert), 54,
             'enriched currentTrafficSituation alert must render 54px segmented progress pill');
+    });
+
+    /* 49. Standalone lib/ runtime, HmiText, carclock, SafeBoot & zero kit/* app imports */
+    await test('Owned lib/ runtime (Settings, HmiText, carclock, SafeBoot) works cleanly with zero ./kit/* app imports', async () => {
+        const appFiles = fs.readdirSync(APP_DIR).filter((f) => f.endsWith('.js'));
+        appFiles.forEach((f) => {
+            const code = fs.readFileSync(path.join(APP_DIR, f), 'utf8');
+            assert(!/require\(['"]\.\/kit\//.test(code), f + ' must not require ./kit/*');
+        });
+
+        const { HmiText, SLOT_COUNT } = require(path.join(APP_DIR, 'lib', 'hmi_text'));
+        assert.strictEqual(SLOT_COUNT, 128);
+        const written = [];
+        const bundleStrings = {};
+        const fakeComp = {
+            getStringBundle: () => ({ setStrings: (s) => { Object.assign(bundleStrings, s); return Promise.resolve(); } }),
+            setValue: (a, b, c, d) => { written.push([a, b, c, d]); return Promise.resolve(); },
+        };
+        const ht = new HmiText();
+        await ht.set(fakeComp, 'ROW1', 0, 'Text', 'Plain ASCII');
+        await ht.set(fakeComp, 'ROW2', 0, 'Text', 'Español 中文');
+        await ht.set(fakeComp, 'DD1', null, 'HeaderText', 'Idioma');
+        assert.deepStrictEqual(written[0], [0, 'Text', 'Plain ASCII', 'Text']);
+        assert.strictEqual(written[1][3], 'StringId');
+        assert.strictEqual(bundleStrings[written[1][2]], 'Español 中文');
+        assert.deepStrictEqual(written[2], ['HeaderText', 'Idioma', 'Text', undefined]);
+
+        const carclock = require(path.join(APP_DIR, 'lib', 'carclock'));
+        assert.strictEqual(carclock.tzOf(-480), 'CAR8');
+        assert.strictEqual(carclock.tzOf(120), 'CAR-2');
+        assert.strictEqual(carclock.tzOf(330), 'CAR-5:30');
+        const utcNoon = Date.UTC(2026, 5, 1, 12, 0, 0);
+        assert.strictEqual(carclock.offsetOf({ statusDisplayClockTimeDate: 1, displayHour: 5, displayMinute: 0, displaySecond: 0 }, utcNoon), -420);
+        assert.strictEqual(carclock.offsetOf({ statusDisplayClockTimeDate: 15, displayHour: 5, displayMinute: 0 }, utcNoon), null);
+
+        const { SafeBoot } = require(path.join(APP_DIR, 'lib', 'safeboot'));
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-lib-rt-'));
+        try {
+            const sb = new SafeBoot(tmpDir);
+            assert.strictEqual(sb.begin().safe, false);
+            sb.fail(new Error('boom 1'));
+            assert.strictEqual(sb.begin().safe, false);
+            sb.fail(new Error('boom 2'));
+            assert.strictEqual(sb.begin().safe, true);
+            sb.retry();
+            assert.strictEqual(sb.ok(), true);
+            assert.strictEqual(sb.begin().safe, false);
+            sb.stopped();
+            assert.strictEqual(sb.begin().fails, 0);
+
+            const { Settings } = require(path.join(APP_DIR, 'lib', 'runtime'));
+            const st = new Settings([
+                { key: 'a', type: 'bool', default: true },
+                { key: 'b', type: 'choice', default: 'x', options: [['x', 'X'], ['y', 'Y']], aliases: { old: 'y' } },
+            ], tmpDir, { info: () => {}, warn: () => {}, error: () => {} });
+            assert.strictEqual(st.get('a'), true);
+            st.set('b', 'y', 'user');
+            const st2 = new Settings(st.schema, tmpDir, { info: () => {}, warn: () => {}, error: () => {} });
+            assert.strictEqual(st2.get('b'), 'y');
+        } finally {
+            fs.readdirSync(tmpDir).forEach((f) => { try { fs.unlinkSync(path.join(tmpDir, f)); } catch (e) {} });
+            try { fs.rmdirSync(tmpDir); } catch (e) {}
+        }
     });
 
     console.log('\nAll ' + passed + ' tests passed.');
