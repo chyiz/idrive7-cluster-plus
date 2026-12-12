@@ -197,9 +197,15 @@
       "current": "rs"
     },
     "de.bmw.infotainment.hmi.hmicontext.HMIContext": {
-      "_optional": "active CID HMI timezone enum fallback for charging finish time",
+      "_optional": "active CID HMI display language and timezone enum",
       "_instances": "HMI_CID",
-      "currentTimeZone": "rs"
+      "currentTimeZone": "rs",
+      "currentDisplayLanguage": "rs"
+    },
+    "de.bmw.infotainment.hmi.hmicontext2.HMIContext2": {
+      "_optional": "secondary HMI context display language enum",
+      "_instances": "1",
+      "currentDisplayLanguage": "rs"
     },
     "de.bmw.infotainment.hmi.hmimediastate.HmiMediaState": {
       "_optional": "active media title, artist, playback position, active source menu, and JPEG/PNG album art across CarPlay/Bluetooth/USB/Radio",
@@ -363,6 +369,7 @@
       "settings": [
         "enabled",
         "displayTarget",
+        "language",
         "unitSystem",
         "tempUnit",
         "evEffUnit",
@@ -647,6 +654,11 @@
         ],
         [
           "tworow",
+          "DIAG_LANG",
+          "Display Language"
+        ],
+        [
+          "tworow",
           "DIAG_RENDER",
           "Cluster & HUD Renderer"
         ],
@@ -732,6 +744,26 @@
         [
           "hud",
           "HUD only"
+        ]
+      ]
+    },
+    {
+      "key": "language",
+      "label": "Language",
+      "type": "choice",
+      "default": "auto",
+      "options": [
+        [
+          "auto",
+          "Auto (follow iDrive)"
+        ],
+        [
+          "en",
+          "English"
+        ],
+        [
+          "es",
+          "Spanish"
         ]
       ]
     },

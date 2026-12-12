@@ -12,6 +12,7 @@
  */
 
 const { withAlpha } = require('./kit/canvas');
+const { tr } = require('./i18n');
 const {
     drawArrow,
     laneWindow,
@@ -467,6 +468,18 @@ function foldAscii(s) {
     return t.replace(/\s+/g, ' ').trim();
 }
 
+function prepareHudText(s) {
+    let t = String(s || '')
+        .replace(/[\u0000-\u001f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff\x7f]/g, '')
+        .replace(/[\s\u00a0\u2000-\u200a\u202f\u205f\u3000]+/g, ' ');
+    try { t = t.normalize('NFC'); } catch (e) { /* ignore */ }
+    const lig = { '\u00df': 'ss', '\u1e9e': 'SS', '\u00e6': 'ae', '\u00c6': 'AE', '\u00f8': 'o', '\u00d8': 'O', '\u0153': 'oe', '\u0152': 'OE', '\u0142': 'l', '\u0141': 'L', '\u0111': 'd', '\u0110': 'D', '\u0131': 'i' };
+    t = t.replace(/[\u2013\u2014]/g, '-')
+        .replace(/\u2026/g, '...')
+        .replace(/[^\x20-\x7e\u00a1-\u00ff]/g, (ch) => lig[ch] || '');
+    return t.replace(/\s+/g, ' ').trim();
+}
+
 function fitAscii(cv, s, size, w, opts) {
     if (cv.textWidth(s, size, opts) <= w) return s;
     let n = s.length;
@@ -818,9 +831,9 @@ function drawRoadShield(cv, sh, x, y, h) {
 function drawHudRoadBanner(cv, m) {
     cv.clear([0, 0, 0, 0]);
     if (!m) return false;
-    const badge = m.exitBadge ? foldAscii(m.exitBadge) : '';
+    const badge = m.exitBadge ? prepareHudText(m.exitBadge) : '';
     const shields = Array.isArray(m.shields) ? m.shields.filter((s) => s && s.num).slice(0, 2) : [];
-    const road = m.road ? foldAscii(m.road) : '';
+    const road = m.road ? prepareHudText(m.road) : '';
     if (!badge && !shields.length && !road) return false;
 
     const col = [242, 245, 250, 255];
@@ -890,8 +903,8 @@ function drawHudNav(cv, m, opts) {
     const tallCoTraffic = coTrafficH >= 50;
     const medCoTraffic = isCoTraffic && coTrafficH >= 40 && coTrafficH < 50;
     const hideRoad = Boolean(o.hideRoad || coAlert);
-    const badge = !hideRoad && m.exitBadge ? foldAscii(m.exitBadge) : '';
-    const roadS = !hideRoad && m.road ? foldAscii(m.road) : '';
+    const badge = !hideRoad && m.exitBadge ? prepareHudText(m.exitBadge) : '';
+    const roadS = !hideRoad && m.road ? prepareHudText(m.road) : '';
     const roadSingleSz = nL ? 22 : 24;
     const roadWrapSz = 19;
     const badgeW = badge ? measureExitBadge(cv, badge, 17) : 0;
@@ -902,13 +915,13 @@ function drawHudNav(cv, m, opts) {
     if (coAlert) {
         const pillMaxW = cv.w - 12;
         if (isCoTraffic) {
-            const pw = measureHudTrafficPillWidth(cv, coAlert, pillMaxW);
+            const pw = measureHudTrafficPillWidth(cv, coAlert, pillMaxW, o.lang);
             const px = Math.max(6, Math.round((cv.w - pw) / 2));
-            drawHudTrafficPill(cv, coAlert, px, 2, { pulseDim: Boolean(o.pulseDim), maxW: pillMaxW, width: pw });
+            drawHudTrafficPill(cv, coAlert, px, 2, { pulseDim: Boolean(o.pulseDim), maxW: pillMaxW, width: pw, lang: o.lang });
         } else {
-            const pw = measureHudAlertPill(cv, coAlert, pillMaxW);
+            const pw = measureHudAlertPill(cv, coAlert, pillMaxW, o.lang);
             const px = Math.max(6, Math.round((cv.w - pw) / 2));
-            drawHudAlertPill(cv, coAlert, px, 2, { pulseDim: Boolean(o.pulseDim), maxW: pillMaxW });
+            drawHudAlertPill(cv, coAlert, px, 2, { pulseDim: Boolean(o.pulseDim), maxW: pillMaxW, lang: o.lang });
         }
     } else if (hasInlineHeader) {
         if (roadLines.length <= 1) {
@@ -1307,54 +1320,69 @@ function drawHudAlertIcon(cv, icon, cx, cy, r, severity) {
     cv.circle(cx, iy + 16 * s, Math.max(1.8, 3.8 * s), ALERT_INK);
 }
 
-function shortAlertLabel(alert) {
+function localizedAlertTitle(alert, lang) {
+    if (!alert) return tr(lang, 'hud.roadAlert', 'ROAD ALERT');
+    const id = String(alert.id || '');
+    if (lang === 'es' && id.indexOf('foresight:') === 0) {
+        const fKey = 'foresight.' + id.slice('foresight:'.length);
+        const fVal = tr('es', fKey, '');
+        if (fVal) return fVal;
+    }
+    const raw = prepareHudText(alert.title || '').trim();
+    return raw ? raw.toUpperCase() : tr(lang, 'hud.roadAlert', 'ROAD ALERT');
+}
+
+function shortAlertLabel(alert, langArg) {
+    const lang = langArg === 'es' ? 'es' : 'en';
     const raw = foldAscii((alert && alert.title) || '').toUpperCase().trim();
     const ic = (alert && alert.icon) || '';
-    if (/SPEED\s+CAMERA/.test(raw)) return 'CAMERA';
-    if (/AVG\s+SPEED/.test(raw)) return 'AVG SPD';
-    if (/UNEVEN/.test(raw)) return 'UNEVEN';
-    if (/SPEED\s+BUMP|BUMP/.test(raw)) return 'BUMP';
-    if (/OBJECT|DEBRIS|OBSTACLE/.test(raw)) return 'OBJECT';
-    if (/BROKEN.?DOWN|STALLED|STOPPED\s+VEH/.test(raw)) return 'VEHICLE';
-    if (/WRONG.?WAY|GHOST/.test(raw)) return 'WRONG WAY';
-    if (/ANIMAL|WILDLIFE|DEER/.test(raw)) return 'ANIMAL';
-    if (/SCHOOL/.test(raw)) return 'SCHOOL';
-    if (/RAIL/.test(raw)) return 'RAIL';
-    if (/CROSSWALK/.test(raw)) return 'CROSSWALK';
-    if (/BLACK\s+ICE|\bICE\b|ICY|FROST/.test(raw)) return 'ICE';
-    if (/SNOW|SLUSH/.test(raw)) return 'SNOW';
-    if (/SLIPPERY/.test(raw)) return 'SLIPPERY';
-    if (/FOG|MIST|VISIBILITY/.test(raw)) return 'FOG';
-    if (/FLOOD|AQUAPLAN/.test(raw)) return 'FLOOD';
-    if (/WIND|STORM|GALE/.test(raw)) return 'WIND';
-    if (/FIRE|SMOKE/.test(raw)) return 'FIRE';
-    if (/ACCIDENT|CRASH|COLLISION/.test(raw)) return 'ACCIDENT';
-    if (/ROADWORK|CONSTRUCTION/.test(raw)) return 'WORK';
-    if (/LANE\s+CLOS|ROAD\s+CLOS|BLOCKED/.test(raw)) return 'CLOSED';
-    if (/SHARP\s+LEFT/.test(raw)) return 'LEFT';
-    if (/SHARP\s+RIGHT/.test(raw)) return 'RIGHT';
-    if (/WINDING|CURVE/.test(raw)) return 'CURVE';
-    if (/TRAFFIC/.test(raw)) return 'TRAFFIC';
-    if (/HAZARD|DANGER/.test(raw)) return 'HAZARD';
-    if (/TOLL/.test(raw)) return 'TOLL';
-    if (/STOP/.test(raw)) return 'STOP';
-    if (/YIELD/.test(raw)) return 'YIELD';
+    const mapPill = (enTok) => tr(lang, 'hud.pill.' + enTok, enTok);
+    if (/SPEED\s+CAMERA/.test(raw)) return mapPill('CAMERA');
+    if (/AVG\s+SPEED/.test(raw)) return mapPill('AVG SPD');
+    if (/UNEVEN/.test(raw)) return mapPill('UNEVEN');
+    if (/SPEED\s+BUMP|BUMP/.test(raw)) return mapPill('BUMP');
+    if (/OBJECT|DEBRIS|OBSTACLE/.test(raw)) return mapPill('OBJECT');
+    if (/BROKEN.?DOWN|STALLED|STOPPED\s+VEH/.test(raw)) return mapPill('VEHICLE');
+    if (/WRONG.?WAY|GHOST/.test(raw)) return mapPill('WRONG WAY');
+    if (/ANIMAL|WILDLIFE|DEER/.test(raw)) return mapPill('ANIMAL');
+    if (/SCHOOL/.test(raw)) return mapPill('SCHOOL');
+    if (/RAIL/.test(raw)) return mapPill('RAIL');
+    if (/CROSSWALK/.test(raw)) return mapPill('CROSSWALK');
+    if (/BLACK\s+ICE|\bICE\b|ICY|FROST/.test(raw)) return mapPill('ICE');
+    if (/SNOW|SLUSH/.test(raw)) return mapPill('SNOW');
+    if (/SLIPPERY/.test(raw)) return mapPill('SLIPPERY');
+    if (/FOG|MIST|VISIBILITY/.test(raw)) return mapPill('FOG');
+    if (/FLOOD|AQUAPLAN/.test(raw)) return mapPill('FLOOD');
+    if (/WIND|STORM|GALE/.test(raw)) return mapPill('WIND');
+    if (/FIRE|SMOKE/.test(raw)) return mapPill('FIRE');
+    if (/ACCIDENT|CRASH|COLLISION/.test(raw)) return mapPill('ACCIDENT');
+    if (/ROADWORK|CONSTRUCTION/.test(raw)) return mapPill('WORK');
+    if (/LANE\s+CLOS|ROAD\s+CLOS|BLOCKED/.test(raw)) return mapPill('CLOSED');
+    if (/SHARP\s+LEFT/.test(raw)) return mapPill('LEFT');
+    if (/SHARP\s+RIGHT/.test(raw)) return mapPill('RIGHT');
+    if (/WINDING|CURVE/.test(raw)) return mapPill('CURVE');
+    if (/TRAFFIC/.test(raw)) return mapPill('TRAFFIC');
+    if (/HAZARD|DANGER/.test(raw)) return mapPill('HAZARD');
+    if (/TOLL/.test(raw)) return mapPill('TOLL');
+    if (/STOP/.test(raw)) return mapPill('STOP');
+    if (/YIELD/.test(raw)) return mapPill('YIELD');
     if (raw) {
         if (raw.length <= 9) return raw;
         const firstWord = raw.split(/\s+/)[0];
         if (firstWord && firstWord.length >= 3 && firstWord.length <= 9) return firstWord;
         return raw.slice(0, 9).trim();
     }
-    return ic ? ic.toUpperCase().slice(0, 8) : 'ALERT';
+    return ic ? ic.toUpperCase().slice(0, 8) : mapPill('ALERT');
 }
 
-function measureHudAlertPill(cv, alert, maxW) {
+function measureHudAlertPill(cv, alert, maxW, langArg) {
     if (!alert) return 0;
+    const lang = langArg === 'es' ? 'es' : 'en';
     const lim = isNum(maxW) ? maxW : 248;
-    const label = shortAlertLabel(alert);
-    const distStr = foldAscii(alert.dist || '');
-    const unitStr = foldAscii(alert.unit || '');
-    const distFull = distStr ? (unitStr ? (distStr + ' ' + unitStr) : distStr) : (alert.inside ? 'NOW' : '');
+    const label = shortAlertLabel(alert, lang);
+    const distStr = prepareHudText(alert.dist || '');
+    const unitStr = prepareHudText(alert.unit || '');
+    const distFull = distStr ? (unitStr ? (distStr + ' ' + unitStr) : distStr) : (alert.inside ? tr(lang, 'hud.now', 'NOW') : '');
     const iconSlot = 32;
     const szLbl = 17;
     const szDist = 17;
@@ -1373,6 +1401,7 @@ function measureHudAlertPill(cv, alert, maxW) {
 function drawHudAlertPill(cv, alert, x, y, opts) {
     if (!alert) return 0;
     const o = opts || {};
+    const lang = o.lang === 'es' ? 'es' : 'en';
     const pulseDim = Boolean(o.pulseDim);
     const maxW = isNum(o.maxW) ? o.maxW : 248;
     const isRed = alert.severity === 'red';
@@ -1380,10 +1409,10 @@ function drawHudAlertPill(cv, alert, x, y, opts) {
     const accent = pulseDim ? withAlpha(baseAccent, 0.62) : baseAccent;
     const white = [244, 247, 252, 255];
 
-    const label = shortAlertLabel(alert);
-    const distStr = foldAscii(alert.dist || '');
-    const unitStr = foldAscii(alert.unit || '');
-    const distFull = distStr ? (unitStr ? (distStr + ' ' + unitStr) : distStr) : (alert.inside ? 'NOW' : '');
+    const label = shortAlertLabel(alert, lang);
+    const distStr = prepareHudText(alert.dist || '');
+    const unitStr = prepareHudText(alert.unit || '');
+    const distFull = distStr ? (unitStr ? (distStr + ' ' + unitStr) : distStr) : (alert.inside ? tr(lang, 'hud.now', 'NOW') : '');
 
     const h = 32;
     const iconSlot = 32;
@@ -1445,22 +1474,22 @@ function normalizePillSegments(tr) {
 }
 
 function extractTrafficCopy(alert) {
-    const tr = (alert && alert.traffic && typeof alert.traffic === 'object') ? alert.traffic : {};
-    const lenStr = foldAscii(tr.lengthDist || '');
-    const lenUnit = foldAscii(tr.lengthUnit || '');
+    const trObj = (alert && alert.traffic && typeof alert.traffic === 'object') ? alert.traffic : {};
+    const lenStr = prepareHudText(trObj.lengthDist || '');
+    const lenUnit = prepareHudText(trObj.lengthUnit || '');
     const lenFull = lenStr ? (lenUnit ? (lenStr + ' ' + lenUnit) : lenStr) : '';
-    const distStr = foldAscii((alert && alert.dist) || '');
-    const distUnit = foldAscii((alert && alert.unit) || '');
+    const distStr = prepareHudText((alert && alert.dist) || '');
+    const distUnit = prepareHudText((alert && alert.unit) || '');
     const distFull = distStr ? (distUnit ? (distStr + ' ' + distUnit) : distStr) : '';
-    let delayRaw = foldAscii(tr.delayText || '').replace(/^\+/, '').trim();
+    let delayRaw = prepareHudText(trObj.delayText || '').replace(/^\+/, '').trim();
     if (/^\d+m$/.test(delayRaw)) delayRaw = delayRaw.slice(0, -1) + ' min';
 
-    const titleClean = foldAscii((alert && alert.title) || '').trim();
-    const genericTitle = !titleClean || /^traffic(?:\s+(?:ahead|jam|warning))?$/i.test(titleClean);
+    const titleClean = prepareHudText((alert && alert.title) || '').trim();
+    const genericTitle = !titleClean || /^traffic(?:\s+(?:ahead|jam|warning))?$/i.test(foldAscii(titleClean));
     const detailFallback = !genericTitle ? titleClean : '';
-    const segs = normalizePillSegments(tr);
+    const segs = normalizePillSegments(trObj);
 
-    return { tr, segs, lenFull, distFull, delayRaw, detailFallback };
+    return { tr: trObj, segs, lenFull, distFull, delayRaw, detailFallback };
 }
 
 function measureHudTrafficPillHeight(alert) {
@@ -1471,37 +1500,40 @@ function measureHudTrafficPillHeight(alert) {
     return 30;
 }
 
-function measureTrafficHeaderParts(cv, alert, info, withDot) {
+function measureTrafficHeaderParts(cv, alert, info, withDot, langArg) {
+    const lang = langArg === 'es' ? 'es' : 'en';
     const sz = 15;
     const dotPad = withDot ? 12 : 0;
     if (alert.inside) {
-        const w = cv.textWidth('In traffic', sz, ROPTS);
-        return { mode: 'inside', p1: 'In traffic', p2: '', w1: w, w2: 0, gap: 0, totalW: dotPad + w, dotPad };
+        const inTxt = tr(lang, 'hud.traffic.inTraffic', 'In traffic');
+        const w = cv.textWidth(inTxt, sz, ROPTS);
+        return { mode: 'inside', p1: inTxt, p2: '', w1: w, w2: 0, gap: 0, totalW: dotPad + w, dotPad };
     }
     if (info.distFull) {
-        const p1 = 'Traffic';
-        const p2 = 'in ' + info.distFull;
+        const p1 = tr(lang, 'hud.traffic.word', 'Traffic');
+        const p2 = tr(lang, 'hud.traffic.inPrefix', 'in ') + info.distFull;
         const w1 = cv.textWidth(p1, sz, ROPTS);
         const w2 = cv.textWidth(p2, sz, ROPTS);
         const gap = 5;
         return { mode: 'approach', p1, p2, w1, w2, gap, totalW: dotPad + w1 + gap + w2, dotPad };
     }
-    const p1 = 'Traffic';
-    const p2 = 'ahead';
+    const p1 = tr(lang, 'hud.traffic.word', 'Traffic');
+    const p2 = tr(lang, 'hud.traffic.aheadWord', 'ahead');
     const w1 = cv.textWidth(p1, sz, ROPTS);
     const w2 = cv.textWidth(p2, sz, ROPTS);
     const gap = 5;
     return { mode: 'ahead', p1, p2, w1, w2, gap, totalW: dotPad + w1 + gap + w2, dotPad };
 }
 
-function measureTrafficBottomParts(cv, alert, info, maxTextW) {
+function measureTrafficBottomParts(cv, alert, info, maxTextW, langArg) {
+    const lang = langArg === 'es' ? 'es' : 'en';
     const sz = 14;
     const len = info.lenFull;
     const delay = info.delayRaw;
     if (len && delay) {
         const p1 = len;
         const p2 = delay;
-        const suffix = alert.inside ? 'left' : '';
+        const suffix = alert.inside ? tr(lang, 'hud.traffic.left', 'left') : '';
         const w1 = cv.textWidth(p1, sz, ROPTS);
         const w2 = cv.textWidth(p2, sz, ROPTS);
         const wS = suffix ? cv.textWidth(suffix, sz, ROPTS) : 0;
@@ -1510,28 +1542,29 @@ function measureTrafficBottomParts(cv, alert, info, maxTextW) {
         return { kind: 'pair', p1, p2, suffix, w1, w2, wS, sepW, sGap, totalW: w1 + sepW + w2 + sGap + wS };
     }
     if (len) {
-        const txt = alert.inside ? (len + ' left') : (len + ' jam');
+        const txt = alert.inside ? tr(lang, 'hud.traffic.leftTxt', '{0} left', len) : tr(lang, 'hud.traffic.jam', '{0} jam', len);
         const fit = fitAscii(cv, txt, sz, maxTextW, ROPTS);
         return { kind: 'single', txt: fit, isTime: false, totalW: cv.textWidth(fit, sz, ROPTS) };
     }
     if (delay) {
-        const txt = alert.inside ? (delay + ' left') : delay;
+        const txt = alert.inside ? tr(lang, 'hud.traffic.leftTxt', '{0} left', delay) : delay;
         const fit = fitAscii(cv, txt, sz, maxTextW, ROPTS);
         return { kind: 'single', txt: fit, isTime: true, totalW: cv.textWidth(fit, sz, ROPTS) };
     }
-    const fallback = info.detailFallback || (alert.inside ? 'Slow traffic' : 'Congestion');
+    const fallback = info.detailFallback || (alert.inside ? tr(lang, 'hud.traffic.slow', 'Slow traffic') : tr(lang, 'hud.traffic.congestion', 'Congestion'));
     const fit = fitAscii(cv, fallback, sz, maxTextW, ROPTS);
     return { kind: 'single', txt: fit, isTime: false, totalW: cv.textWidth(fit, sz, ROPTS) };
 }
 
-function measureHudTrafficPillWidth(cv, alert, maxW) {
+function measureHudTrafficPillWidth(cv, alert, maxW, langArg) {
+    const lang = langArg === 'es' ? 'es' : 'en';
     const lim = isNum(maxW) ? Math.min(maxW, 252) : 252;
     if (!alert) return 0;
     const info = extractTrafficCopy(alert);
     if (info.segs) return lim;
-    const hdr = measureTrafficHeaderParts(cv, alert, info, true);
+    const hdr = measureTrafficHeaderParts(cv, alert, info, true, lang);
     const hasBot = measureHudTrafficPillHeight(alert) > 32;
-    const bot = hasBot ? measureTrafficBottomParts(cv, alert, info, lim - 24) : { totalW: 0 };
+    const bot = hasBot ? measureTrafficBottomParts(cv, alert, info, lim - 24, lang) : { totalW: 0 };
     const need = Math.ceil(Math.max(hdr.totalW, bot.totalW)) + 26;
     return Math.max(136, Math.min(lim, need));
 }
@@ -1586,11 +1619,12 @@ function drawTrafficBottomCentered(cv, bot, cx, baseY, subWhite, timeCol, lblCol
 function drawHudTrafficPill(cv, alert, x, y, opts) {
     if (!alert) return 0;
     const o = opts || {};
+    const lang = o.lang === 'es' ? 'es' : 'en';
     const maxW = isNum(o.maxW) ? o.maxW : 252;
     const info = extractTrafficCopy(alert);
-    const tr = info.tr;
+    const trObj = info.tr;
     const segs = info.segs;
-    const pw = isNum(o.width) ? o.width : measureHudTrafficPillWidth(cv, alert, maxW);
+    const pw = isNum(o.width) ? o.width : measureHudTrafficPillWidth(cv, alert, maxW, lang);
     const h = measureHudTrafficPillHeight(alert);
     const cx = x + pw / 2;
 
@@ -1608,24 +1642,24 @@ function drawHudTrafficPill(cv, alert, x, y, opts) {
 
     // Mode B: Snug centered text-only neutral pill when BMW did NOT provide per-section flow data
     if (!segs) {
-        const sevKey = (tr.severityLevel && TRAFFIC_SEG_COLORS[tr.severityLevel])
-            ? tr.severityLevel
+        const sevKey = (trObj.severityLevel && TRAFFIC_SEG_COLORS[trObj.severityLevel])
+            ? trObj.severityLevel
             : (alert.severity === 'red' ? 'red' : 'orange');
         const dotCol = TRAFFIC_SEG_COLORS[sevKey] || TRAFFIC_SEG_COLORS.orange;
         const singleRow = h <= 32;
         const topBaseY = singleRow ? (y + 20) : (y + 17);
-        const hdr = measureTrafficHeaderParts(cv, alert, info, true);
+        const hdr = measureTrafficHeaderParts(cv, alert, info, true, lang);
         drawTrafficHeaderCentered(cv, hdr, cx, topBaseY, lblCol, white, dotCol);
 
         if (!singleRow) {
-            const bot = measureTrafficBottomParts(cv, alert, info, pw - padX * 2);
+            const bot = measureTrafficBottomParts(cv, alert, info, pw - padX * 2, lang);
             drawTrafficBottomCentered(cv, bot, cx, y + 36, subWhite, timeCol, lblCol);
         }
         return pw;
     }
 
     // Mode A (252x54): Real per-section flow data -> continuous, length-proportional Waze-style ribbon
-    const hdr = measureTrafficHeaderParts(cv, alert, info, false);
+    const hdr = measureTrafficHeaderParts(cv, alert, info, false, lang);
     drawTrafficHeaderCentered(cv, hdr, cx, y + 17, lblCol, white, null);
 
     const barX = x + padX;
@@ -1664,7 +1698,7 @@ function drawHudTrafficPill(cv, alert, x, y, opts) {
     let greenW = 0;
     if (hasAdvanceDist) {
         const dM = isNum(alert.metres) && alert.metres > 0 ? alert.metres : 400;
-        const lM = isNum(tr.lengthM) && tr.lengthM > 0 ? tr.lengthM : 1600;
+        const lM = isNum(trObj.lengthM) && trObj.lengthM > 0 ? trObj.lengthM : 1600;
         const rawFrac = dM / (dM + lM);
         const greenFrac = Math.max(0.16, Math.min(0.36, rawFrac));
         greenW = Math.round(innerW * greenFrac);
@@ -1673,7 +1707,7 @@ function drawHudTrafficPill(cv, alert, x, y, opts) {
 
     const jamX = innerX + greenW;
     const jamW = Math.max(24, innerEnd - jamX);
-    const prog = alert.inside && isNum(tr.progressFrac) ? Math.max(0.05, Math.min(0.95, tr.progressFrac)) : 0;
+    const prog = alert.inside && isNum(trObj.progressFrac) ? Math.max(0.05, Math.min(0.95, trObj.progressFrac)) : 0;
     const markerX = alert.inside ? (jamX + Math.round(jamW * prog)) : (innerX + 2);
 
     let totalWeight = 0;
@@ -1703,7 +1737,7 @@ function drawHudTrafficPill(cv, alert, x, y, opts) {
     cv.circle(markerX, cy, 1.8, hasAdvanceDist ? TRAFFIC_SEG_COLORS.green : ACCENT_BLUE);
 
     // Combined bottom row (y + 48): "1.8 mi • 7 min" approaching, "1.1 mi • 5 min left" inside
-    const bot = measureTrafficBottomParts(cv, alert, info, barW);
+    const bot = measureTrafficBottomParts(cv, alert, info, barW, lang);
     drawTrafficBottomCentered(cv, bot, cx, y + 48, subWhite, timeCol, lblCol);
     return pw;
 }
@@ -1716,15 +1750,16 @@ function drawHudAlertStandalonePill(cv, alert, opts) {
     cv.clear([0, 0, 0, 0]);
     if (!alert) return false;
     const o = opts || {};
+    const lang = o.lang === 'es' ? 'es' : 'en';
     const pillMaxW = cv.w - 12;
     if (alert.icon === 'traffic') {
-        const pw = measureHudTrafficPillWidth(cv, alert, pillMaxW);
+        const pw = measureHudTrafficPillWidth(cv, alert, pillMaxW, lang);
         const px = Math.max(6, Math.round((cv.w - pw) / 2));
-        drawHudTrafficPill(cv, alert, px, 2, { pulseDim: Boolean(o.pulseDim), maxW: pillMaxW, width: pw });
+        drawHudTrafficPill(cv, alert, px, 2, { pulseDim: Boolean(o.pulseDim), maxW: pillMaxW, width: pw, lang });
     } else {
-        const pw = measureHudAlertPill(cv, alert, pillMaxW);
+        const pw = measureHudAlertPill(cv, alert, pillMaxW, lang);
         const px = Math.max(6, Math.round((cv.w - pw) / 2));
-        drawHudAlertPill(cv, alert, px, 2, { pulseDim: Boolean(o.pulseDim), maxW: pillMaxW });
+        drawHudAlertPill(cv, alert, px, 2, { pulseDim: Boolean(o.pulseDim), maxW: pillMaxW, lang });
     }
     return true;
 }
@@ -1737,6 +1772,7 @@ function drawHudAlertCard(cv, alert, opts) {
     cv.clear([0, 0, 0, 0]);
     if (!alert) return false;
     const o = opts || {};
+    const lang = o.lang === 'es' ? 'es' : 'en';
     const pulseDim = Boolean(o.pulseDim);
     const midX = Math.round(cv.w / 2);
     const isRed = alert.severity === 'red';
@@ -1744,10 +1780,10 @@ function drawHudAlertCard(cv, alert, opts) {
     const col = pulseDim ? withAlpha(baseCol, 0.50) : baseCol;
     const white = pulseDim ? [190, 198, 210, 235] : [242, 245, 250, 255];
 
-    const title = foldAscii(alert.title || 'ROAD ALERT').toUpperCase();
-    const sub = foldAscii(alert.subtitle || '');
-    const distStr = foldAscii(alert.dist || '');
-    const unitStr = foldAscii(alert.unit || '');
+    const title = localizedAlertTitle(alert, lang);
+    const sub = prepareHudText(alert.subtitle || '');
+    const distStr = prepareHudText(alert.dist || '');
+    const unitStr = prepareHudText(alert.unit || '');
     const hasDist = Boolean(distStr);
 
     // Borderless hero vector warning sign (pulses smoothly during initial flash, zero outer box)
@@ -1787,9 +1823,9 @@ function drawHudAlertCard(cv, alert, opts) {
         const drawnW = textOutline(cv, dFit, dx, distY, dSz, white, DOPTS);
         if (unitStr) textOutline(cv, unitStr, dx + drawnW + 7, distY - 2, uSz, SOFT_BLUE, UOPTS);
     } else if (alert.inside) {
-        textOutline(cv, 'IN ZONE', midX, distY - 4, 24, col, COPTS);
+        textOutline(cv, tr(lang, 'hud.inZone', 'IN ZONE'), midX, distY - 4, 24, col, COPTS);
     } else {
-        textOutline(cv, 'AHEAD', midX, distY - 4, 24, SOFT_BLUE, COPTS);
+        textOutline(cv, tr(lang, 'hud.ahead', 'AHEAD'), midX, distY - 4, 24, SOFT_BLUE, COPTS);
     }
     return true;
 }
@@ -1802,17 +1838,18 @@ function drawHudAlertBanner(cv, alert, opts) {
     cv.clear([0, 0, 0, 0]);
     if (!alert) return false;
     const o = opts || {};
+    const lang = o.lang === 'es' ? 'es' : 'en';
     const pulseDim = Boolean(o.pulseDim);
     const isRed = alert.severity === 'red';
     const baseCol = isRed ? ALERT_RED : ALERT_AMBER;
     const col = pulseDim ? withAlpha(baseCol, 0.58) : baseCol;
     const white = [242, 245, 250, 255];
 
-    const title = foldAscii(alert.title || 'ROAD ALERT').toUpperCase();
-    const sub = foldAscii(alert.subtitle || '');
-    const distStr = foldAscii(alert.dist || '');
-    const unitStr = foldAscii(alert.unit || '');
-    const distFull = distStr ? (unitStr ? (distStr + ' ' + unitStr) : distStr) : (alert.inside ? 'IN ZONE' : '');
+    const title = localizedAlertTitle(alert, lang);
+    const sub = prepareHudText(alert.subtitle || '');
+    const distStr = prepareHudText(alert.dist || '');
+    const unitStr = prepareHudText(alert.unit || '');
+    const distFull = distStr ? (unitStr ? (distStr + ' ' + unitStr) : distStr) : (alert.inside ? tr(lang, 'hud.inZone', 'IN ZONE') : '');
 
     // Compact warning icon on the left
     const iconX = 24;
@@ -1886,6 +1923,7 @@ module.exports = {
     hudNavKey,
     hudAlertKey,
     foldAscii,
+    prepareHudText,
     shapeOf,
     roundaboutGeom,
 };
