@@ -1,0 +1,151 @@
+{
+  "schema": 1,
+  "sources": {
+    "idrive7-apps": {
+      "repo": "cauliflowermossgrape/idrive7-apps",
+      "branch": "main",
+      "lastReviewedCommit": "aea1a9a1365811e80caa5298071a274818948999"
+    },
+    "jpeg-js": {
+      "repo": "jpeg-js/jpeg-js",
+      "branch": "master",
+      "lastReviewedCommit": "v0.4.4"
+    }
+  },
+  "vendored": [
+    {
+      "source": "idrive7-apps",
+      "upstreamPath": "kit/runtime/readonly-diag.js",
+      "localPath": "apps/cluster_metrics/lib/upstream/readonly-diag.js",
+      "commit": "aea1a9a1365811e80caa5298071a274818948999",
+      "upstreamSha256": "14aae159c355070a855fd2604d474da3a5db3ea879104e853732ec18082512d1",
+      "sha256": "14aae159c355070a855fd2604d474da3a5db3ea879104e853732ec18082512d1",
+      "license": "MIT"
+    },
+    {
+      "source": "idrive7-apps",
+      "upstreamPath": "kit/runtime/dids.js",
+      "localPath": "apps/cluster_metrics/lib/upstream/dids.js",
+      "commit": "aea1a9a1365811e80caa5298071a274818948999",
+      "upstreamSha256": "67cf03af1e81caf77e623096809575185974fb3b805607977ab7a70990738f79",
+      "sha256": "67cf03af1e81caf77e623096809575185974fb3b805607977ab7a70990738f79",
+      "license": "MIT"
+    },
+    {
+      "source": "idrive7-apps",
+      "upstreamPath": "kit/runtime/diag.js",
+      "localPath": "apps/cluster_metrics/lib/upstream/diag.js",
+      "commit": "aea1a9a1365811e80caa5298071a274818948999",
+      "upstreamSha256": "3883105d87c95e3423259ef43ae5edf18fc0f8ee3d9fa5084c50cefe3300ce23",
+      "sha256": "3883105d87c95e3423259ef43ae5edf18fc0f8ee3d9fa5084c50cefe3300ce23",
+      "license": "MIT"
+    },
+    {
+      "source": "idrive7-apps",
+      "upstreamPath": "kit/runtime/condition.js",
+      "localPath": "apps/cluster_metrics/lib/upstream/condition.js",
+      "commit": "aea1a9a1365811e80caa5298071a274818948999",
+      "upstreamSha256": "31ffcedf75c37cfcad84fe8f6c3e3383fa999f62b109f4f986574cbe852b3a5d",
+      "sha256": "31ffcedf75c37cfcad84fe8f6c3e3383fa999f62b109f4f986574cbe852b3a5d",
+      "license": "MIT"
+    },
+    {
+      "source": "idrive7-apps",
+      "upstreamPath": "apps/redline/cluster_render_client.js",
+      "localPath": "apps/cluster_metrics/lib/upstream/cluster_render_client.js",
+      "commit": "aea1a9a1365811e80caa5298071a274818948999",
+      "upstreamSha256": "ae2fa272377ac4b3647a40339b2a1f48576ab7e1648cbde855a13bcc0d9ada1c",
+      "sha256": "ae2fa272377ac4b3647a40339b2a1f48576ab7e1648cbde855a13bcc0d9ada1c",
+      "license": "MPL-2.0"
+    },
+    {
+      "source": "idrive7-apps",
+      "upstreamPath": "apps/redline/nav.js",
+      "localPath": "apps/cluster_metrics/lib/upstream/redline_nav.js",
+      "commit": "aea1a9a1365811e80caa5298071a274818948999",
+      "upstreamSha256": "1982c27307900b90857d157edeb61c5b78b6e61fa7d19898905e3749edcf8a45",
+      "sha256": "1982c27307900b90857d157edeb61c5b78b6e61fa7d19898905e3749edcf8a45",
+      "license": "MIT"
+    },
+    {
+      "source": "idrive7-apps",
+      "upstreamPath": "apps/redline/hud-nav.js",
+      "localPath": "apps/cluster_metrics/lib/upstream/redline_hud_nav.js",
+      "commit": "aea1a9a1365811e80caa5298071a274818948999",
+      "upstreamSha256": "966f28154a05082d783fe5825f636808f5ed4bcc435c86d6e80047996d0a1c92",
+      "sha256": "5a77103b91718963ffc5bcfacdd4c555e2265d3b77dbda293e06e230eb4064fe",
+      "license": "MIT",
+      "rewrites": [
+        {
+          "from": "require('./kit/canvas')",
+          "to": "require('../canvas')"
+        }
+      ]
+    },
+    {
+      "source": "jpeg-js",
+      "upstreamPath": "lib/decoder.js",
+      "localPath": "apps/cluster_metrics/lib/upstream/jpeg_decoder.js",
+      "commit": "v0.4.4",
+      "upstreamSha256": "a3f175fd6f62d142aad94d3bd90f3a30be4e076baf9b6a6fa31c8e84d9d4aa9f",
+      "sha256": "a3f175fd6f62d142aad94d3bd90f3a30be4e076baf9b6a6fa31c8e84d9d4aa9f",
+      "license": "BSD-3-Clause"
+    },
+    {
+      "source": "idrive7-apps",
+      "upstreamPath": "kit/tools/oapgen/gen.js",
+      "localPath": "scripts/oapgen/gen.js",
+      "commit": "aea1a9a1365811e80caa5298071a274818948999",
+      "upstreamSha256": "03353755765fd356df9b22b5042e5cb2227e057bcc933713b2c16147684bae1a",
+      "sha256": "03353755765fd356df9b22b5042e5cb2227e057bcc933713b2c16147684bae1a",
+      "license": "MIT"
+    },
+    {
+      "source": "idrive7-apps",
+      "upstreamPath": "kit/platform/permissions.json",
+      "localPath": "scripts/permissions.json",
+      "commit": "aea1a9a1365811e80caa5298071a274818948999",
+      "upstreamSha256": "a03a2d7be452e89f9ce5361820361dded34ef36aa1e4a5afda95a4a1b1e26b01",
+      "sha256": "a03a2d7be452e89f9ce5361820361dded34ef36aa1e4a5afda95a4a1b1e26b01",
+      "license": "MIT"
+    }
+  ],
+  "watched": [
+    {
+      "source": "idrive7-apps",
+      "upstreamPath": "kit/tools/build.py",
+      "localOwner": "scripts/mgu_build.py",
+      "reason": "PLATFORM_PROXIES, fit_to_unit(), BMW packaging & RHMI firmware quirks"
+    },
+    {
+      "source": "idrive7-apps",
+      "upstreamPath": "kit/runtime/mgu.js",
+      "localOwner": "apps/cluster_metrics/lib/runtime.js",
+      "reason": "OAP lifecycle, registerActive, shutdown, restoreHmi, CorruptAppsHandler fixes"
+    },
+    {
+      "source": "idrive7-apps",
+      "upstreamPath": "kit/runtime/signals.js",
+      "localOwner": "apps/cluster_metrics/lib/signals.js",
+      "reason": "SOME/IP proxy retry, subscribe, and disconnect fixes"
+    },
+    {
+      "source": "idrive7-apps",
+      "upstreamPath": "kit/runtime/carclock.js",
+      "localOwner": "apps/cluster_metrics/lib/carclock.js",
+      "reason": "KombiIF.statusShowTimeDate clock offset & DST quirks"
+    },
+    {
+      "source": "idrive7-apps",
+      "upstreamPath": "kit/runtime/safeboot.js",
+      "localOwner": "apps/cluster_metrics/lib/safeboot.js",
+      "reason": "Crash-loop recovery edge cases"
+    },
+    {
+      "source": "idrive7-apps",
+      "upstreamPath": "kit/runtime/hmi-text.js",
+      "localOwner": "apps/cluster_metrics/lib/hmi_text.js",
+      "reason": "RHMI Unicode / StringBundle transport quirks"
+    }
+  ]
+}

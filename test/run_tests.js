@@ -17,21 +17,14 @@ const ROOT = path.resolve(__dirname, '..');
 const APP_DIR = path.join(ROOT, 'apps', 'cluster_metrics');
 const VENDOR = path.join(ROOT, 'vendor', 'cauliflowermossgrape-idrive7-apps');
 const KIT_RT = path.join(VENDOR, 'kit', 'runtime');
-const VENDOR_FILES = {
-    './cluster_render_client': path.join(VENDOR, 'apps', 'redline', 'cluster_render_client.js'),
-    './redline_hud_nav': path.join(VENDOR, 'apps', 'redline', 'hud-nav.js'),
-    './redline_nav': path.join(VENDOR, 'apps', 'redline', 'nav.js'),
-    './jpeg_decoder': path.join(ROOT, 'node_modules', 'jpeg-js', 'lib', 'decoder.js'),
-};
-
-// Map ./kit/* and build-time vendor/npm modules just as kit/tools/build.py packages them
+// Map ./kit/* and ../kit/* during transition just as kit/tools/build.py packages them
 const origLoad = Module._load;
 Module._load = function (req, parent, isMain) {
     if (req.startsWith('./kit/')) {
         return origLoad.call(this, path.join(KIT_RT, req.slice(6)), parent, isMain);
     }
-    if (Object.prototype.hasOwnProperty.call(VENDOR_FILES, req)) {
-        return origLoad.call(this, VENDOR_FILES[req], parent, isMain);
+    if (req.startsWith('../kit/')) {
+        return origLoad.call(this, path.join(KIT_RT, req.slice(7)), parent, isMain);
     }
     return origLoad.call(this, req, parent, isMain);
 };
@@ -43,7 +36,7 @@ const { VehicleProfile, coldRevCeilingRpm, detectAnomaly } = require(path.join(A
 const {
     OverlayRenderer, inspectClusterSlotConfig, resolveCornerRightMode, formatLeadHeadwayParts, cabinHvacPalette, CLUSTER_LAYER_NAMES,
 } = require(path.join(APP_DIR, 'overlay_renderer'));
-const { ClusterRender } = require(VENDOR_FILES['./cluster_render_client']);
+const { ClusterRender } = require(path.join(APP_DIR, 'lib', 'upstream', 'cluster_render_client'));
 const {
     SignalHub, FastKw, LeadVehicleTracker, decodeStatusBattery2, decodeCabinTemp,
     createHvacState, feedHvacClimate2, feedHvacClimateMaster, resolveHvacMode,
@@ -59,7 +52,7 @@ const {
 const { MediaTracker, parseHmiPlayerMetadata, paginateTitle } = require(path.join(APP_DIR, 'media_tracker'));
 const { decodeCoverThumb, buildStockBackdrop } = require(path.join(APP_DIR, 'image_decode'));
 const { Canvas } = require(path.join(KIT_RT, 'canvas'));
-const { check: diagCheck } = require(path.join(KIT_RT, 'readonly-diag'));
+const { check: diagCheck } = require(path.join(APP_DIR, 'lib', 'upstream', 'readonly-diag'));
 const { headUnit } = require(path.join(VENDOR, 'kit', 'tools', 'hu-stub.js'));
 
 let passed = 0;
@@ -112,7 +105,7 @@ function inBox(x, y, box) {
         const files = fs.readdirSync(APP_DIR).filter((f) => f.endsWith('.js'));
         for (let i = 0; i < files.length; i++) {
             const code = fs.readFileSync(path.join(APP_DIR, files[i]), 'utf8');
-            assert(!/require\(['"]\.\/kit\/diag['"]\)/.test(code), files[i] + ' must not require raw ./kit/diag');
+            assert(!/require\(['"]\.\/(?:kit|lib\/upstream)\/diag['"]\)/.test(code), files[i] + ' must not require raw diag');
         }
         diagCheck(0x12, 0x22, [0xF4, 0x0C], false);
         diagCheck(0x12, 0x01, [0x5E], false);
@@ -4483,7 +4476,18 @@ function inBox(x, y, box) {
                 'vendor/deps.lock.json npm file hash mismatch for ' + relMod);
         });
 
-        // 3. Node 8.16.2 compatibility guard across packaged kit/*.js, vendorFiles, oapgen, and extract_sdk.js
+        // 2b. upstream.json provenance hashes must match all vendored files on disk
+        const upstreamManifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'upstream.json'), 'utf8'));
+        assert.strictEqual(upstreamManifest.schema, 1);
+        assert(Array.isArray(upstreamManifest.vendored) && upstreamManifest.vendored.length >= 10);
+        upstreamManifest.vendored.forEach((ent) => {
+            const absPath = path.join(ROOT, ...ent.localPath.split('/'));
+            assert(fs.existsSync(absPath), 'vendored upstream file missing: ' + ent.localPath);
+            assert.strictEqual(sha256(absPath), ent.sha256,
+                'upstream.json sha256 mismatch for ' + ent.localPath + ' — update via scripts/upstream.py');
+        });
+
+        // 3. Node 8.16.2 compatibility guard across packaged kit/*.js, lib/**/*.js, oapgen, and extract_sdk.js
         const node8Files = [];
         const kitStage = path.join(ROOT, 'dist', 'cluster_metrics', 'source', 'javascript', 'kit');
         if (fs.existsSync(kitStage)) {
@@ -4492,8 +4496,17 @@ function inBox(x, y, box) {
                 node8Files.push(['kit/' + f, path.join(kitStage, f)]);
             });
         }
-        Object.keys(VENDOR_FILES).forEach((k) => node8Files.push([k, VENDOR_FILES[k]]));
-        node8Files.push(['oapgen/gen.js', path.join(VENDOR, 'kit', 'tools', 'oapgen', 'gen.js')]);
+        const collectJs = (dir, prefix) => {
+            if (!fs.existsSync(dir)) return;
+            fs.readdirSync(dir).forEach((entry) => {
+                const full = path.join(dir, entry);
+                const st = fs.statSync(full);
+                if (st.isDirectory()) collectJs(full, prefix + entry + '/');
+                else if (entry.endsWith('.js')) node8Files.push([prefix + entry, full]);
+            });
+        };
+        collectJs(path.join(APP_DIR, 'lib'), 'lib/');
+        node8Files.push(['scripts/oapgen/gen.js', path.join(ROOT, 'scripts', 'oapgen', 'gen.js')]);
         node8Files.push(['extract_sdk.js', path.join(VENDOR, 'kit', 'tools', 'extract_sdk.js')]);
         node8Files.forEach((pair) => {
             const label = pair[0], fp = pair[1];
@@ -4514,7 +4527,7 @@ function inBox(x, y, box) {
         });
 
         // 4. ReadOnlyDiag sleep-guard & vehicleConditionNoCrc lock/wake check
-        const { ReadOnlyDiag } = require(path.join(KIT_RT, 'readonly-diag'));
+        const { ReadOnlyDiag } = require(path.join(APP_DIR, 'lib', 'upstream', 'readonly-diag'));
         const watches = {};
         const roSig = {
             calls: 0,

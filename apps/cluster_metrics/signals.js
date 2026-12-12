@@ -12,8 +12,8 @@
 
 const fs = require('fs');
 const path = require('path');
-const { ReadOnlyDiag } = require('./kit/readonly-diag');
-const { DidReader } = require('./kit/dids');
+const { ReadOnlyDiag } = require('./lib/upstream/readonly-diag');
+const { DidReader } = require('./lib/upstream/dids');
 const { decodeCarUnits, resolveUnits } = require('./units');
 const { NavTracker } = require('./nav_tracker');
 const { MediaTracker } = require('./media_tracker');
