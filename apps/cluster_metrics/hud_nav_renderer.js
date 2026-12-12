@@ -1454,8 +1454,9 @@ const TRAFFIC_SEG_COLORS = {
 };
 
 function normalizePillSegments(tr) {
-    if (!tr || !Array.isArray(tr.segments) || tr.segments.length < 2) return null;
+    if (!tr || !Array.isArray(tr.segments) || !tr.segments.length) return null;
     const out = [];
+    let hasCongestion = false;
     for (let i = 0; i < tr.segments.length; i++) {
         const s = tr.segments[i];
         let flow = '';
@@ -1467,10 +1468,11 @@ function normalizePillSegments(tr) {
             flow = String(s || '').toLowerCase();
         }
         if (TRAFFIC_SEG_COLORS[flow] && flow !== 'passed') {
+            if (flow !== 'green') hasCongestion = true;
             out.push({ flow, weight });
         }
     }
-    return out.length >= 2 ? out : null;
+    return (out.length >= 1 && hasCongestion) ? out : null;
 }
 
 function extractTrafficCopy(alert) {
