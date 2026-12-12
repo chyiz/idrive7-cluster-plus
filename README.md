@@ -133,24 +133,23 @@ Cluster+ detects them automatically on next start and displays `Font: BMW TTF` i
 <summary><strong>Development, Local Simulator &amp; Tests</strong></summary>
 
 ```sh
-git submodule update --init --recursive
-npm ci
-python3 vendor/cauliflowermossgrape-idrive7-apps/kit/tools/build.py --stub-sdk cluster_metrics
-node test/run_tests.js
+npm run build
+npm test
 node bench/server.js
 # Open http://localhost:8078
 ```
 
-To build a head-unit package without the stub SDK:
+To build a head-unit package without the stub SDK (completely offline, zero submodules or `npm ci` required):
 
 ```sh
 python3 scripts/mgu_build.py --omit-sdk cluster_metrics
 ```
 
-After updating the `vendor/cauliflowermossgrape-idrive7-apps` submodule or `package-lock.json`, refresh the pinned on-unit build manifest:
+To check or cherry-pick updates for the small verbatim upstream modules tracked in `upstream.json`:
 
 ```sh
-npm run update-lock
+python3 scripts/upstream.py verify
+python3 scripts/upstream.py check
 ```
 
 </details>
@@ -161,4 +160,4 @@ npm run update-lock
 
 Licensed under the **GNU General Public License v3.0 (GPL-3.0)** — see [LICENSE](LICENSE).
 
-External build-time dependencies (`vendor/cauliflowermossgrape-idrive7-apps` submodule and `jpeg-js` via npm) retain their respective upstream licenses when bundled into release packages.
+Vendored runtime modules under `apps/cluster_metrics/lib/upstream/` and `scripts/` retain their respective upstream licenses (MIT, MPL-2.0, BSD-3-Clause) and bundled Noto Sans vector fonts are licensed under SIL OFL 1.1; see `upstream.json` and the packaged `NOTICE` file.

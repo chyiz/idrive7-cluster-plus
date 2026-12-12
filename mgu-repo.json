@@ -12,9 +12,9 @@
       "python": "scripts/mgu_build.py",
       "args": ["--omit-sdk", "{id}"],
       "output": "dist/{id}@{version}.tgz",
-      "network": true,
       "shared": [
-        "vendor/deps.lock.json",
+        "scripts/permissions.json",
+        "scripts/oapgen",
         "LICENSE"
       ]
     }

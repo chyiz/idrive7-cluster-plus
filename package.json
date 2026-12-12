@@ -5,10 +5,8 @@
   "license": "GPL-3.0-only",
   "scripts": {
     "build": "python3 scripts/mgu_build.py --stub-sdk cluster_metrics",
-    "update-lock": "python3 scripts/mgu_build.py --update-lock",
-    "test": "node test/run_tests.js"
-  },
-  "devDependencies": {
-    "jpeg-js": "0.4.4"
+    "test": "node test/run_tests.js",
+    "upstream:check": "python3 scripts/upstream.py check",
+    "upstream:verify": "python3 scripts/upstream.py verify"
   }
 }

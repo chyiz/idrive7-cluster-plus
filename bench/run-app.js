@@ -1,7 +1,7 @@
 'use strict';
 /**
  * bench/run-app.js - Child worker launching the staged dist/cluster_metrics bundle
- * inside MGU App Kit's hu-stub runtime and streaming telemetry to bench/server.js.
+ * inside test/hu_mock.js and streaming telemetry to bench/server.js.
  */
 
 const fs = require('fs');
@@ -14,7 +14,7 @@ if (!stageDir || !dataRoot) {
     process.exit(2);
 }
 
-const VENDOR_TOOLS = path.join(__dirname, '..', 'vendor', 'cauliflowermossgrape-idrive7-apps', 'kit', 'tools');
+const { headUnit } = require(path.join(__dirname, '..', 'test', 'hu_mock.js'));
 
 function postToParent(msg) {
     if (typeof process.send === 'function' && process.connected) process.send(msg);
@@ -60,7 +60,6 @@ fs.mkdirSync(ipcDir, { recursive: true });
 process.env.CLUSTER_INFO_DIR = ipcDir;
 process.env.CLUSTER_METRICS_BENCH = '1';
 
-const { headUnit } = require(path.join(VENDOR_TOOLS, 'hu-stub.js'));
 const hu = headUnit(stageDir, { live: true, dataDir: dataRoot, log: benchLogger, image: () => Promise.resolve() });
 
 const origUiText = hu.ui.text;
