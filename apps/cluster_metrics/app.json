@@ -6,22 +6,14 @@
   "autostart": true,
   "license": "GPL-3.0-only",
   "vendor": "chyiz",
-  "vendorFiles": {
-    "cluster_render_client.js": "apps/redline/cluster_render_client.js",
-    "redline_hud_nav.js": "apps/redline/hud-nav.js",
-    "redline_nav.js": "apps/redline/nav.js"
-  },
-  "npmFiles": {
-    "jpeg_decoder.js": "jpeg-js/lib/decoder.js"
-  },
   "bundleNotices": [
     "Cluster+ - GNU General Public License v3.0 (GPL-3.0, see LICENSE).",
     "Copyright (c) 2026 chyiz (https://github.com/chyiz)",
     "",
     "Bundled runtime dependencies retain their upstream licenses:",
-    "- kit/*, redline_hud_nav.js, redline_nav.js: MIT License (cauliflowermossgrape/idrive7-apps)",
-    "- cluster_render_client.js: MPL-2.0, Copyright (C) 2026 Robert Nisipeanu",
-    "- jpeg_decoder.js (jpeg-js 0.4.4): Apache-2.0 / BSD-3-Clause",
+    "- kit/*, lib/upstream/{readonly-diag,dids,diag,condition,redline_hud_nav,redline_nav}.js: MIT License (cauliflowermossgrape/idrive7-apps)",
+    "- lib/upstream/cluster_render_client.js: MPL-2.0, Copyright (C) 2026 Robert Nisipeanu",
+    "- lib/upstream/jpeg_decoder.js (jpeg-js 0.4.4): BSD-3-Clause (Copyright (c) 2014 Eugene Ware)",
     "- kit/fonts/{bold,gear,label,light,num}.json: Ubuntu Font Licence 1.0 (LICENSE-UbuntuFont.txt)",
     "- latin_auto.pack, kit/fonts/cjk.json & cjk_gothic.pack: Noto Sans & Noto Sans CJK (SC/JP/TC/KR), SIL Open Font License 1.1 (LICENSE-NotoSansCJK.txt)"
   ],

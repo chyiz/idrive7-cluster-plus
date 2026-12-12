@@ -5,9 +5,6 @@
     "repo": "chyiz/cauliflowermossgrape-idrive7-apps",
     "commit": "aea1a9a1365811e80caa5298071a274818948999",
     "files": {
-      "apps/redline/cluster_render_client.js": "ae2fa272377ac4b3647a40339b2a1f48576ab7e1648cbde855a13bcc0d9ada1c",
-      "apps/redline/hud-nav.js": "966f28154a05082d783fe5825f636808f5ed4bcc435c86d6e80047996d0a1c92",
-      "apps/redline/nav.js": "1982c27307900b90857d157edeb61c5b78b6e61fa7d19898905e3749edcf8a45",
       "kit/platform/permissions.json": "a03a2d7be452e89f9ce5361820361dded34ef36aa1e4a5afda95a4a1b1e26b01",
       "kit/runtime/canvas.js": "a8c85d27f1362ea78f59104462f79baa4a3abba3efc65189b96d712f36e0bd1c",
       "kit/runtime/car.js": "a79a03e7e9c6a3b188eeca33b78bd323d45c19283fe3e5a7abb4b77943885362",
@@ -63,14 +60,5 @@
       "kit/tools/pack_data.py": "f0795f6170588a11efb2db504bd6cee6fb58a5aefd689d05d926583eff05e0ce"
     }
   },
-  "npm": {
-    "jpeg-js": {
-      "version": "0.4.4",
-      "tarball": "https://registry.npmjs.org/jpeg-js/-/jpeg-js-0.4.4.tgz",
-      "integrity": "sha512-WZzeDOEtTOBK4Mdsar0IqEU5sMr3vSV2RqkAIzUEV2BHnUfKGyswWFPFwK5EeDo93K3FohSHbLAjj0s1Wzd+dg==",
-      "files": {
-        "lib/decoder.js": "a3f175fd6f62d142aad94d3bd90f3a30be4e076baf9b6a6fa31c8e84d9d4aa9f"
-      }
-    }
-  }
+  "npm": {}
 }
