@@ -6106,6 +6106,108 @@ function inBox(x, y, box) {
         }
     });
 
+    await test('MediaTracker recovers cold-boot cover art when CarPlayMedia queues late or HmiMediaState needs one-shot re-subscribe', async () => {
+        const { MediaTracker } = require(path.join(APP_DIR, 'media_tracker'));
+        const iconPng = fs.readFileSync(path.join(APP_DIR, 'icon.png'));
+        const tmpCover = path.join(os.tmpdir(), 'cm-coldboot-cover-' + process.pid + '.png');
+        fs.writeFileSync(tmpCover, iconPng);
+        const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+        try {
+            // Case A: Cold-boot slow-queue CarPlayMedia — HmiMediaState metadata arrives BEFORE CarPlayMedia resolves,
+            // mismatch timer fires while CarPlayMedia is still connecting; CarPlayMedia must NOT be killed or excluded!
+            const mtA = new MediaTracker();
+            let carplayShutdowns = 0;
+            let carplayReady = null;
+            const ctxA = {
+                signals: {
+                    watch(iface, inst, handlers) {
+                        if (iface.indexOf('HmiMediaState') >= 0) {
+                            const sub = { proxy: { getValue: () => Promise.resolve({ totalSize: 0 }) }, shutdown() {} };
+                            setTimeout(() => {
+                                handlers.playerMetadata({ firstLineText: 'Cold Boot Song', firstLineType: 'TITLE', secondLineText: 'The Artist', secondLineType: 'ARTIST' });
+                            }, 5);
+                            return Promise.resolve(sub);
+                        }
+                        if (iface.indexOf('MediaPlayer') >= 0 && inst === 'CarPlayMedia') {
+                            return new Promise((resolve) => {
+                                carplayReady = () => {
+                                    const sub = {
+                                        proxy: {
+                                            getValue: (field) => {
+                                                if (field === 'currentItemMetadata') {
+                                                    return Promise.resolve([
+                                                        { key: 3, value: 'Cold Boot Song' },
+                                                        { key: 5, value: 'The Artist' },
+                                                        { key: 17, value: tmpCover },
+                                                    ]);
+                                                }
+                                                if (field === 'playerState') return Promise.resolve('PLAYER_STATE_PLAY');
+                                                return Promise.resolve(null);
+                                            },
+                                        },
+                                        shutdown() { carplayShutdowns++; },
+                                    };
+                                    resolve(sub);
+                                };
+                            });
+                        }
+                        return Promise.resolve({ proxy: { getValue: () => Promise.resolve(null) }, shutdown() {} });
+                    },
+                },
+            };
+            mtA.start(ctxA, null, { skipStalk: true, mismatchDelayMs: 30, probeStepMs: 25, coverRetryDelaysMs: [40, 80, 120] });
+            await wait(70); // let mismatchDelayMs fire while CarPlayMedia is still queued (!this._mpSub)
+            assert.strictEqual(carplayShutdowns, 0, 'cold-boot CarPlayMedia still connecting must NOT be killed by mismatch timer');
+            assert.strictEqual(mtA.activeMpInstance, 'CarPlayMedia', 'CarPlayMedia must remain active while connecting');
+            carplayReady();
+            await wait(120);
+            const snapA = mtA.snapshot(Date.now(), false);
+            assert(snapA.cover && snapA.cover.w > 0, 'cold-boot CarPlayMedia COVER_FILE must load automatically once proxy resolves');
+            assert.strictEqual(snapA.coverSource, 'file');
+            mtA.stop();
+
+            // Case B: HmiMediaState pushes empty coverArt on initial cold-boot subscribe and poll:empty on getValue,
+            // then pushes real PNG cover bytes on fresh second subscription (mirrors manual off->on widget toggle)
+            const mtB = new MediaTracker();
+            let hmiWatchCount = 0;
+            let hmiShutdownCount = 0;
+            const ctxB = {
+                signals: {
+                    watch(iface, inst, handlers) {
+                        if (iface.indexOf('HmiMediaState') >= 0) {
+                            const n = ++hmiWatchCount;
+                            const sub = {
+                                proxy: { getValue: () => Promise.resolve({ totalSize: 0 }) },
+                                shutdown() { hmiShutdownCount++; },
+                            };
+                            setTimeout(() => {
+                                handlers.playerMetadata({ firstLineText: 'Bluetooth Jam', firstLineType: 'TITLE', secondLineText: 'BT Artist', secondLineType: 'ARTIST' });
+                                if (n === 1) {
+                                    handlers.coverArt({ totalSize: 0, offset: 0, coverArt: [] });
+                                } else {
+                                    handlers.coverArt({ totalSize: iconPng.length, offset: 0, coverArtId: 99, coverArt: iconPng });
+                                }
+                            }, 5);
+                            return Promise.resolve(sub);
+                        }
+                        return Promise.resolve({ proxy: { getValue: () => Promise.resolve(null) }, shutdown() {} });
+                    },
+                },
+            };
+            mtB.start(ctxB, null, { skipStalk: true, mismatchDelayMs: 500, probeStepMs: 20, coverRetryDelaysMs: [25, 35, 80, 140] });
+            await wait(240);
+            const snapB = mtB.snapshot(Date.now(), false);
+            assert.strictEqual(hmiWatchCount, 2, 'MediaTracker must perform exactly one silent HmiMediaState re-subscribe for missing cold-boot art');
+            assert.strictEqual(hmiShutdownCount, 1, 'old HmiMediaState subscription must be cleanly shut down before re-subscribe');
+            assert(snapB.cover && snapB.cover.w > 0, 'one-shot silent re-subscribe must recover HmiMediaState coverArt');
+            assert.strictEqual(snapB.title, 'Bluetooth Jam', 'silent re-subscribe must never wipe visible track metadata');
+            mtB.stop();
+        } finally {
+            try { fs.unlinkSync(tmpCover); } catch (e) { /* ignore */ }
+        }
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {
