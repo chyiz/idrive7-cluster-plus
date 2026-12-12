@@ -3099,7 +3099,8 @@ function inBox(x, y, box) {
         assert.strictEqual(gasStopped.fuelLPer100km, null, 'stopped gas engine must NOT fall back to bcFuelLPer100km');
         assert.strictEqual(gasStopped.isDfco, false);
 
-        // 2. KombiIF.statusBordcomputerTravelData.wayPassed is ALWAYS in km (never double-scaled on US cars!)
+        // 2. KombiIF.statusBordcomputerTravelData.wayPassed uses car display unit (mi on US cars, km on metric)
+        //    and rejects BMW BN2020 unavailable/invalid sentinels (0xFFFD=65533..0xFFFF=65535; speed 4093..4095)
         const appSpec = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'app.json'), 'utf8'));
         const watchHandlers = {};
         const fakeSigs = {
@@ -3117,12 +3118,62 @@ function inBox(x, y, box) {
         hub.start();
         await new Promise((res) => setTimeout(res, 20));
         watchHandlers['de.bmw.infotainment.KombiIF'].statusBordcomputerTravelData({
-            wayPassed: 100, rideDurationHours: 1, rideDurationMinutes: 25,
+            wayPassed: 291, rideDurationHours: 1, rideDurationMinutes: 25,
+        });
+        watchHandlers['de.bmw.infotainment.KombiIF'].statusBordcomputerAverage({
+            speedAverage1BC1: 298, statusUnitOfMeasurementSpeedBC: 'MPH',
         });
         const snapTrip = hub.snapshot(Date.now());
-        assert.strictEqual(snapTrip.tripDistKm, 100, 'wayPassed=100 must stay 100 km (62.1 mi), never 160.9 km on US cars');
-        assert.strictEqual(snapTrip.rawWayPassed, 100);
+        assert(Math.abs(snapTrip.tripDistKm * 0.6213711922 - 291) < 0.05,
+            'US car wayPassed=291 must display as 291.0 mi (not double-converted to 180.8 mi), got ' + (snapTrip.tripDistKm * 0.6213711922));
+        assert.strictEqual(snapTrip.rawWayPassed, 291);
         assert.strictEqual(snapTrip.tripMinutes, 85);
+        assert.strictEqual(unitsMod.formatSpeed(snapTrip.bcAvgSpeedKmh, unitsMod.US_PRESET).value, '30',
+            'speedAverage1BC1=298 MPH must display as 30 mph');
+
+        // Freshly unplugged "Since Charging": wayPassed=65533 (0xFFFD) & speedAverage=4094 (0xFFE) must clear to null (never 40720.3 mi / 409 mph!)
+        watchHandlers['de.bmw.infotainment.KombiIF'].statusBordcomputerTravelData({
+            wayPassed: 65533, rideDurationHours: 4095, rideDurationMinutes: 255,
+        });
+        watchHandlers['de.bmw.infotainment.KombiIF'].statusBordcomputerAverage({
+            speedAverage1BC1: 4094, statusUnitOfMeasurementSpeedBC: 'MPH',
+        });
+        const snapReset = hub.snapshot(Date.now());
+        assert.strictEqual(snapReset.tripDistKm, null, 'wayPassed=65533 (0xFFFD) must clear tripDistKm to null (never 40720.3 mi)');
+        assert.strictEqual(snapReset.bcAvgSpeedKmh, null, 'speedAverage1BC1=4094 (0xFFE) must clear bcAvgSpeedKmh to null (never 409 mph)');
+        assert.strictEqual(snapReset.tripMinutes, null, 'invalid rideDuration must clear tripMinutes to null');
+
+        // Metric car: UnitBN2020 distance=KM -> wayPassed=100 stays 100 km
+        watchHandlers['de.bmw.infrastructure.EnvironmentalInformation'].UnitBN2020({ distance: 1 });
+        watchHandlers['de.bmw.infotainment.KombiIF'].statusBordcomputerTravelData({
+            wayPassed: 100, rideDurationHours: 1, rideDurationMinutes: 10,
+        });
+        const snapMetricTrip = hub.snapshot(Date.now());
+        assert.strictEqual(snapMetricTrip.tripDistKm, 100, 'metric car wayPassed=100 must stay 100 km');
+
+        // ResetLogic3: reject 12-bit speedAverage sentinel 4094/4095, fall back to US miles when tachoDigital=0 (DEFAULT),
+        // and clear stale trip/avgSpeed when switching from Refueling to freshly unplugged Charging!
+        const { decodeResetLogicData } = require(path.join(APP_DIR, 'signals'));
+        const rlRefuel = decodeResetLogicData({
+            bcUnits: { tachoDigital: 0, averageConsumptionCombustion: 3, averageConsumptionElectric: 2 },
+            activeResetLogic: 2,
+            bcData3: [
+                { resetOption: 'REFUEL', counterDistance: 2908, speedAverage: 298, consumptionCombustionAverageDigit: 310, consumptionElectricAverageDigit: 36 },
+                { resetOption: 'CHARGE', counterDistance: 0, speedAverage: 4094, consumptionCombustionAverageDigit: 4094, consumptionElectricAverageDigit: 4094 },
+            ],
+        }, unitsMod.US_PRESET);
+        assert(Math.abs(rlRefuel.tripDistKm * 0.6213711922 - 290.8) < 0.05, 'ResetLogic3 tachoDigital=0 on US car must keep 290.8 mi');
+        assert.strictEqual(unitsMod.formatSpeed(rlRefuel.avgSpeedKmh, unitsMod.US_PRESET).value, '30');
+        const rlCharge = decodeResetLogicData({
+            bcUnits: { tachoDigital: 2, averageConsumptionCombustion: 3, averageConsumptionElectric: 2 },
+            activeResetLogic: 3,
+            bcData3: [
+                { resetOption: 'REFUEL', counterDistance: 2908, speedAverage: 298 },
+                { resetOption: 'CHARGE', counterDistance: 0, speedAverage: 4094 },
+            ],
+        }, unitsMod.US_PRESET);
+        assert.strictEqual(rlCharge.tripDistKm, 0, 'freshly reset CHARGE counterDistance=0 must decode to 0');
+        assert.strictEqual(rlCharge.avgSpeedKmh, null, 'ResetLogic3 speedAverage=4094 (0xFFE) must decode to null (never 409 mph)');
         hub.stop();
 
         // 3. Media wing backdrop calibration (direct 112-intersection grid homography against live 530e KOMBI4)
