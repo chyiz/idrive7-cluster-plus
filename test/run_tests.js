@@ -6922,6 +6922,51 @@ function inBox(x, y, box) {
         assert.strictEqual(r.layers.gear_d.visible, false);
     });
 
+    /* 55. Adaptive 3-pocket Cabin Temp placement (US PHEV stays 1488, Metric PHEV/BEV/M-guard -> 1170, ICE -> 1712) */
+    await test('Adaptive cabin_temp placement keeps US PHEV at 1488, moves Metric PHEV/BEV/M-guard to 1170 & ICE to 1712', () => {
+        const { resolveCabinTempX } = require(path.join(APP_DIR, 'overlay_renderer'));
+        assert.strictEqual(resolveCabinTempX({ vehicleType: 'phev', tempUnit: 'F', mClusterSafe: false }), 1488);
+        assert.strictEqual(resolveCabinTempX({ vehicleType: 'phev', tempUnit: 'C', mClusterSafe: false }), 1170);
+        assert.strictEqual(resolveCabinTempX({ vehicleType: 'phev', tempUnit: 'F', mClusterSafe: true }), 1170);
+        assert.strictEqual(resolveCabinTempX({ vehicleType: 'bev', tempUnit: 'F', mClusterSafe: false }), 1170);
+        assert.strictEqual(resolveCabinTempX({ vehicleType: 'ice', tempUnit: 'C', mClusterSafe: false }), 1712);
+        assert.strictEqual(resolveCabinTempX({ vehicleType: 'ice', tempUnit: 'F', mClusterSafe: false }), 1712);
+        assert.strictEqual(resolveCabinTempX({ vehicleType: 'ice', tempUnit: 'C', mClusterSafe: true }), 1712);
+
+        const r = new OverlayRenderer({ allowPanel: true });
+        const mkModel = (vt, unitsObj, mdriveActive) => ({
+            units: unitsObj,
+            profile: { vehicleType: vt, engineOn: vt === 'ice', mode: vt === 'ice' ? 'gas_warm' : 'ev_drive', isEv: vt !== 'ice', isCold: false, coldCeilingRpm: null, alert: null },
+            efficiency: { evKmPerKwh: 5.5, fuelLPer100km: 7.4, isDfco: false },
+            telemetry: { speedKmh: 60, rpm: vt === 'ice' ? 1800 : 0, hvKw: 10, soc: 65, soc12: 86, cabinTempC: 21.5, cabinHvacMode: 'cooling', oilTempC: 90, coolantTempC: 88, stage: 'D', program: 'D', gear: 4, mdriveActive: Boolean(mdriveActive) },
+        });
+
+        // 1. US °F PHEV stays at 1488..1539
+        r.render(mkModel('phev', unitsMod.US_PRESET, false), { enabled: true }, 1000);
+        assert.strictEqual(r.layers.cabin_temp.rect.x, 1488, 'US PHEV cabin_temp must stay at x=1488');
+
+        // 2. Metric °C PHEV moves to 1170..1221 (left of COMFORT/HYBRID at 1230+, clear of +15.0 °C)
+        r.render(mkModel('phev', unitsMod.METRIC_PRESET, false), { enabled: true }, 1100);
+        assert.strictEqual(r.layers.cabin_temp.rect.x, 1170, 'Metric PHEV cabin_temp must sit at x=1170');
+        assert(r.layers.cabin_temp.rect.x + r.layers.cabin_temp.rect.w < visible.DRIVE_MODE_STOCK_D[0],
+            '1170..1221 must stay strictly left of DRIVE_MODE_STOCK_D (1230)');
+
+        // 3. BEV & M-cluster PHEV move to 1170..1221
+        r.render(mkModel('bev', unitsMod.US_PRESET, false), { enabled: true }, 1200);
+        assert.strictEqual(r.layers.cabin_temp.rect.x, 1170, 'BEV cabin_temp must sit at x=1170');
+        r.render(mkModel('phev', unitsMod.US_PRESET, true), { enabled: true, clusterLayout: 'auto' }, 1300);
+        assert.strictEqual(r.layers.cabin_temp.rect.x, 1170, 'M-cluster PHEV cabin_temp must sit at x=1170');
+
+        // 4. ICE (both °C and °F) moves to 1712..1763 (open pocket right of ambient temp & left of 12V)
+        r.render(mkModel('ice', unitsMod.METRIC_PRESET, false), { enabled: true }, 1400);
+        assert.strictEqual(r.layers.cabin_temp.rect.x, 1712, 'Metric ICE cabin_temp must sit at x=1712');
+        assert(r.layers.cabin_temp.rect.x > visible.AMBIENT_TEMP[2], '1712 must clear AMBIENT_TEMP right edge');
+        assert(r.layers.cabin_temp.rect.x + r.layers.cabin_temp.rect.w < 1816, '1712..1763 must clear 12V corner_right (1816)');
+
+        r.render(mkModel('ice', unitsMod.US_PRESET, false), { enabled: true }, 1500);
+        assert.strictEqual(r.layers.cabin_temp.rect.x, 1712, 'US ICE cabin_temp must sit at x=1712');
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {
