@@ -6636,6 +6636,125 @@ function inBox(x, y, box) {
         }
     });
 
+    await test('Issue #11 charging sleep guard: VehicleCondition=15 never wakes UDS, Lifecycle *_USER_OFF & locked charging release cluster/HUD layers', async () => {
+        const watchers = {};
+        const logs = [];
+        const fakeSignals = {
+            watch(iface, inst, handlers) {
+                watchers[iface + '@' + inst] = handlers;
+                return { close() {} };
+            },
+        };
+        let udsSent = 0;
+        let wakeCalls = 0;
+        const fakeDiag = {
+            available: true,
+            busy: 0,
+            parked: false,
+            stats: { sent: 0, replies: 0, missed: 0, blocked: 0 },
+            init: async () => {},
+            silent: () => false,
+            wake: () => { wakeCalls++; },
+            cancel: () => {},
+            physical: async () => { udsSent++; return null; },
+        };
+        const tmpWanted = path.join(os.tmpdir(), 'sleep-issue11-wanted-' + process.pid + '.json');
+        try { fs.unlinkSync(tmpWanted); } catch (e) {}
+        const appSpecSleep = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'app.json'), 'utf8'));
+        const ctxStub = {
+            log: { info: (m) => logs.push(String(m)), warn: () => {}, error: () => {} },
+            spec: appSpecSleep,
+            settings: { values: { demo: 'off', vehicle: 'phev', enabled: true }, get: (k) => (k === 'demo' ? 'off' : (k === 'vehicle' ? 'phev' : true)) },
+            signals: fakeSignals,
+        };
+        const hub = new SignalHub(ctxStub, {
+            diagLink: fakeDiag,
+            ipcDir: path.join(os.tmpdir(), 'nonexistent-sleep-ipc-' + process.pid),
+            edriveWantedPath: tmpWanted,
+        });
+        let sleepCallbacks = 0;
+        hub.onSleepStateChange = () => { sleepCallbacks++; };
+        hub.start();
+        await new Promise((res) => setTimeout(res, 20)); // allow watchPower Promise to attach
+
+        const r = new OverlayRenderer({
+            allowPanel: false,
+            confDir: path.join(os.tmpdir(), 'nonexistent-sleep-conf-' + process.pid),
+            log: { info: (m) => logs.push(String(m)), warn: () => {}, error: () => {} },
+        });
+        const eff = { evKmPerKwh: null, fuelLPer100km: null, isDfco: false };
+        const prof = { vehicleType: 'phev', engineOn: false, mode: 'ev_drive', isEv: true, isCold: false, coldCeilingRpm: null, alert: null };
+
+        try {
+            const vc = watchers['de.bmw.infrastructure.VehicleCondition@1'];
+            const lc = watchers['de.bmw.infotainment.lifecycle.lifecycle.Lifecycle@Front'];
+            assert(vc && typeof vc.VehicleCondition === 'function', 'VehicleCondition watcher must exist');
+            assert(lc && typeof lc.powerStateDetailed === 'function', 'Lifecycle powerStateDetailed watcher must exist');
+
+            // 1. Driver inside car while plugged in (WOHNEN = 5, FULL_ON_USER_ON): active & rendering
+            vc.VehicleCondition({ statusConditionVehicle: 5 });
+            lc.powerStateDetailed({ powerStateDetailed: 'FULL_ON_USER_ON' });
+            const snapAwake = hub.snapshot(Date.now());
+            assert.strictEqual(snapAwake.sleepActive, false);
+            r.render({ telemetry: snapAwake, units: unitsMod.US_PRESET, profile: prof, efficiency: eff }, { enabled: true }, Date.now());
+            assert.strictEqual(r.lastSummary.panelAllowed, true, 'panel 0x203 active while user is in car');
+            assert.strictEqual(r.lastSummary.showHud, true, 'HUD active while user is in car');
+
+            // 2. Driver locks car during PHEV charging (STANDFUNKTIONEN_KUNDE_NICHT_IM_FZG = 3, COMMUNICATION_MODE_USER_OFF)
+            try { fs.unlinkSync(tmpWanted); } catch (e) {}
+            udsSent = 0;
+            wakeCalls = 0;
+            vc.VehicleCondition({ statusConditionVehicle: 3 });
+            lc.powerStateDetailed({ powerStateDetailed: 'COMMUNICATION_MODE_USER_OFF' });
+            const snapChgLocked = hub.snapshot(Date.now());
+            assert.strictEqual(snapChgLocked.carLocked, true);
+            assert.strictEqual(snapChgLocked.huOff, true);
+            assert.strictEqual(snapChgLocked.sleepActive, true);
+            await hub.pollNow();
+            hub._scanIpc();
+            assert.strictEqual(udsSent, 0, 'no UDS requests may be sent while locked/charging');
+            assert.strictEqual(fs.existsSync(tmpWanted), false, 'edrive wanted IPC must not be written while locked/charging');
+
+            r.render({ telemetry: snapChgLocked, units: unitsMod.US_PRESET, profile: prof, efficiency: eff }, { enabled: true }, Date.now());
+            assert.strictEqual(r.lastSummary.panelAllowed, false, 'panel 0x203 MUST be released while locked/charging so KOMBI can sleep');
+            assert.strictEqual(r.lastSummary.showHud, false, 'HUD 0x323 MUST be released while locked/charging');
+            assert.strictEqual(r.lastSummary.sleepYield, true);
+            Object.keys(r.layers).forEach((name) => {
+                assert.strictEqual(r.layers[name].visible, false, 'layer ' + name + ' must be hidden during sleep');
+            });
+
+            // 3. Body bus shuts down and sends VehicleCondition = 15 (SIGNAL_UNBEFUELLT) -> MUST NOT unlock or call wakeUds!
+            vc.VehicleCondition({ statusConditionVehicle: 15 });
+            vc.vehicleConditionNoCrc({ statusConditionVehicle: 'SIGNAL_UNBEFUELLT' });
+            assert.strictEqual(wakeCalls, 0, 'VehicleCondition=15 MUST NEVER call wakeUds()');
+            const snapShuttingDown = hub.snapshot(Date.now());
+            assert.strictEqual(snapShuttingDown.carLocked, true, 'VehicleCondition=15 must keep carLocked=true');
+            assert.strictEqual(snapShuttingDown.sleepActive, true, 'VehicleCondition=15 must keep sleepActive=true');
+
+            // 4. Ignition ending (12) + huOff -> both copies go 15 -> ignition expires after 3001ms -> sleepActive flips true!
+            vc.VehicleCondition({ statusConditionVehicle: 12 });
+            vc.vehicleConditionNoCrc({ statusConditionVehicle: 12 });
+            const tIgn = Date.now();
+            assert.strictEqual(hub.isSleepActive(tIgn), false, 'state 12 keeps awake briefly while ignition ending');
+            vc.VehicleCondition({ statusConditionVehicle: 15 });
+            vc.vehicleConditionNoCrc({ statusConditionVehicle: 15 });
+            assert.strictEqual(hub.isSleepActive(tIgn + 3500), true, 'stale ignition=12 must expire after 3001ms once unavailable');
+
+            // 5. Driver returns and unlocks (WOHNEN = 5, WELCOME_SCREEN) -> immediately restores!
+            vc.VehicleCondition({ statusConditionVehicle: 5 });
+            lc.powerStateDetailed({ powerStateDetailed: 'WELCOME_SCREEN' });
+            const snapWake = hub.snapshot(Date.now());
+            assert.strictEqual(snapWake.sleepActive, false);
+            r.render({ telemetry: snapWake, units: unitsMod.US_PRESET, profile: prof, efficiency: eff }, { enabled: true }, Date.now());
+            assert.strictEqual(r.lastSummary.panelAllowed, true, 'panel 0x203 must restore immediately when driver unlocks');
+            assert(sleepCallbacks >= 2, 'onSleepStateChange should fire on sleep/wake transitions');
+            assert(logs.some((l) => l.indexOf('[sleep-diag]') >= 0), 'transition-only [sleep-diag] logs must be emitted');
+        } finally {
+            hub.stop();
+            try { fs.unlinkSync(tmpWanted); } catch (e) {}
+        }
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {

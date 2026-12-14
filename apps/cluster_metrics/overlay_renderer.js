@@ -862,6 +862,7 @@ class OverlayRenderer {
         this.layers = {}; // name -> { ref, target, rect, cv, prevBuf, visible }
         this.refused = [];
         this.wazeShowing = false;
+        this._lastSleepYield = false;
         this.lastWazeCheck = 0;
         this.slotStatus = inspectClusterSlotConfig(this.confDir);
         this.bytesSent = 0;
@@ -915,6 +916,7 @@ class OverlayRenderer {
             this.wazeShowing = Boolean(st && st.state === 'showing' && st.target === 'map');
         } catch (e) {
             this.wazeShowing = false;
+        this._lastSleepYield = false;
         }
         return this.wazeShowing;
     }
@@ -1054,9 +1056,16 @@ class OverlayRenderer {
         const rawSlotMode = s.clusterSlotMode || 'panel_only';
         const clusterSlotMode = rawSlotMode === 'map_only' ? 'map_only' : 'panel_only';
         const canPanel = this.canUsePanel();
+        const sleepYield = Boolean(!this.isBench && !t.demo && t.sleepActive);
+        if (sleepYield !== this._lastSleepYield) {
+            this._lastSleepYield = sleepYield;
+            this.log.info(sleepYield
+                ? ('[sleep-diag] releasing cluster/HUD layers (cond=' + String(t.carCondition !== undefined && t.carCondition !== null ? t.carCondition : '-') + ', locked=' + Boolean(t.carLocked) + ', huOff=' + Boolean(t.huOff) + ', diagParked=' + Boolean(t.diagParked) + ')')
+                : '[sleep-diag] restoring cluster/HUD layers');
+        }
         let panelAllowed = false;
         let showMapOverlay = false;
-        if (wantCluster) {
+        if (wantCluster && !sleepYield) {
             if (clusterSlotMode === 'map_only') {
                 showMapOverlay = wazeOn;
             } else {
@@ -1078,7 +1087,10 @@ class OverlayRenderer {
 
         let hudYieldedToNav = false;
         let hudYieldReason = '';
-        if (hudYieldedToAlert) {
+        if (sleepYield) {
+            hudYieldedToNav = true;
+            hudYieldReason = 'sleep';
+        } else if (hudYieldedToAlert) {
             hudYieldedToNav = true;
             hudYieldReason = ha.yieldReason || 'hud_alert';
         } else if (hudNavMode === 'yield_route') {
@@ -1400,7 +1412,7 @@ class OverlayRenderer {
             isParked, isCharging, showBrakeRail, brakeHold,
             belowSpeedLine1, belowSpeedLine2, showBelowSpeed,
             iceChargeActive, iceChargeKw, iceChargeLit,
-            panelAllowed, showHud, showOwnHudNav, showHudRoad, showHudTopRow, showHudHeadway, hudHeadwayMode,
+            panelAllowed, sleepYield, showHud, showOwnHudNav, showHudRoad, showHudTopRow, showHudHeadway, hudHeadwayMode,
             showHudAlertCard, showHudAlertPillOnly, showHudAlertBanner, showHudAlertCoexist, hudAlertFlashing, hudNavAlert, hudContend, hudYieldedToAlert,
             showHvSocGauge, showCabinTemp,
             wocHudOverlay, hudYieldedToNav, hudYieldReason,
@@ -1825,12 +1837,12 @@ class OverlayRenderer {
         }
 
         // 2b. HUD TELEMETRY LAYER (268x100 at y=100..200 <= 202 ACC; uniform non-jumping layout below hud_road & strictly left of hud_headway)
-        const hudX = clamp(HUD_BASE.x + hx, 120, 140);
-        const lHud = this._ensureOrLocal('hud_main', {
-            target: 'hud', klass: 'overlay', contend: hudContend,
-            x: hudX, y: hudTopY, w: HUD_BASE.w, h: HUD_BASE.h, visible: showHud, z: 12,
-        });
         if (showHud) {
+            const hudX = clamp(HUD_BASE.x + hx, 120, 140);
+            const lHud = this._ensureOrLocal('hud_main', {
+                target: 'hud', klass: 'overlay', contend: hudContend,
+                x: hudX, y: hudTopY, w: HUD_BASE.w, h: HUD_BASE.h, visible: true, z: 12,
+            });
             this._paintHud(
                 lHud.cv,
                 [hudLine1, hudLine2, hudLine3],
