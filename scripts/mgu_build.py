@@ -153,6 +153,7 @@ WIDGETS = {
     'checkbox': ('checkBox', 'LT_CheckBox_1Row', {2: 1, 3: 2}),
     'scroll': ('label', 'LT_ScrollLabel_UnlimitedRow_TextDyn', {2: 1, 3: 1}),
     'laptimer': ('label', 'LT_Label_Laptimer', {3: 0}),
+    'slider': ('slider', 'LT_Slider_LeftJustified_Fill_Steps', {2: 1, 3: 3}),
 }
 
 
@@ -265,6 +266,18 @@ def build_ui(spec):
             name = 'SET_' + s['key'].upper()
             if s['type'] == 'bool':
                 items.append(comp('checkbox', name, rows=[text_row('SET_' + s['key'], s['label'])]))
+            elif s['type'] == 'number' and isinstance(s.get('steps'), list) and len(s.get('steps')) >= 2:
+                steps = s['steps']
+                max_step = len(steps) - 1
+                mid_ind = bool(min(steps) < 0 < max(steps))
+                items.append(comp('slider', name, rows=[{
+                    'TextDescription': {'value': str(s['label']), 'type': 'Text'},
+                    'TextDescriptionVisible': {'value': True, 'type': 'Bool'},
+                    'MiddleIndicatorVisible': {'value': mid_ind, 'type': 'Bool'},
+                    'MinValue': {'value': 0, 'type': 'SInt'},
+                    'MaxValue': {'value': max_step, 'type': 'SInt'},
+                    'NumberOfSteps': {'value': max_step, 'type': 'SInt'},
+                }]))
             elif s['type'] in ('choice', 'number'):
                 values, labels = setting_options(s)
                 did = nid()

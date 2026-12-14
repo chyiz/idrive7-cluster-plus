@@ -6444,6 +6444,99 @@ function inBox(x, y, box) {
         }
     });
 
+    /* 50. Native BMW iDrive 7 RHMI Sliders (LT_Slider_LeftJustified_Fill_Steps) */
+    await test('Native RHMI sliders build cleanly, respond to step turns, format live units & localize cleanly', async () => {
+        const id7Dir = path.join(ROOT, 'dist', 'cluster_metrics', 'source', 'rhmiData', 'uiDescriptions', 'ID7');
+        const xml = fs.readFileSync(path.join(id7Dir, 'application.xml'), 'utf8');
+        const uiDesc = JSON.parse(fs.readFileSync(path.join(id7Dir, 'uiDescription.json'), 'utf8'));
+
+        const sliderMatches = xml.match(/type="slider" widget="LT_Slider_LeftJustified_Fill_Steps"/g) || [];
+        assert.strictEqual(sliderMatches.length, 5, 'Expected all 5 numeric settings as native LT_Slider_LeftJustified_Fill_Steps');
+
+        const byName = {};
+        Object.values(uiDesc.containers).forEach((cont) => {
+            Object.values(cont.components || {}).forEach((c) => { byName[c.name] = c; });
+        });
+        [
+            ['SET_COLDOILC', 4, false],
+            ['SET_HUDNUDGEX', 8, true],
+            ['SET_HUDNUDGEY', 8, true],
+            ['SET_CLUSTERNUDGEX', 6, true],
+            ['SET_CLUSTERNUDGEY', 6, true],
+        ].forEach((row) => {
+            const c = byName[row[0]];
+            assert(c && c.type === 'slider', row[0] + ' must be native slider in uiDescription.json');
+            assert.strictEqual(c.rows[0].MinValue.value, 0);
+            assert.strictEqual(c.rows[0].MaxValue.value, row[1]);
+            assert.strictEqual(c.rows[0].NumberOfSteps.value, row[1]);
+            assert.strictEqual(c.rows[0].MiddleIndicatorVisible.value, row[2]);
+            assert.strictEqual(c.rows[0].TextDescriptionVisible.value, true);
+        });
+
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-slider-e2e-'));
+        const dataDir = path.join(tmpDir, 'data');
+        fs.mkdirSync(dataDir);
+        const builtRoot = path.join(ROOT, 'dist', 'cluster_metrics');
+        const prevIpc = process.env.CLUSTER_INFO_DIR;
+        const prevSock = process.env.CLUSTER_METRICS_SOCKET;
+        const prevBench = process.env.CLUSTER_METRICS_BENCH;
+        process.env.CLUSTER_INFO_DIR = path.join(tmpDir, 'no-ipc');
+        process.env.CLUSTER_METRICS_SOCKET = path.join(tmpDir, 'unused.sock');
+        process.env.CLUSTER_METRICS_BENCH = '1';
+
+        const hu = headUnit(builtRoot, {
+            live: true, dataDir, sets: { demo: 'on', enabled: true, unitSystem: 'us', language: 'en' },
+            log: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} },
+        });
+        const wait = (ms) => new Promise((res) => setTimeout(res, ms));
+        try {
+            hu.start();
+            await wait(120);
+
+            // Initial US-unit coldOilC slider (75°C -> 167°F, step 2) and centered HUD offset (0 px, step 4)
+            const oilComp = hu.ui.comp('SET_COLDOILC');
+            const hudXComp = hu.ui.comp('SET_HUDNUDGEX');
+            const clusXComp = hu.ui.comp('SET_CLUSTERNUDGEX');
+            assert.strictEqual(oilComp.cells['0:Value'], 2, 'coldOilC default 75C must map to step 2');
+            assert.strictEqual(oilComp.cells['0:TextDescription'], 'Warm oil threshold: 167\u00b0F');
+            assert.strictEqual(hudXComp.cells['0:Value'], 4, 'hudNudgeX default 0 must map to center step 4');
+            assert.strictEqual(hudXComp.cells['0:TextDescription'], 'HUD horizontal offset: 0 px');
+            assert.strictEqual(clusXComp.cells['0:Value'], 3, 'clusterNudgeX default 0 must map to center step 3');
+
+            // Turn HUD horizontal slider right (+10 px -> step 5) and left twice (-10 px -> step 3)
+            hudXComp.turn(+1);
+            await wait(30);
+            assert.strictEqual(hu.settings.get('hudNudgeX'), 10);
+            assert.strictEqual(hudXComp.cells['0:TextDescription'], 'HUD horizontal offset: +10 px');
+            hudXComp.turn(-1);
+            hudXComp.turn(-1);
+            await wait(30);
+            assert.strictEqual(hu.settings.get('hudNudgeX'), -10);
+            assert.strictEqual(hudXComp.cells['0:TextDescription'], 'HUD horizontal offset: -10 px');
+
+            // Switch units to Metric and turn warm oil threshold slider to 80°C (step 3)
+            hu.ui.comp('SET_UNITSYSTEM').emit('action', { row: 2 }); // metric
+            await wait(30);
+            assert.strictEqual(oilComp.cells['0:TextDescription'], 'Warm oil threshold: 75\u00b0C');
+            oilComp.turn(+1);
+            await wait(30);
+            assert.strictEqual(hu.settings.get('coldOilC'), 80);
+            assert.strictEqual(oilComp.cells['0:TextDescription'], 'Warm oil threshold: 80\u00b0C');
+
+            // Switch language to Spanish -> slider TextDescription updates live to Spanish
+            hu.ui.comp('SET_LANGUAGE').emit('action', { row: 2 }); // es
+            await wait(50);
+            assert.strictEqual(oilComp.cells['0:TextDescription'], 'Umbral de aceite caliente: 80\u00b0C');
+            assert.strictEqual(hudXComp.cells['0:TextDescription'], 'Desplazamiento horizontal HUD: -10 px');
+        } finally {
+            if (hu.ctx && typeof hu.ctx.stop === 'function') hu.ctx.stop();
+            if (prevIpc === undefined) delete process.env.CLUSTER_INFO_DIR; else process.env.CLUSTER_INFO_DIR = prevIpc;
+            if (prevSock === undefined) delete process.env.CLUSTER_METRICS_SOCKET; else process.env.CLUSTER_METRICS_SOCKET = prevSock;
+            if (prevBench === undefined) delete process.env.CLUSTER_METRICS_BENCH; else process.env.CLUSTER_METRICS_BENCH = prevBench;
+            try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (e) {}
+        }
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {
