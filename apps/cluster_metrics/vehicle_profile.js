@@ -74,6 +74,20 @@ function pickHigherAlert(cur, cand) {
     return rank(cand) > rank(cur) ? cand : cur;
 }
 
+function resolveTempThresholds(settingsObj) {
+    const s = settingsObj || {};
+    const clampNum = (v, defVal, lo, hi) => {
+        const n = (v !== undefined && v !== null && v !== '') ? Number(v) : defVal;
+        const r = isFinite(n) ? Math.round(n) : defVal;
+        return Math.max(lo, Math.min(hi, r));
+    };
+    const coldOilC = clampNum(s.coldOilC, 75, 50, 100);
+    const oilWarnC = clampNum(s.oilWarnC, 118, 95, 145);
+    const coolantWarnC = clampNum(s.coolantWarnC, 108, 90, 125);
+    const gearboxWarnC = clampNum(s.gearboxWarnC, 105, 85, 130);
+    return { coldOilC, oilWarnC, coolantWarnC, gearboxWarnC };
+}
+
 function detectAnomalies(telemetry, settings, units, state, nowMs, ctxInfo) {
     const t = telemetry || {};
     const s = settings || {};
@@ -235,11 +249,18 @@ function detectAnomalies(telemetry, settings, units, state, nowMs, ctxInfo) {
     }
 
     // 2. POWERTRAIN THERMALS DOMAIN (`thermals`): Gearbox, Engine Oil, Coolant, HV Battery, Cold-Oil RPM
+    const thresh = resolveTempThresholds(s);
+    const gbxWarnC = thresh.gearboxWarnC;
+    const gbxCritC = gbxWarnC + 10;
+    const oilAlertC = thresh.oilWarnC + 7;
+    const oilCritC = thresh.oilWarnC + 14;
+    const coolWarnC = thresh.coolantWarnC;
+    const coolCritC = coolWarnC + 6;
     let worstTherm = null;
     if (wantThermals) {
-        if (typeof t.gearboxOilC === 'number' && isFinite(t.gearboxOilC) && t.gearboxOilC >= 105) {
-            const gCrit = t.gearboxOilC >= 115;
-            const limTxt = (units && units.tempUnit === 'F') ? (gCrit ? '239\u00B0F' : '221\u00B0F') : (gCrit ? '115\u00B0C' : '105\u00B0C');
+        if (typeof t.gearboxOilC === 'number' && isFinite(t.gearboxOilC) && t.gearboxOilC >= gbxWarnC) {
+            const gCrit = t.gearboxOilC >= gbxCritC;
+            const limTxt = fmtTemp(gCrit ? gbxCritC : gbxWarnC);
             worstTherm = pickHigherAlert(worstTherm, {
                 id: 'gbox',
                 page: 'thermals',
@@ -254,9 +275,9 @@ function detectAnomalies(telemetry, settings, units, state, nowMs, ctxInfo) {
             });
         }
 
-        if (typeof t.oilTempC === 'number' && isFinite(t.oilTempC) && t.oilTempC >= 125) {
-            const oCrit = t.oilTempC >= 132;
-            const limTxt = (units && units.tempUnit === 'F') ? (oCrit ? '270\u00B0F' : '257\u00B0F') : (oCrit ? '132\u00B0C' : '125\u00B0C');
+        if (typeof t.oilTempC === 'number' && isFinite(t.oilTempC) && t.oilTempC >= oilAlertC) {
+            const oCrit = t.oilTempC >= oilCritC;
+            const limTxt = fmtTemp(oCrit ? oilCritC : oilAlertC);
             worstTherm = pickHigherAlert(worstTherm, {
                 id: 'oil_temp',
                 page: 'thermals',
@@ -271,9 +292,9 @@ function detectAnomalies(telemetry, settings, units, state, nowMs, ctxInfo) {
             });
         }
 
-        if (typeof t.coolantTempC === 'number' && isFinite(t.coolantTempC) && t.coolantTempC >= 108) {
-            const cCrit = t.coolantTempC >= 114;
-            const limTxt = (units && units.tempUnit === 'F') ? (cCrit ? '237\u00B0F' : '226\u00B0F') : (cCrit ? '114\u00B0C' : '108\u00B0C');
+        if (typeof t.coolantTempC === 'number' && isFinite(t.coolantTempC) && t.coolantTempC >= coolWarnC) {
+            const cCrit = t.coolantTempC >= coolCritC;
+            const limTxt = fmtTemp(cCrit ? coolCritC : coolWarnC);
             worstTherm = pickHigherAlert(worstTherm, {
                 id: 'coolant_temp',
                 page: 'thermals',
@@ -575,6 +596,7 @@ class VehicleProfile {
 module.exports = {
     VehicleProfile,
     coldRevCeilingRpm,
+    resolveTempThresholds,
     domainPageOfAlert,
     createAlertState,
     updateBrakeHeat,

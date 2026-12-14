@@ -46,6 +46,7 @@ const {
 const { getCarTopSchematic } = require('./car_schematic');
 const { COVER_SIDE, paginateTitle, buildRightWidgetCycle, resolveRightWidgetPage } = require('./media_tracker');
 const { computeIceBatteryCharge } = require('./signals');
+const { resolveTempThresholds } = require('./vehicle_profile');
 const { metres: navMetres } = require('./nav_tracker');
 const { domainPageOfAlert } = require('./vehicle_profile');
 
@@ -783,7 +784,8 @@ function resolveCornerRightMode(settingVal, profile, t, hvSocGaugeOn) {
     return 'iat';
 }
 
-function formatCornerRightMetric(t, units, mode, lang) {
+function formatCornerRightMetric(t, units, mode, lang, tempThresh) {
+    const thresh = (tempThresh && typeof tempThresh === 'object') ? tempThresh : resolveTempThresholds(null);
     let tag = '12V';
     let valText = '--';
     let col = COL.dim;
@@ -817,7 +819,9 @@ function formatCornerRightMetric(t, units, mode, lang) {
     } else if (mode === 'gbx') {
         tag = tr(lang, 'ov.tag.gbx', 'GBX');
         valText = formatTemp(t.gearboxOilC, units).text;
-        col = (typeof t.gearboxOilC === 'number' && t.gearboxOilC >= 105) ? COL.amber : COL.white;
+        col = (typeof t.gearboxOilC === 'number' && t.gearboxOilC >= thresh.gearboxWarnC + 10)
+            ? COL.red
+            : ((typeof t.gearboxOilC === 'number' && t.gearboxOilC >= thresh.gearboxWarnC) ? COL.amber : COL.white);
     } else if (mode === 'v12') {
         tag = '12V';
         valText = (typeof t.v12 === 'number' && isFinite(t.v12)) ? (t.v12.toFixed(1) + 'V') : '--';
@@ -1196,6 +1200,7 @@ class OverlayRenderer {
         const showBsLine2 = belowSpeedLine2 !== 'off';
         const brakeMode = s.brakeIndicator || 'bar_num';
         const cornerLeftMode = s.cornerLeftDisplay || 'oil_cool';
+        const tempThresh = resolveTempThresholds(s);
         const hvSocGaugeEnabled = s.hvSocGauge !== false;
         const cabinTempEnabled = s.cabinTempDisplay !== false;
         const cornerRightMode = resolveCornerRightMode(s.cornerRightDisplay, profile, t, hvSocGaugeEnabled);
@@ -1542,7 +1547,7 @@ class OverlayRenderer {
             };
             const lCl = this._ensureOrLocal('corner_left', Object.assign({ target: 'panel', visible: cornerLeftMode !== 'off', z: 12 }, clRect));
             if (cornerLeftMode !== 'off') {
-                this._paintCornerLeft(lCl.cv, t, units, cornerLeftMode, Number(s.coldOilC) || 75, lang);
+                this._paintCornerLeft(lCl.cv, t, units, cornerLeftMode, tempThresh, lang);
                 this._setVisible('corner_left', true);
                 this._upload('corner_left');
             } else {
@@ -1558,7 +1563,7 @@ class OverlayRenderer {
             };
             const lCr = this._ensureOrLocal('corner_right', Object.assign({ target: 'panel', visible: cornerRightMode !== 'off', z: 12 }, crRect));
             if (cornerRightMode !== 'off') {
-                this._paintCornerRight(lCr.cv, t, units, cornerRightMode, lang);
+                this._paintCornerRight(lCr.cv, t, units, cornerRightMode, lang, tempThresh);
                 this._setVisible('corner_right', true);
                 this._upload('corner_right');
             } else {
@@ -1704,9 +1709,10 @@ class OverlayRenderer {
                         Math.round(t.oilTempC || -99), Math.round(t.gearboxOilC || -99),
                         Math.round(t.battTempC || -99), Math.round(t.iatC || -99),
                         maxTyreC !== null ? Math.round(maxTyreC) : -99,
+                        tempThresh.coldOilC, tempThresh.oilWarnC, tempThresh.gearboxWarnC,
                     ].join('|');
                     if (rwKey !== this.lastRightWidgetKey || !lRw.prevBuf) {
-                        this._paintRightPerformance(lRw.cv, t, profile, units, Number(s.coldOilC) || 75, lang);
+                        this._paintRightPerformance(lRw.cv, t, profile, units, tempThresh, lang);
                         this.lastRightWidgetKey = rwKey;
                     }
                 } else if (rightWidgetPage === 'health') {
@@ -1761,10 +1767,11 @@ class OverlayRenderer {
                         lang, units.tempUnit, profile ? profile.vehicleType : 'phev', badgeTxt, this._alertDismissed ? 1 : 0,
                         Math.round(t.gearboxOilC || -99), Math.round(t.oilTempC || -99),
                         Math.round(t.coolantTempC || -99), Math.round(t.battTempC || -99), Math.round(t.iatC || -99),
+                        tempThresh.oilWarnC, tempThresh.coolantWarnC, tempThresh.gearboxWarnC,
                         thAlert ? [thAlert.id, thAlert.severity, thAlert.title || thAlert.label, thAlert.heroVal || '', thAlert.detail || ''].join(':') : 'ok',
                     ].join('|');
                     if (rwKey !== this.lastRightWidgetKey || !lRw.prevBuf) {
-                        this._paintRightThermals(lRw.cv, t, profile, thAlert, units, { badgeTxt, dismissed: this._alertDismissed, lang });
+                        this._paintRightThermals(lRw.cv, t, profile, thAlert, units, { badgeTxt, dismissed: this._alertDismissed, lang, tempThresh });
                         this.lastRightWidgetKey = rwKey;
                     }
                 } else if (rightWidgetPage === 'electrical' || rightWidgetPage === 'alert:electrical') {
@@ -1978,7 +1985,7 @@ class OverlayRenderer {
                 visible: cornerLeftMode !== 'off', z: 20,
             });
             if (cornerLeftMode !== 'off') {
-                this._paintMapLeft(lMapLeft.cv, t, units, cornerLeftMode, Number(s.coldOilC) || 75, lang);
+                this._paintMapLeft(lMapLeft.cv, t, units, cornerLeftMode, tempThresh, lang);
                 this._setVisible('map_left', true);
                 this._upload('map_left');
             } else {
@@ -2003,7 +2010,7 @@ class OverlayRenderer {
                 this._paintMapRight(
                     lMapRight.cv, gearOnMapRight, t, units, cornerRightMode,
                     showBrakeRail, brakeMode === 'bar_num' && (brakeLit === 0 || !brakeHold),
-                    fg, brakeLit, Boolean(t.absActive), alertMap, iceChargeKw, lang
+                    fg, brakeLit, Boolean(t.absActive), alertMap, iceChargeKw, lang, tempThresh
                 );
                 this._setVisible('map_right', true);
                 this._upload('map_right');
@@ -2217,28 +2224,34 @@ class OverlayRenderer {
         }
     }
 
-    _paintCornerLeft(cv, t, units, mode, coldOilC, lang) {
+    _paintCornerLeft(cv, t, units, mode, coldOrThresh, lang) {
         cv.clear(COL.clear);
+        const thresh = (coldOrThresh && typeof coldOrThresh === 'object')
+            ? coldOrThresh
+            : resolveTempThresholds({ coldOilC: coldOrThresh });
         const oil = formatTemp(t.oilTempC, units);
-        const isColdOil = typeof t.oilTempC === 'number' && t.oilTempC < coldOilC;
-        const isHotOil = typeof t.oilTempC === 'number' && t.oilTempC >= 118;
-        const colOil = isColdOil ? COL.icyBlue : (isHotOil ? COL.amber : COL.white);
+        const isColdOil = typeof t.oilTempC === 'number' && t.oilTempC < thresh.coldOilC;
+        const isCritOil = typeof t.oilTempC === 'number' && t.oilTempC >= thresh.oilWarnC + 14;
+        const isHotOil = typeof t.oilTempC === 'number' && t.oilTempC >= thresh.oilWarnC;
+        const colOil = isColdOil ? COL.icyBlue : (isCritOil ? COL.red : (isHotOil ? COL.amber : COL.white));
         drawTextOutline(cv, tr(lang, 'ov.tag.oil', 'OIL') + ' ' + oil.text, 3, 24, 22, colOil, { font: 'bold', align: 'left' });
 
         if (mode === 'oil_gbx') {
             const gbx = formatTemp(t.gearboxOilC, units);
-            const colGbx = (typeof t.gearboxOilC === 'number' && t.gearboxOilC >= 105) ? COL.amber : COL.softBlue;
+            const colGbx = (typeof t.gearboxOilC === 'number' && t.gearboxOilC >= thresh.gearboxWarnC + 10)
+                ? COL.red
+                : ((typeof t.gearboxOilC === 'number' && t.gearboxOilC >= thresh.gearboxWarnC) ? COL.amber : COL.softBlue);
             drawTextOutline(cv, tr(lang, 'ov.tag.gbx', 'GBX') + ' ' + gbx.text, 3, 53, 21, colGbx, { font: 'bold', align: 'left' });
         } else {
             const cool = formatTemp(t.coolantTempC, units);
-            const colCool = (typeof t.coolantTempC === 'number' && t.coolantTempC >= 108) ? COL.red : COL.softBlue;
+            const colCool = (typeof t.coolantTempC === 'number' && t.coolantTempC >= thresh.coolantWarnC) ? COL.red : COL.softBlue;
             drawTextOutline(cv, tr(lang, 'ov.tag.cl', 'CL') + ' ' + cool.text, 3, 53, 22, colCool, { font: 'bold', align: 'left' });
         }
     }
 
-    _paintCornerRight(cv, t, units, mode, lang) {
+    _paintCornerRight(cv, t, units, mode, lang, tempThresh) {
         cv.clear(COL.clear);
-        const m = formatCornerRightMetric(t, units, mode, lang);
+        const m = formatCornerRightMetric(t, units, mode, lang, tempThresh);
         // Single-row bottom-aligned layout inside KOMBI4's safe pocket (1816..1914, 646..712):
         // keeps upper half (py < 33, world y = 646..678) 100% transparent so BMW's ICE cold-start
         // "cold" coolant label never overlaps, while staying clear of EV_RANGE (<= 1814) & SOC_GAUGE (<= 642).
@@ -2923,8 +2936,11 @@ class OverlayRenderer {
 
         const bHeat = (typeof prof.brakeHeatPct === 'number' && isFinite(prof.brakeHeatPct))
             ? clamp(Math.round(prof.brakeHeatPct), 0, 100) : 0;
-        const anyHot = (typeof tel.oilTempC === 'number' && tel.oilTempC >= 118) ||
-            (typeof tel.gearboxOilC === 'number' && tel.gearboxOilC >= 105) ||
+        const perfThresh = (coldOilC && typeof coldOilC === 'object')
+            ? coldOilC
+            : resolveTempThresholds({ coldOilC });
+        const anyHot = (typeof tel.oilTempC === 'number' && tel.oilTempC >= perfThresh.oilWarnC) ||
+            (typeof tel.gearboxOilC === 'number' && tel.gearboxOilC >= perfThresh.gearboxWarnC) ||
             (isPhev && typeof tel.battTempC === 'number' && tel.battTempC >= 42) ||
             bHeat >= 55;
 
@@ -3159,8 +3175,8 @@ class OverlayRenderer {
         // ---- ZONE 3: BIG 4-LIMITER THERMAL HEADROOM STRIP (y = 368..450, ZERO BOXES) ----
         const maxTyreC = maxTpmsTempC(tel.tpms);
         const limSpecs = [
-            { lbl: tr(lang, 'ov.tag.oil', 'OIL'), valC: tel.oilTempC, lo: 20, warn: 118, crit: 132, coldLo: coldOilC || 75 },
-            { lbl: tr(lang, 'ov.tag.gbx', 'GBX'), valC: tel.gearboxOilC, lo: 20, warn: 105, crit: 115, coldLo: 40 },
+            { lbl: tr(lang, 'ov.tag.oil', 'OIL'), valC: tel.oilTempC, lo: 20, warn: perfThresh.oilWarnC, crit: perfThresh.oilWarnC + 14, coldLo: perfThresh.coldOilC },
+            { lbl: tr(lang, 'ov.tag.gbx', 'GBX'), valC: tel.gearboxOilC, lo: 20, warn: perfThresh.gearboxWarnC, crit: perfThresh.gearboxWarnC + 10, coldLo: 40 },
             isPhev
                 ? { lbl: tr(lang, 'ov.tag.hv', 'HV'), valC: tel.battTempC, lo: -10, warn: 42, crit: 48, coldLo: 5 }
                 : { lbl: tr(lang, 'ov.tag.iat', 'IAT'), valC: tel.iatC, lo: 0, warn: 55, crit: 70, coldLo: null },
@@ -3651,9 +3667,10 @@ class OverlayRenderer {
             const tw = 174, th = 104, gap = 16;
             const c0 = midX - tw - Math.round(gap / 2);
             const c1 = midX + Math.round(gap / 2);
-            drawTile(c0, 140, tw, th, tr(lang, 'ov.therm.gearbox', 'GEARBOX'), t && t.gearboxOilC, 20, 105, 115);
-            drawTile(c1, 140, tw, th, tr(lang, 'ov.therm.engineOil', 'ENGINE OIL'), t && t.oilTempC, 20, 125, 132);
-            drawTile(c0, 260, tw, th, tr(lang, 'ov.therm.coolant', 'COOLANT'), t && t.coolantTempC, 20, 108, 114);
+            const tTh = (opts && opts.tempThresh && typeof opts.tempThresh === 'object') ? opts.tempThresh : resolveTempThresholds(null);
+            drawTile(c0, 140, tw, th, tr(lang, 'ov.therm.gearbox', 'GEARBOX'), t && t.gearboxOilC, 20, tTh.gearboxWarnC, tTh.gearboxWarnC + 10);
+            drawTile(c1, 140, tw, th, tr(lang, 'ov.therm.engineOil', 'ENGINE OIL'), t && t.oilTempC, 20, tTh.oilWarnC + 7, tTh.oilWarnC + 14);
+            drawTile(c0, 260, tw, th, tr(lang, 'ov.therm.coolant', 'COOLANT'), t && t.coolantTempC, 20, tTh.coolantWarnC, tTh.coolantWarnC + 6);
             if (isPhev) {
                 drawTile(c1, 260, tw, th, tr(lang, 'ov.therm.hvBatt', 'HV BATT'), t && t.battTempC, -10, 42, 48, 0);
             } else {
@@ -4157,29 +4174,35 @@ class OverlayRenderer {
         }
     }
 
-    _paintMapLeft(cv, t, units, mode, coldOilC, lang) {
+    _paintMapLeft(cv, t, units, mode, coldOrThresh, lang) {
         cv.clear(COL.clear);
+        const thresh = (coldOrThresh && typeof coldOrThresh === 'object')
+            ? coldOrThresh
+            : resolveTempThresholds({ coldOilC: coldOrThresh });
         const oil = formatTemp(t.oilTempC, units);
-        const isColdOil = typeof t.oilTempC === 'number' && t.oilTempC < coldOilC;
-        const isHotOil = typeof t.oilTempC === 'number' && t.oilTempC >= 118;
-        const colOil = isColdOil ? COL.icyBlue : (isHotOil ? COL.amber : COL.white);
+        const isColdOil = typeof t.oilTempC === 'number' && t.oilTempC < thresh.coldOilC;
+        const isCritOil = typeof t.oilTempC === 'number' && t.oilTempC >= thresh.oilWarnC + 14;
+        const isHotOil = typeof t.oilTempC === 'number' && t.oilTempC >= thresh.oilWarnC;
+        const colOil = isColdOil ? COL.icyBlue : (isCritOil ? COL.red : (isHotOil ? COL.amber : COL.white));
         drawTextOutline(cv, tr(lang, 'ov.tag.oil', 'OIL'), 4, 27, 18, COL.tagBlue, { font: 'bold', align: 'left' });
         drawTextOutline(cv, oil.text, 50, 28, 24, colOil, { font: 'bold', align: 'left' });
 
         if (mode === 'oil_gbx') {
             const gbx = formatTemp(t.gearboxOilC, units);
-            const colGbx = (typeof t.gearboxOilC === 'number' && t.gearboxOilC >= 105) ? COL.amber : COL.white;
+            const colGbx = (typeof t.gearboxOilC === 'number' && t.gearboxOilC >= thresh.gearboxWarnC + 10)
+                ? COL.red
+                : ((typeof t.gearboxOilC === 'number' && t.gearboxOilC >= thresh.gearboxWarnC) ? COL.amber : COL.white);
             drawTextOutline(cv, tr(lang, 'ov.tag.gbx', 'GBX'), 4, 58, 18, COL.tagBlue, { font: 'bold', align: 'left' });
             drawTextOutline(cv, gbx.text, 50, 59, 24, colGbx, { font: 'bold', align: 'left' });
         } else {
             const cool = formatTemp(t.coolantTempC, units);
-            const colCool = (typeof t.coolantTempC === 'number' && t.coolantTempC >= 108) ? COL.red : COL.white;
+            const colCool = (typeof t.coolantTempC === 'number' && t.coolantTempC >= thresh.coolantWarnC) ? COL.red : COL.white;
             drawTextOutline(cv, tr(lang, 'ov.tag.cl', 'CL'), 4, 58, 18, COL.tagBlue, { font: 'bold', align: 'left' });
             drawTextOutline(cv, cool.text, 50, 59, 24, colCool, { font: 'bold', align: 'left' });
         }
     }
 
-    _paintMapRight(cv, gearStr, t, units, cornerRightMode, showBrakeRail, showBrakeNum, fg, litCount, absActive, alertObj, iceChargeKw, lang) {
+    _paintMapRight(cv, gearStr, t, units, cornerRightMode, showBrakeRail, showBrakeNum, fg, litCount, absActive, alertObj, iceChargeKw, lang, tempThresh) {
         cv.clear(COL.clear);
 
         const mapAlertTxt = alertObj && (alertObj.hudText || alertObj.label);
@@ -4226,7 +4249,7 @@ class OverlayRenderer {
         }
 
         if (cornerRightMode !== 'off') {
-            const m = formatCornerRightMetric(t, units, cornerRightMode, lang);
+            const m = formatCornerRightMetric(t, units, cornerRightMode, lang, tempThresh);
             const valX = cv.w - 6;
             const valW = drawTextOutline(cv, m.valText, valX, 60, 28, m.col, { font: 'num', align: 'right' });
             drawTextOutline(cv, m.tag, valX - valW - 6, 58, 18, COL.tagGray, { font: 'bold', align: 'right' });
@@ -4412,6 +4435,8 @@ module.exports = {
     changes,
     resolveCornerRightMode,
     resolveCabinTempX,
+    resolveTempThresholds,
+    formatCornerRightMetric,
     formatLeadHeadwayParts,
     formatEfficiencyStatus,
     performanceDrivePalette,
