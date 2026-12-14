@@ -18,7 +18,7 @@ const { fromValue: conditionFromValue, isParked: conditionIsParked, watchPower }
 const { decodeCarUnits, resolveUnits } = require('./units');
 const { NavTracker } = require('./nav_tracker');
 const { MediaTracker } = require('./media_tracker');
-const { HudAlertTracker } = require('./hud_alert_tracker');
+const { HudAlertTracker, decodeCallState } = require('./hud_alert_tracker');
 const { parseHmiLanguage } = require('./i18n');
 
 const IPC_STALE_MS = 3000;
@@ -2198,6 +2198,10 @@ class SignalHub {
         this._langBySource = { hmicontext: null, hmicontext2: null };
         this.onLanguageChange = typeof this.opts.onLanguageChange === 'function' ? this.opts.onLanguageChange : null;
         this.onSleepStateChange = typeof this.opts.onSleepStateChange === 'function' ? this.opts.onSleepStateChange : null;
+        this.onCallStateChange = typeof this.opts.onCallStateChange === 'function' ? this.opts.onCallStateChange : null;
+        this.callState = 0;
+        this.callStateChangedAt = 0;
+        this.callEndedAt = 0;
         this._condIgnitionFields = Object.create(null);
         this._condIgnitionUntil = 0;
         this._lastSleepActive = false;
@@ -3023,6 +3027,8 @@ class SignalHub {
         const wantPerformance = (enabled && wantPanel && perfEnabled) || forceAll;
         const wantNav = (enabled && wantHud) || forceAll;
         const wantHudAlerts = (enabled && wantHud) || forceAll;
+        const wantClusterCallYield = Boolean(enabled && wantCluster && s.clusterCallYield === true);
+        const wantCallState = wantClusterCallYield || wantHudAlerts || forceAll;
 
         const crMode = s.cornerRightDisplay || 'auto';
         const clMode = s.cornerLeftDisplay || 'oil_cool';
@@ -3044,6 +3050,7 @@ class SignalHub {
             performance: wantPerformance,
             nav: wantNav,
             hudAlerts: wantHudAlerts,
+            callState: wantCallState,
             effReason: wantIceReason,
             effSailing: wantSailing,
             brakeUds: (enabled && (wantPerformance || (wantCluster && (s.brakeIndicator || 'bar_num') !== 'off') || (wantHud && anyHudBrake))) || forceAll,
@@ -3248,6 +3255,16 @@ class SignalHub {
             },
         });
 
+        this._setDynSub('callState', wantCallState, 'de.bmw.infotainment.connectivity.telephony.ConnectivityAggregator', '1', {
+            aggregatedCallState: (v) => {
+                this.feedCallState(v, Date.now());
+            },
+        }, () => {
+            this.callState = 0;
+            this.callStateChangedAt = 0;
+            this.callEndedAt = 0;
+        });
+
         if (wantNav && !this._navActive) {
             this._navActive = true;
             this.navTracker.start(this.ctx, this.log, () => Boolean(this._demand.nav));
@@ -3258,7 +3275,7 @@ class SignalHub {
 
         if (wantHudAlerts && !this._hudAlertsActive) {
             this._hudAlertsActive = true;
-            this.hudAlertTracker.start(this.ctx, this.log);
+            this.hudAlertTracker.start(this.ctx, this.log, { skipCallState: true });
         } else if (!wantHudAlerts && this._hudAlertsActive) {
             this._hudAlertsActive = false;
             this.hudAlertTracker.stop();
@@ -3283,6 +3300,7 @@ class SignalHub {
             resetLogic: Boolean(this._dynSubs.resetLogic3 || this._dynSubs.resetLogic1),
             effReason: Boolean(this._dynSubs.effReason),
             media: this._mediaActive,
+            callState: Boolean(this._dynSubs.callState),
             nav: this._navActive,
             hudAlerts: this._hudAlertsActive,
             brakeUds: Boolean(this._demand.brakeUds),
@@ -4014,10 +4032,40 @@ class SignalHub {
         return this.navTracker.routing() && !this.navTracker.phonesMismatch();
     }
 
+    feedCallState(v, nowMs) {
+        const st = decodeCallState(v);
+        if (st === null) return;
+        const now = (typeof nowMs === 'number' && isFinite(nowMs)) ? nowMs : Date.now();
+        if (this.hudAlertTracker && this._hudAlertsActive) {
+            this.hudAlertTracker.feedCallState(v, now);
+        }
+        const prev = this.callState;
+        if (st === prev) return;
+        this.callState = st;
+        this.callStateChangedAt = now;
+        if (st === 0 && prev > 0) {
+            this.callEndedAt = now;
+        } else if (st > 0) {
+            this.callEndedAt = 0;
+        }
+        if (typeof this.onCallStateChange === 'function') {
+            try { this.onCallStateChange(st, prev); } catch (e) { /* ignore listener error */ }
+        }
+    }
+
     snapshot(nowMs) {
         const now = typeof nowMs === 'number' && isFinite(nowMs) ? nowMs : Date.now();
         const demoMode = (this.ctx.settings && this.ctx.settings.get('demo')) || 'auto';
         const probeRemainingSec = this.probe.untilMs > now ? Math.ceil((this.probe.untilMs - now) / 1000) : 0;
+
+        const rawCallState = this.callState || 0;
+        const callRingingStale = (rawCallState === 1 || rawCallState === 3) &&
+            this.callStateChangedAt > 0 && (now - this.callStateChangedAt) > 120000;
+        const effCallState = callRingingStale ? 0 : rawCallState;
+        const callActive = effCallState > 0;
+        const callRinging = effCallState === 1 || effCallState === 3;
+        const callEndedAt = this.callEndedAt || 0;
+        const callHoldActive = callActive || (callEndedAt > 0 && now >= callEndedAt && (now - callEndedAt) < 2000);
 
         if (this.isDemoActive()) {
             const vehPref = (this.ctx.settings && this.ctx.settings.get('vehicle')) || 'auto';
@@ -4057,6 +4105,11 @@ class SignalHub {
             d.peakG = d.gearbox.peakG;
             d.bcRawDiag = 'DEMO';
             d.displayLanguage = this.live.displayLanguage || null;
+            d.callState = effCallState;
+            d.callActive = callActive;
+            d.callRinging = callRinging;
+            d.callEndedAt = callEndedAt;
+            d.callHoldActive = callHoldActive;
             return d;
         }
 
@@ -4250,6 +4303,11 @@ class SignalHub {
             huPowerRaw: l.huPowerRaw || '',
             diagParked: Boolean(this.diag && this.diag.parked),
             sleepActive: this.isSleepActive(now),
+            callState: effCallState,
+            callActive,
+            callRinging,
+            callEndedAt,
+            callHoldActive,
             demo: false,
         };
     }

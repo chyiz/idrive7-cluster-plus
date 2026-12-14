@@ -390,6 +390,11 @@ function createBackgroundRuntime(bg) {
     hub.onSleepStateChange = () => {
         try { state.tick(Date.now(), false); } catch (e) { /* ignore */ }
     };
+    hub.onCallStateChange = () => {
+        if (settings.get('clusterCallYield') === true || settings.get('displayTarget') !== 'cluster') {
+            try { state.tick(Date.now(), false); } catch (e) { /* ignore */ }
+        }
+    };
     hub.start();
     renderer.connect();
     hub.syncDemand(settings.values, { diagVisible: false });
@@ -891,8 +896,9 @@ mgu.run({
             const clusterModeNote = renderer.slotStatus.conflictSlot
                 ? (renderer.slotStatus.panelSlot + ' (BLOCKS POWER GAUGE - revert local.conf!)')
                 : (sum.sleepYield ? 'sleep release (cond=' + String(t.carCondition !== null && t.carCondition !== undefined ? t.carCondition : '-') + ', huOff=' + (t.huOff ? 1 : 0) + ')'
-                    : (sum.showMapOverlay ? 'map 0x100 (BC widget OK)'
-                        : (sum.panelAllowed ? ('panel ' + renderer.slotStatus.panelSlot + ' [RW:' + (sum.rightWidgetPage || 'off') + ']') : 'cluster idle')));
+                    : (sum.phoneCallYield ? 'phone call yield'
+                        : (sum.showMapOverlay ? 'map 0x100 (BC widget OK)'
+                            : (sum.panelAllowed ? ('panel ' + renderer.slotStatus.panelSlot + ' [RW:' + (sum.rightWidgetPage || 'off') + ']') : 'cluster idle'))));
             const hudNote = sum.hudYieldedToNav ? ('HUD yielded (' + (sum.hudYieldReason || 'nav') + ')')
                 : (sum.wocHudOverlay ? 'HUD 3-line over Waze'
                     : (sum.showHudAlertCard ? ('HUD Alert (' + (sum.hudNavAlert ? sum.hudNavAlert.title : 'Road') + (sum.hudAlertFlashing ? ' flash' : '') + ')')
