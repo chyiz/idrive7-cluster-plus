@@ -14,6 +14,7 @@ const fs = require('fs');
 const path = require('path');
 const { ReadOnlyDiag } = require('./lib/upstream/readonly-diag');
 const { DidReader } = require('./lib/upstream/dids');
+const { fromValue: conditionFromValue, isParked: conditionIsParked, watchPower } = require('./lib/upstream/condition');
 const { decodeCarUnits, resolveUnits } = require('./units');
 const { NavTracker } = require('./nav_tracker');
 const { MediaTracker } = require('./media_tracker');
@@ -2196,6 +2197,11 @@ class SignalHub {
         this._egsFails = 0;
         this._langBySource = { hmicontext: null, hmicontext2: null };
         this.onLanguageChange = typeof this.opts.onLanguageChange === 'function' ? this.opts.onLanguageChange : null;
+        this.onSleepStateChange = typeof this.opts.onSleepStateChange === 'function' ? this.opts.onSleepStateChange : null;
+        this._condIgnitionFields = Object.create(null);
+        this._condIgnitionUntil = 0;
+        this._lastSleepActive = false;
+        this._lastCondRawLog = '';
         this.hvacState = createHvacState();
         this.chargingRaw = { _shorePowerSince: 0 };
         this.tpmsRaw = { p: {}, target: {}, temp: {}, psiSeen: false };
@@ -2481,24 +2487,82 @@ class SignalHub {
             },
         });
 
-        const onVehicleCondition = (v) => {
-            const rawCond = v && v.statusConditionVehicle;
-            if (typeof rawCond === 'number') {
-                const locked = rawCond <= 3;
-                const wasLocked = Boolean(this.live.carLocked);
-                this.live.carLocked = locked;
-                if (wasLocked && !locked) this.wakeUds();
-            } else if (typeof rawCond === 'string') {
-                const u = rawCond.toUpperCase();
-                const locked = /PARK|SLEEP|STANDBY|KUNDE_NICHT_IM_FZG|WOHNEN_AUS|PAD_OFF/.test(u) && !/FAHREN|DRIV|PRUEFEN|WOHNEN$|PAD_ON/.test(u);
-                const wasLocked = Boolean(this.live.carLocked);
-                this.live.carLocked = locked;
-                if (wasLocked && !locked) this.wakeUds();
+        const emitSleepStateChange = (why) => {
+            const nowSleep = this.isSleepActive();
+            if (nowSleep !== this._lastSleepActive) {
+                this._lastSleepActive = nowSleep;
+                this.log.info('[sleep-diag] sleepActive=' + nowSleep + ' (' + why +
+                    ', cond=' + String(this.live.carCondition !== undefined ? this.live.carCondition : '-') +
+                    ', locked=' + Boolean(this.live.carLocked) +
+                    ', huOff=' + Boolean(this.live.huOff) +
+                    ', diagParked=' + Boolean(this.diag && this.diag.parked) + ')');
+                if (typeof this.onSleepStateChange === 'function') {
+                    try { this.onSleepStateChange(nowSleep, why); } catch (e) { /* ignore */ }
+                }
             }
         };
+
+        const onVehicleCondition = (fieldName, v) => {
+            const n = conditionFromValue(v, false);
+            const rawCond = v && v.statusConditionVehicle;
+            if (n === undefined) {
+                // Unavailable / SIGNAL_UNBEFUELLT (15): NEVER flip carLocked to false or call wakeUds()!
+                // Mirror upstream PR #315: expire ignition grace after 3001ms when last ignition copy goes unavailable.
+                if (rawCond === 15 || rawCond === 'SIGNAL_UNBEFUELLT') {
+                    delete this._condIgnitionFields[fieldName];
+                    if (Object.keys(this._condIgnitionFields).length === 0 && this._condIgnitionUntil === Infinity) {
+                        this._condIgnitionUntil = Date.now() + 3001;
+                    }
+                    const rawSig = fieldName + ':' + String(rawCond);
+                    if (rawSig !== this._lastCondRawLog) {
+                        this._lastCondRawLog = rawSig;
+                        this.log.info('[sleep-diag] ' + fieldName + '=UNAVAILABLE (' + String(rawCond) + '), keeping locked=' + Boolean(this.live.carLocked));
+                    }
+                    emitSleepStateChange('cond_unavailable');
+                }
+                return;
+            }
+            const prevCond = this.live.carCondition;
+            this.live.carCondition = n;
+            if (n >= 7) {
+                this._condIgnitionFields[fieldName] = true;
+                this._condIgnitionUntil = Infinity;
+            } else {
+                this._condIgnitionFields = Object.create(null);
+                this._condIgnitionUntil = 0;
+            }
+            const locked = conditionIsParked(n);
+            const wasLocked = Boolean(this.live.carLocked);
+            this.live.carLocked = locked;
+            if (prevCond !== n || wasLocked !== locked) {
+                this._lastCondRawLog = fieldName + ':' + n;
+                this.log.info('[sleep-diag] ' + fieldName + '=' + n + ' (raw=' + String(rawCond !== undefined ? rawCond : '-') + ', locked=' + locked + ')');
+            }
+            if (wasLocked && !locked) this.wakeUds();
+            emitSleepStateChange('cond_' + n);
+        };
         watch('de.bmw.infrastructure.VehicleCondition', {
-            VehicleCondition: onVehicleCondition,
-            vehicleConditionNoCrc: onVehicleCondition,
+            VehicleCondition: (v) => onVehicleCondition('VehicleCondition', v),
+            vehicleConditionNoCrc: (v) => onVehicleCondition('vehicleConditionNoCrc', v),
+        });
+
+        watchPower(this.ctx.signals, this.log, (on, raw) => {
+            const nextOff = !on;
+            const prevOff = Boolean(this.live.huOff);
+            this.live.huOff = nextOff;
+            this.live.huPowerRaw = raw;
+            if (prevOff !== nextOff || !this._powerSeenLog) {
+                this._powerSeenLog = true;
+                this.log.info('[sleep-diag] Lifecycle.powerStateDetailed=' + raw + ' (huOff=' + nextOff + ')');
+            }
+            emitSleepStateChange('power_' + (on ? 'on' : 'off'));
+        }).then((sub) => {
+            if (!sub) return;
+            if (this.stopped) {
+                try { sub.close(); } catch (e) { /* ignore */ }
+            } else {
+                this.subs.push(sub);
+            }
         });
 
         watch('de.bmw.infrastructure.analytics.BasicDataSet', {
@@ -3234,6 +3298,7 @@ class SignalHub {
     }
 
     pollNow() {
+        if (this.isSleepActive()) return Promise.resolve();
         this.wakeUds();
         if (typeof this._pollNowFn === 'function') {
             return this._pollNowFn();
@@ -3438,7 +3503,7 @@ class SignalHub {
         // Cooperatively signal eDrive (/tmp/mgu-edrive-wanted.json) so if eDrive is installed & running,
         // it shares live HV kW & SoC into /dev/shm/cluster-info instead of both apps competing over UDS.
         const enabled = !this.ctx.settings || this.ctx.settings.get('enabled') !== false;
-        const udsParked = Boolean(this.live.carLocked || (this.diag && this.diag.parked));
+        const udsParked = this.isSleepActive(now);
         if (enabled && !udsParked && !this.opts.noDiag && now - this._lastWantedWrite >= 1500) {
             this._lastWantedWrite = now;
             try {
@@ -3733,7 +3798,7 @@ class SignalHub {
         }, false);
 
         this._pollNowFn = async () => {
-            if (this.stopped || !link.available) return;
+            if (this.stopped || !link.available || this.isSleepActive()) return;
             try {
                 await readSmeSocAndTemp();
                 await readSmePower();
@@ -3762,14 +3827,14 @@ class SignalHub {
         };
 
         // Prime HV SoC %, HV kW, and DSC brake pressure sensor ID immediately upon startup
-        if (!this.isDemoActive() && !this.live.carLocked) {
+        if (!this.isDemoActive() && !this.isSleepActive()) {
             readSmeSocAndTemp().catch(() => {});
             readSmePower().catch(() => {});
             exclusive(() => probeDscOnce(), false).catch(() => {});
         }
 
         const isEnabled = () => !this.ctx.settings || this.ctx.settings.get('enabled') !== false;
-        const isSleeping = () => Boolean(this.live.carLocked || link.parked);
+        const isSleeping = () => this.isSleepActive();
         let dscBusy = false;
 
         // Dedicated real-time DSC 0x29 hydraulic caliper pressure loop (260 ms, ~3.8 Hz):
@@ -3918,6 +3983,14 @@ class SignalHub {
             }
         }, 2500);
         this.timers.push(slowTimer);
+    }
+
+    isSleepActive(nowMs) {
+        const now = typeof nowMs === 'number' && isFinite(nowMs) ? nowMs : Date.now();
+        const diagParked = Boolean(this.diag && this.diag.parked);
+        const ignition = now < (this._condIgnitionUntil || 0);
+        const huSleeping = Boolean(this.live.huOff && !ignition);
+        return Boolean(this.live.carLocked || huSleeping || diagParked);
     }
 
     isDemoActive() {
@@ -4171,6 +4244,12 @@ class SignalHub {
             smeAnswered: this.uds.smeAnswered,
             ipcActive: ipcFresh,
             displayLanguage: l.displayLanguage || null,
+            carLocked: Boolean(l.carLocked),
+            huOff: Boolean(l.huOff),
+            carCondition: l.carCondition !== undefined ? l.carCondition : null,
+            huPowerRaw: l.huPowerRaw || '',
+            diagParked: Boolean(this.diag && this.diag.parked),
+            sleepActive: this.isSleepActive(now),
             demo: false,
         };
     }
