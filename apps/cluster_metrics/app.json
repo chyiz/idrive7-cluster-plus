@@ -762,6 +762,10 @@
         [
           "es",
           "Spanish"
+        ],
+        [
+          "zh-CN",
+          "Chinese (Simplified)"
         ]
       ]
     },
