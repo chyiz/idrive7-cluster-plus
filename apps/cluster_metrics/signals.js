@@ -2197,7 +2197,7 @@ class DemoGenerator {
 class SignalHub {
     constructor(ctx, opts) {
         this.ctx = ctx;
-        this.log = ctx.log;
+        this.log = (ctx && ctx.log) || { info() {}, warn() {}, error() {}, debug() {} };
         this.opts = opts || {};
         this.ipcDir = this.opts.ipcDir || process.env.CLUSTER_INFO_DIR || IPC_DIR_DEFAULT;
         this.edriveWantedPath = this.opts.edriveWantedPath || process.env.EDRIVE_WANTED_PATH || EDRIVE_WANTED_DEFAULT;
