@@ -7,7 +7,7 @@
  * Strict Node 8.16.2 (ES2017): no optional chaining, no ??, no dependencies.
  */
 
-const { tr } = require('./i18n');
+const { tr, normalizeActiveLang } = require('./i18n');
 
 function clamp(v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; }
 
@@ -94,7 +94,7 @@ function detectAnomalies(telemetry, settings, units, state, nowMs, ctxInfo) {
     const st = state || createAlertState();
     const now = typeof nowMs === 'number' && isFinite(nowMs) ? nowMs : Date.now();
     const info = ctxInfo || {};
-    const lang = info.lang === 'es' ? 'es' : 'en';
+    const lang = normalizeActiveLang(info.lang);
 
     // Legacy compatibility: if smartAlerts was explicitly false and no per-category flag is true, mute all
     const anyExplicitCat = s.alertTires === true || s.alertThermals === true ||
@@ -507,7 +507,7 @@ class VehicleProfile {
         const t = telemetry || {};
         const s = settings || {};
         const now = typeof nowMs === 'number' && isFinite(nowMs) ? nowMs : Date.now();
-        const lang = langArg === 'es' ? 'es' : 'en';
+        const lang = normalizeActiveLang(langArg);
 
         // 1. Vehicle type ('auto' | 'phev' | 'ice')
         const hasHv = (t.soc !== null && t.soc !== undefined) ||

@@ -7,7 +7,12 @@
 const fs = require('fs');
 const path = require('path');
 
-const SUPPORTED_LANGS = ['en', 'es'];
+const SUPPORTED_LANGS = ['en', 'es', 'zh-CN'];
+const LANG_FALLBACK_NAMES = {
+    en: 'English',
+    es: 'Spanish',
+    'zh-CN': 'Chinese (Simplified)',
+};
 
 const HMI_BY_NUM = {
     0: 'KEINE_SPRACHE',
@@ -64,9 +69,9 @@ const HMI_LANGUAGE_META = {
     NIEDERLAENDISCH: { locale: 'nl-NL', sdkFile: 'nl_NL', appLang: 'en' },
     ARABISCH: { locale: 'ar-AE', sdkFile: 'ar_AE', appLang: 'en' },
     CHINESISCH_TRADITIONELL: { locale: 'zh-TW', sdkFile: 'zh_TW', appLang: 'en' },
-    CHINESISCH_SIMPLE: { locale: 'zh-CN', sdkFile: 'zh_CN', appLang: 'en' },
+    CHINESISCH_SIMPLE: { locale: 'zh-CN', sdkFile: 'zh_CN', appLang: 'zh-CN' },
     KANTONESISCH_TRADITIONELL: { locale: 'zh-HK', sdkFile: 'zh_TW', appLang: 'en' },
-    KANTONESISCH_SIMPLE: { locale: 'zh-CN', sdkFile: 'zh_CN', appLang: 'en' },
+    KANTONESISCH_SIMPLE: { locale: 'zh-CN', sdkFile: 'zh_yue_Hans_CN', appLang: 'zh-CN' },
     KOREANISCH: { locale: 'ko-KR', sdkFile: 'ko_KR', appLang: 'en' },
     JAPANISCH: { locale: 'ja-JP', sdkFile: 'ja_JP', appLang: 'en' },
     RUSSISCH: { locale: 'ru-RU', sdkFile: 'ru_RU', appLang: 'en' },
@@ -100,6 +105,12 @@ const ISO_LANGUAGE_META = {
     en: { enumName: 'ENGLISCH__US', locale: 'en-US', sdkFile: 'en_US', appLang: 'en' },
     'en-us': { enumName: 'ENGLISCH__US', locale: 'en-US', sdkFile: 'en_US', appLang: 'en' },
     'en-gb': { enumName: 'ENGLISCH__UK', locale: 'en-GB', sdkFile: 'en_GB', appLang: 'en' },
+    zh: { enumName: 'CHINESISCH_SIMPLE', locale: 'zh-CN', sdkFile: 'zh_CN', appLang: 'zh-CN' },
+    'zh-cn': { enumName: 'CHINESISCH_SIMPLE', locale: 'zh-CN', sdkFile: 'zh_CN', appLang: 'zh-CN' },
+    'zh-hans': { enumName: 'CHINESISCH_SIMPLE', locale: 'zh-CN', sdkFile: 'zh_CN', appLang: 'zh-CN' },
+    'zh-hans-cn': { enumName: 'CHINESISCH_SIMPLE', locale: 'zh-CN', sdkFile: 'zh_CN', appLang: 'zh-CN' },
+    'zh-sg': { enumName: 'CHINESISCH_SIMPLE', locale: 'zh-SG', sdkFile: 'zh_CN', appLang: 'zh-CN' },
+    'zh-yue-hans-cn': { enumName: 'KANTONESISCH_SIMPLE', locale: 'zh-CN', sdkFile: 'zh_yue_Hans_CN', appLang: 'zh-CN' },
 };
 
 const localeCache = Object.create(null);
@@ -175,6 +186,13 @@ function parseHmiLanguage(rawVal) {
     if (prefix === 'es') {
         return { raw: rawStr, enumName: 'SPANISCH', locale: rawStr, sdkFile: 'es_ES', appLang: 'es', valid: true };
     }
+    if (prefix === 'zh') {
+        const isTrad = /(?:^|-)(?:tw|hk|mo|hant)(?:$|-)/.test(normIso);
+        if (isTrad) {
+            return { raw: rawStr, enumName: 'CHINESISCH_TRADITIONELL', locale: rawStr, sdkFile: 'zh_TW', appLang: 'en', valid: true };
+        }
+        return { raw: rawStr, enumName: 'CHINESISCH_SIMPLE', locale: rawStr, sdkFile: 'zh_CN', appLang: 'zh-CN', valid: true };
+    }
     if (prefix === 'en') {
         return { raw: rawStr, enumName: 'ENGLISCH__US', locale: rawStr, sdkFile: 'en_US', appLang: 'en', valid: true };
     }
@@ -188,18 +206,28 @@ function parseHmiLanguage(rawVal) {
     };
 }
 
-function normalizeLanguageSetting(val) {
-    const s = String(val || 'auto').toLowerCase().trim();
+function normalizeActiveLang(val) {
+    if (!val) return 'en';
+    const s = String(val).toLowerCase().replace(/_/g, '-').trim();
     if (s === 'es' || s === 'es-es' || s === 'es-mx' || s === 'es-us') return 'es';
+    if (s === 'zh-cn' || s === 'zh' || s === 'zh-hans' || s === 'zh-hans-cn' || s === 'zh-sg' || s === 'zh-yue-hans-cn') return 'zh-CN';
+    return 'en';
+}
+
+function normalizeLanguageSetting(val) {
+    const s = String(val || 'auto').toLowerCase().replace(/_/g, '-').trim();
+    if (s === 'es' || s === 'es-es' || s === 'es-mx' || s === 'es-us') return 'es';
+    if (s === 'zh-cn' || s === 'zh' || s === 'zh-hans' || s === 'zh-hans-cn' || s === 'zh-sg' || s === 'zh-yue-hans-cn') return 'zh-CN';
     if (s === 'en' || s === 'en-us' || s === 'en-gb') return 'en';
     return 'auto';
 }
 
 function resolveLanguage(settingVal, detectedInfo) {
     const mode = normalizeLanguageSetting(settingVal);
-    if (mode === 'es') return 'es';
-    if (mode === 'en') return 'en';
-    if (detectedInfo && detectedInfo.valid && detectedInfo.appLang === 'es') return 'es';
+    if (mode !== 'auto') return mode;
+    if (detectedInfo && detectedInfo.valid && detectedInfo.appLang && SUPPORTED_LANGS.indexOf(detectedInfo.appLang) >= 0) {
+        return detectedInfo.appLang;
+    }
     return 'en';
 }
 
@@ -216,8 +244,9 @@ function formatTemplate(str, args) {
 function tr(lang, key, fallbackText) {
     const args = Array.prototype.slice.call(arguments, 3);
     let tpl = fallbackText !== undefined ? fallbackText : key;
-    if (lang === 'es') {
-        const cat = loadLocaleCatalog('es');
+    const eff = normalizeActiveLang(lang);
+    if (eff !== 'en') {
+        const cat = loadLocaleCatalog(eff);
         const rt = cat && cat.runtime;
         if (rt && Object.prototype.hasOwnProperty.call(rt, key)) {
             tpl = rt[key];
@@ -228,8 +257,9 @@ function tr(lang, key, fallbackText) {
 
 function trRhmi(lang, enText) {
     const s = String(enText == null ? '' : enText);
-    if (lang !== 'es') return s;
-    const cat = loadLocaleCatalog('es');
+    const eff = normalizeActiveLang(lang);
+    if (eff === 'en') return s;
+    const cat = loadLocaleCatalog(eff);
     const rhmi = cat && cat.rhmi;
     if (rhmi && Object.prototype.hasOwnProperty.call(rhmi, s)) return rhmi[s];
     return s;
@@ -237,8 +267,8 @@ function trRhmi(lang, enText) {
 
 function formatDiagLanguage(detectedInfo, settingVal, activeLang) {
     const mode = normalizeLanguageSetting(settingVal);
-    const eff = activeLang === 'es' ? 'es' : 'en';
-    const langDisplay = eff === 'es' ? tr(eff, 'langName.es', 'Spanish') : tr(eff, 'langName.en', 'English');
+    const eff = normalizeActiveLang(activeLang);
+    const langDisplay = tr(eff, 'langName.' + eff, LANG_FALLBACK_NAMES[eff] || eff);
     const modeWord = mode === 'auto'
         ? (tr(eff, 'mode.auto', 'Auto') + ' -> ' + langDisplay)
         : (tr(eff, 'mode.manual', 'Manual') + ': ' + langDisplay);
@@ -271,6 +301,7 @@ module.exports = {
     HMI_LANGUAGE_META,
     loadLocaleCatalog,
     parseHmiLanguage,
+    normalizeActiveLang,
     normalizeLanguageSetting,
     resolveLanguage,
     tr,
