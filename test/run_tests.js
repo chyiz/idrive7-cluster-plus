@@ -131,6 +131,20 @@ function inBox(x, y, box) {
         assert.strictEqual(unitsMod.formatFuelEff(7.0, true, unitsMod.US_PRESET).value, '99+');
         assert.strictEqual(unitsMod.formatFuelEff(7.0, true, unitsMod.METRIC_PRESET).value, '0.0');
         assert.strictEqual(unitsMod.formatTemp(23.5, unitsMod.US_PRESET).text, '74\u00B0F');
+
+        // Partial signals: Celsius or L/100km or statusUnitOfMeasurementSpeedBC without distance must infer km/kmh (never US mph)
+        const partialMetric = unitsMod.decodeCarUnits(null, { temperature: 1 }, { statusUnitOfMeasurementConsumptionBC: 'L_100KM' });
+        assert.strictEqual(partialMetric.distUnit, 'km');
+        assert.strictEqual(partialMetric.speedUnit, 'kmh');
+        assert.strictEqual(partialMetric.pressUnit, 'bar');
+        const speedBcOnly = unitsMod.decodeCarUnits(null, null, { statusUnitOfMeasurementSpeedBC: 'KM_H' });
+        assert.strictEqual(speedBcOnly.speedUnit, 'kmh');
+        assert.strictEqual(speedBcOnly.distUnit, 'km');
+        // UK mix (Celsius + MPG_UK) stays miles/mph
+        const partialUk = unitsMod.decodeCarUnits({ unitOfMeasurementTemperature: 1, unitOfMeasurementConsumptionFuel: 2 });
+        assert.strictEqual(partialUk.distUnit, 'mi');
+        assert.strictEqual(partialUk.speedUnit, 'mph');
+        assert.strictEqual(partialUk.tempUnit, 'C');
     });
 
     /* 4. Efficiency Raw Instantaneous (Shows '---' at 0 mph) & DFCO */

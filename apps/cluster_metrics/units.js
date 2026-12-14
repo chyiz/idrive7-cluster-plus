@@ -65,10 +65,20 @@ function decodeCarUnits(rawExt, rawBn, rawBc) {
         else if (p === 2 || ps === '2' || /^KPA$/.test(ps)) out.pressUnit = 'bar';
         else if (p === 3 || ps === '3' || /^PSI$/.test(ps)) out.pressUnit = 'psi';
 
-        const d = obj.unitOfMeasurementDistance !== undefined ? obj.unitOfMeasurementDistance : obj.distance;
+        const d = obj.unitOfMeasurementDistance !== undefined ? obj.unitOfMeasurementDistance
+            : (obj.distance !== undefined ? obj.distance
+                : (obj.statusUnitOfMeasurementDistance !== undefined ? obj.statusUnitOfMeasurementDistance : obj.distanceUnit));
         const ds = normStr(d);
-        if (d === 1 || ds === '1' || /^KM$|KILOMETER/.test(ds)) { out.distUnit = 'km'; out.speedUnit = 'kmh'; }
-        else if (d === 2 || ds === '2' || /^MI$|MILE/.test(ds)) { out.distUnit = 'mi'; out.speedUnit = 'mph'; }
+        if (d === 1 || ds === '1' || /^KM$|KILOMET|KM_?H|KM\/H/.test(ds)) { out.distUnit = 'km'; out.speedUnit = 'kmh'; }
+        else if (d === 2 || ds === '2' || /^MI$|MILE|MPH/.test(ds)) { out.distUnit = 'mi'; out.speedUnit = 'mph'; }
+
+        const sp = obj.statusUnitOfMeasurementSpeedBC !== undefined ? obj.statusUnitOfMeasurementSpeedBC
+            : (obj.statusUnitOfMeasurementSpeed !== undefined ? obj.statusUnitOfMeasurementSpeed : obj.speedUnit);
+        const sps = normStr(sp);
+        if (!out.speedUnit && sps) {
+            if (/KM_?H|KM\/H|KPH/.test(sps)) { out.speedUnit = 'kmh'; if (!out.distUnit) out.distUnit = 'km'; }
+            else if (/MPH|MI_?H/.test(sps)) { out.speedUnit = 'mph'; if (!out.distUnit) out.distUnit = 'mi'; }
+        }
 
         const fc = obj.unitOfMeasurementConsumptionFuel !== undefined
             ? obj.unitOfMeasurementConsumptionFuel
@@ -93,7 +103,17 @@ function decodeCarUnits(rawExt, rawBn, rawBc) {
     apply(rawExt);
     apply(rawBc);
 
-    // Derive sensible linked defaults if car only reported partial fields (e.g. only temp/distance)
+    // Derive sensible linked defaults if car only reported partial fields (e.g. Celsius temp or L/100km without distance)
+    if (!out.distUnit) {
+        if (out.fuelEffUnit === 'l_100km' || out.fuelEffUnit === 'km_l' || out.pressUnit === 'bar' ||
+            (out.tempUnit === 'C' && out.fuelEffUnit !== 'mpg_uk')) {
+            out.distUnit = 'km';
+            out.speedUnit = 'kmh';
+        } else if (out.fuelEffUnit === 'mpg_us' || out.fuelEffUnit === 'mpg_uk' || out.tempUnit === 'F' || out.pressUnit === 'psi') {
+            out.distUnit = 'mi';
+            out.speedUnit = 'mph';
+        }
+    }
     if (!out.speedUnit && out.distUnit) out.speedUnit = out.distUnit === 'mi' ? 'mph' : 'kmh';
     if (!out.fuelEffUnit && out.distUnit) {
         out.fuelEffUnit = out.distUnit === 'mi' ? (out.tempUnit === 'C' ? 'mpg_uk' : 'mpg_us') : 'l_100km';
