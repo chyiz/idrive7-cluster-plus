@@ -384,6 +384,9 @@
         "alertElectrical",
         "alertBrakes",
         "alertColdRpm",
+        "oilWarnC",
+        "coolantWarnC",
+        "gearboxWarnC",
         [
           "tworow",
           "ALERT_PREVIEW_STATUS",
@@ -1359,6 +1362,56 @@
         75,
         80,
         85
+      ]
+    },
+    {
+      "key": "oilWarnC",
+      "label": "Oil warning temperature",
+      "type": "number",
+      "unit": "degC",
+      "default": 118,
+      "steps": [
+        105,
+        110,
+        115,
+        118,
+        120,
+        125,
+        130,
+        135
+      ]
+    },
+    {
+      "key": "coolantWarnC",
+      "label": "Coolant warning temperature",
+      "type": "number",
+      "unit": "degC",
+      "default": 108,
+      "steps": [
+        95,
+        100,
+        105,
+        108,
+        110,
+        115,
+        120
+      ]
+    },
+    {
+      "key": "gearboxWarnC",
+      "label": "Gearbox warning temperature",
+      "type": "number",
+      "unit": "degC",
+      "default": 105,
+      "steps": [
+        90,
+        95,
+        100,
+        105,
+        110,
+        115,
+        120,
+        125
       ]
     },
     {

@@ -6496,7 +6496,7 @@ function inBox(x, y, box) {
         const uiDesc = JSON.parse(fs.readFileSync(path.join(id7Dir, 'uiDescription.json'), 'utf8'));
 
         const sliderMatches = xml.match(/type="slider" widget="LT_Slider_LeftJustified_Fill_Steps"/g) || [];
-        assert.strictEqual(sliderMatches.length, 5, 'Expected all 5 numeric settings as native LT_Slider_LeftJustified_Fill_Steps');
+        assert.strictEqual(sliderMatches.length, 8, 'Expected all 8 numeric settings as native LT_Slider_LeftJustified_Fill_Steps');
 
         const byName = {};
         Object.values(uiDesc.containers).forEach((cont) => {
@@ -6504,6 +6504,9 @@ function inBox(x, y, box) {
         });
         [
             ['SET_COLDOILC', 4, false],
+            ['SET_OILWARNC', 7, false],
+            ['SET_COOLANTWARNC', 6, false],
+            ['SET_GEARBOXWARNC', 7, false],
             ['SET_HUDNUDGEX', 8, true],
             ['SET_HUDNUDGEY', 8, true],
             ['SET_CLUSTERNUDGEX', 6, true],
@@ -7050,6 +7053,72 @@ function inBox(x, y, box) {
             cache.clear();
             for (let i = 0; i < saved.length; i++) cache.set(saved[i][0], saved[i][1]);
         }
+    });
+
+    /* 58. Customizable oil / coolant / gearbox warning temperature thresholds */
+    await test('Custom oilWarnC, coolantWarnC & gearboxWarnC sliders drive cluster colors, thermal alerts & unit formatting', () => {
+        const { resolveTempThresholds, detectAnomalies, createAlertState } = require(path.join(APP_DIR, 'vehicle_profile'));
+        const { formatCornerRightMetric } = require(path.join(APP_DIR, 'overlay_renderer'));
+
+        assert.deepStrictEqual(resolveTempThresholds({}), { coldOilC: 75, oilWarnC: 118, coolantWarnC: 108, gearboxWarnC: 105 });
+        assert.deepStrictEqual(resolveTempThresholds({ coldOilC: 10, oilWarnC: 200, coolantWarnC: 50, gearboxWarnC: 200 }),
+            { coldOilC: 50, oilWarnC: 145, coolantWarnC: 90, gearboxWarnC: 130 });
+
+        // 1. Custom thresholds shift thermal anomaly triggers & format limit text in °C and °F
+        const baseT = { speedKmh: 90, rpm: 2200, oilTempC: 115, coolantTempC: 102, gearboxOilC: 96, soc12: 88, v12: 14.2 };
+        assert.strictEqual(detectAnomalies(baseT, {}, unitsMod.METRIC_PRESET, createAlertState(), 1000, { vehicleType: 'ice' }).alerts.length, 0,
+            'default thresholds should not alert at oil=115, cool=102, gbx=96');
+
+        // Lower gearbox threshold to 95C -> triggers amber gbox alert at 96C with "95°C" / "203°F"
+        const detGbxC = detectAnomalies(baseT, { gearboxWarnC: 95 }, unitsMod.METRIC_PRESET, createAlertState(), 1000, { vehicleType: 'ice' });
+        assert(detGbxC.alertsByPage.thermals && detGbxC.alertsByPage.thermals.id === 'gbox' && detGbxC.alertsByPage.thermals.severity === 'amber');
+        assert(detGbxC.alertsByPage.thermals.detail.indexOf('95\u00B0C') >= 0, 'expected 95°C in detail: ' + detGbxC.alertsByPage.thermals.detail);
+
+        const detGbxF = detectAnomalies(baseT, { gearboxWarnC: 95 }, unitsMod.US_PRESET, createAlertState(), 1000, { vehicleType: 'ice' });
+        assert(detGbxF.alertsByPage.thermals.detail.indexOf('203\u00B0F') >= 0, 'expected 203°F in detail: ' + detGbxF.alertsByPage.thermals.detail);
+
+        // Lower coolant threshold to 100C -> triggers amber coolant_temp at 102C, red at 106C
+        const detCool = detectAnomalies(baseT, { coolantWarnC: 100 }, unitsMod.METRIC_PRESET, createAlertState(), 1000, { vehicleType: 'ice' });
+        assert(detCool.alertsByPage.thermals && detCool.alertsByPage.thermals.id === 'coolant_temp' && detCool.alertsByPage.thermals.severity === 'amber');
+        const detCoolRed = detectAnomalies(Object.assign({}, baseT, { coolantTempC: 106 }), { coolantWarnC: 100 }, unitsMod.METRIC_PRESET, createAlertState(), 1000, { vehicleType: 'ice' });
+        assert.strictEqual(detCoolRed.alertsByPage.thermals.severity, 'red');
+
+        // Lower oil threshold to 105C -> oilAlertC = 112C triggers oil_temp at 115C; raising oilWarnC to 130C suppresses alert at 128C
+        const detOilLow = detectAnomalies(baseT, { oilWarnC: 105 }, unitsMod.METRIC_PRESET, createAlertState(), 1000, { vehicleType: 'ice' });
+        assert(detOilLow.alertsByPage.thermals && detOilLow.alertsByPage.thermals.id === 'oil_temp');
+        const detOilHigh = detectAnomalies(Object.assign({}, baseT, { oilTempC: 128 }), { oilWarnC: 130 }, unitsMod.METRIC_PRESET, createAlertState(), 1000, { vehicleType: 'ice' });
+        assert.strictEqual(detOilHigh.alertsByPage.thermals, undefined, 'raising oilWarnC to 130C must suppress alert at 128C');
+
+        // 2. Corner-right GBX & corner-left OIL/CL colors obey custom thresholds
+        const gbxWhite = formatCornerRightMetric({ gearboxOilC: 98 }, unitsMod.METRIC_PRESET, 'gbx', 'en', resolveTempThresholds({ gearboxWarnC: 105 }));
+        const gbxAmber = formatCornerRightMetric({ gearboxOilC: 98 }, unitsMod.METRIC_PRESET, 'gbx', 'en', resolveTempThresholds({ gearboxWarnC: 95 }));
+        const gbxRed = formatCornerRightMetric({ gearboxOilC: 106 }, unitsMod.METRIC_PRESET, 'gbx', 'en', resolveTempThresholds({ gearboxWarnC: 95 }));
+        assert.strictEqual(gbxWhite.col, '#f2f5fa');
+        assert.strictEqual(gbxAmber.col, '#ffb347');
+        assert.strictEqual(gbxRed.col, '#ef4444');
+
+        // Verify corner_left renders amber vs white pixels when oilWarnC is lowered below 110C
+        const r = new OverlayRenderer({ allowPanel: true });
+        const model = {
+            units: unitsMod.METRIC_PRESET,
+            profile: { vehicleType: 'ice', engineOn: true, mode: 'gas_warm', isEv: false, isCold: false, coldCeilingRpm: null, alert: null },
+            efficiency: { evKmPerKwh: null, fuelLPer100km: 8.0, isDfco: false },
+            telemetry: { speedKmh: 80, rpm: 2200, oilTempC: 112, coolantTempC: 98, gearboxOilC: 90, soc12: 88, stage: 'D', program: 'D', gear: 5 },
+        };
+        const countWarmTop = (cv) => {
+            let n = 0;
+            for (let py = 0; py < 30; py++) {
+                for (let px = 0; px < cv.w; px++) {
+                    const o = (py * cv.w + px) * 4;
+                    if (cv.d[o + 3] > 180 && cv.d[o] > 200 && (cv.d[o] - cv.d[o + 2]) > 80) n++;
+                }
+            }
+            return n;
+        };
+        r.render(model, { enabled: true, oilWarnC: 118, coolantWarnC: 108 }, 1000);
+        assert.strictEqual(countWarmTop(r.layers.corner_left.cv), 0, 'oil=112C stays white at oilWarnC=118');
+        r.render(model, { enabled: true, oilWarnC: 110, coolantWarnC: 108 }, 1100);
+        assert(countWarmTop(r.layers.corner_left.cv) > 40, 'oil=112C turns amber/warm when oilWarnC=110');
     });
 
     console.log('\nAll ' + passed + ' tests passed.');
