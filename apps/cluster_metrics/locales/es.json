@@ -82,6 +82,7 @@
     "Cluster display mode": "Modo de visualización del cuadro",
     "Full Cluster (all overlays + right widgets)": "Cuadro completo (vistas + widgets)",
     "Center Map Area Only (keeps stock BC widgets)": "Solo zona central (mantiene BC original)",
+    "Hide cluster overlay during phone calls": "Ocultar superposición del cuadro en llamadas",
     "Right widget: Media playback": "Widget derecho: Reproducción multimedia",
     "Media widget: Show album name": "Widget multimedia: Mostrar álbum",
     "Right widget: Efficiency & trip": "Widget derecho: Eficiencia y viaje",

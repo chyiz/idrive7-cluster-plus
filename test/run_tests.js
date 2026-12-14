@@ -6755,6 +6755,101 @@ function inBox(x, y, box) {
         }
     });
 
+    /* 53. Optional cluster phone-call yield (disabled by default, 2s post-call hold, shared call watcher) */
+    await test('Optional cluster phone-call yield defaults off, yields cluster when enabled, and preserves HUD call yield', () => {
+        const appJson = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'app.json'), 'utf8'));
+        const callYieldDef = (appJson.settings || []).find((s) => s.key === 'clusterCallYield');
+        assert(callYieldDef && callYieldDef.type === 'bool' && callYieldDef.default === false,
+            'clusterCallYield setting must exist and default to false');
+
+        const { decodeCallState } = require(path.join(APP_DIR, 'hud_alert_tracker'));
+        assert.strictEqual(decodeCallState({ aggregatedCallState: 'INCOMING' }), 1);
+        assert.strictEqual(decodeCallState({ callState: 'RINGING' }), 1);
+        assert.strictEqual(decodeCallState({ value: 'CONNECTED' }), 2);
+        assert.strictEqual(decodeCallState('OUTGOING'), 3);
+        assert.strictEqual(decodeCallState('ON_HOLD'), 4);
+        assert.strictEqual(decodeCallState('IDLE'), 0);
+
+        const watchers = {};
+        let callSubCount = 0;
+        const settingsValues = { enabled: true, displayTarget: 'cluster', demo: 'off', clusterCallYield: false };
+        const fakeCtx = {
+            settings: { values: settingsValues, get: (k) => settingsValues[k] },
+            signals: {
+                watch: (iface, inst, handlers) => {
+                    if (iface.indexOf('ConnectivityAggregator') !== -1) callSubCount++;
+                    watchers[iface] = handlers;
+                    return { stop: () => {}, shutdown: () => {} };
+                },
+                proxy: () => Promise.resolve(null),
+                on: () => {},
+            },
+        };
+        const hub = new SignalHub(fakeCtx, { info() {}, warn() {} }, { disableFileLog: true });
+        let callEvents = 0;
+        hub.onCallStateChange = () => { callEvents++; };
+        try {
+            hub.start();
+            // Cluster-only with clusterCallYield=false -> zero ConnectivityAggregator subscription
+            hub.syncDemand(settingsValues);
+            assert.strictEqual(hub.activeWatchers().callState, false, 'callState watcher stays off when HUD off and clusterCallYield=false');
+            assert.strictEqual(callSubCount, 0);
+
+            // Enable HUD + clusterCallYield -> exactly ONE shared ConnectivityAggregator subscription
+            settingsValues.displayTarget = 'both';
+            settingsValues.clusterCallYield = true;
+            hub.syncDemand(settingsValues);
+            assert.strictEqual(hub.activeWatchers().callState, true);
+            assert.strictEqual(callSubCount, 1, 'must share a single ConnectivityAggregator watcher between SignalHub and HudAlertTracker');
+
+            const r = new OverlayRenderer({ info() {}, warn() {} }, { isBench: false });
+            const prof = new VehicleProfile().evaluate({ speedKmh: 50, rpm: 0, hvKw: 12, soc: 70, smeAnswered: true, stage: 'D', gear: 4 }, {}, unitsMod.US_PRESET, 10000);
+            const eff = { evKmPerKwh: 5.5, fuelLPer100km: null, isDfco: false };
+
+            // Incoming call -> snapshot reports callActive + callHoldActive + HUD alert yield
+            hub.feedCallState({ aggregatedCallState: 'INCOMING' }, 10000);
+            assert.strictEqual(callEvents, 1);
+            const snapRing = hub.snapshot(10000);
+            assert.strictEqual(snapRing.callActive, true);
+            assert.strictEqual(snapRing.callRinging, true);
+            assert.strictEqual(snapRing.callHoldActive, true);
+            assert.strictEqual(snapRing.hudAlerts.yieldHud, true, 'HUD incoming-call yield still works via shared watcher');
+
+            // Default (clusterCallYield=false) MUST NOT hide cluster panel during call
+            r.render({ telemetry: snapRing, units: unitsMod.US_PRESET, profile: prof, efficiency: eff }, { enabled: true, clusterCallYield: false }, 10000);
+            assert.strictEqual(r.lastSummary.phoneCallYield, false);
+            assert.strictEqual(r.lastSummary.panelAllowed, true, 'default clusterCallYield=false keeps cluster panel visible');
+
+            // Opt-in (clusterCallYield=true) yields cluster panel during ringing & active call + 2s hold after hangup
+            r.render({ telemetry: snapRing, units: unitsMod.US_PRESET, profile: prof, efficiency: eff }, { enabled: true, clusterCallYield: true }, 10000);
+            assert.strictEqual(r.lastSummary.phoneCallYield, true);
+            assert.strictEqual(r.lastSummary.panelAllowed, false, 'clusterCallYield=true yields cluster panel during call');
+
+            hub.feedCallState({ aggregatedCallState: 'ACTIVE' }, 12000);
+            r.render({ telemetry: hub.snapshot(15000), units: unitsMod.US_PRESET, profile: prof, efficiency: eff }, { enabled: true, clusterCallYield: true }, 15000);
+            assert.strictEqual(r.lastSummary.panelAllowed, false, 'clusterCallYield=true yields during active call');
+
+            // Hang up -> holds for 2s, then restores cleanly
+            hub.feedCallState({ aggregatedCallState: 'DISCONNECTED' }, 20000);
+            const snapHold = hub.snapshot(21500);
+            assert.strictEqual(snapHold.callActive, false);
+            assert.strictEqual(snapHold.callHoldActive, true, '2s post-call hold keeps cluster yielded while BMW clears call card');
+            r.render({ telemetry: snapHold, units: unitsMod.US_PRESET, profile: prof, efficiency: eff }, { enabled: true, clusterCallYield: true }, 21500);
+            assert.strictEqual(r.lastSummary.panelAllowed, false);
+
+            const snapAfter = hub.snapshot(22500);
+            assert.strictEqual(snapAfter.callHoldActive, false);
+            r.render({ telemetry: snapAfter, units: unitsMod.US_PRESET, profile: prof, efficiency: eff }, { enabled: true, clusterCallYield: true }, 22500);
+            assert.strictEqual(r.lastSummary.panelAllowed, true, 'cluster panel restores after 2s post-call hold');
+
+            // Stale ringing guard (>120s stuck INCOMING) clears automatically
+            hub.feedCallState({ aggregatedCallState: 'INCOMING' }, 30000);
+            assert.strictEqual(hub.snapshot(30000 + 125000).callActive, false, 'stale ringing >120s must auto-clear');
+        } finally {
+            hub.stop();
+        }
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {
