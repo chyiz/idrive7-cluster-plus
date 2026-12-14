@@ -74,20 +74,6 @@ function cleanRhmiText(str) {
     return String(str || '').replace(/[\u0000-\u001f\x7f]/g, ' ');
 }
 
-function syncSchemaLanguageLabels(settingsObj, lang) {
-    if (!settingsObj || !Array.isArray(settingsObj.schema)) return;
-    if (settingsObj._appliedSchemaLang === lang) return;
-    settingsObj._appliedSchemaLang = lang;
-    for (let i = 0; i < settingsObj.schema.length; i++) {
-        const item = settingsObj.schema[i];
-        if (!item) continue;
-        if (!item._enLabel && item.label) item._enLabel = item.label;
-        if (item._enLabel) {
-            item.label = lang === 'es' ? trRhmi('es', item._enLabel) : item._enLabel;
-        }
-    }
-}
-
 function fmtTempAscii(tempC, units) {
     return asciiOnly(formatTemp(tempC, units).text);
 }
@@ -342,7 +328,6 @@ function createBackgroundRuntime(bg) {
             const telemetry = hub.snapshot(now);
             const units = hub.resolvedUnits();
             const lang = resolveLanguage(settings.get('language'), telemetry.displayLanguage);
-            syncSchemaLanguageLabels(settings, lang);
             const profile = profileEval.evaluate(telemetry, settings.values, units, now, lang);
             const efficiency = effTracker.update({
                 speedKmh: telemetry.speedKmh,
@@ -408,8 +393,6 @@ function createBackgroundRuntime(bg) {
 
     settings.onChange(() => {
         hub.syncDemand(settings.values, { diagVisible: state.diagVisible });
-        const lang = resolveLanguage(settings.get('language'), hub.live && hub.live.displayLanguage);
-        syncSchemaLanguageLabels(settings, lang);
         const nowEnabled = settings.get('enabled') !== false;
         if (!prevEnabled && nowEnabled) {
             if (hub.mediaTracker && typeof hub.mediaTracker.refresh === 'function') {
@@ -464,6 +447,8 @@ mgu.run({
             return resolveLanguage(settings.get('language'), hub.live && hub.live.displayLanguage);
         }
 
+        ctx.translateLabel = (enText) => trRhmi(activeLang(), enText);
+
         ctx.formatSettingValue = (s, val) => {
             const num = Number(val);
             if (s && s.key === 'coldOilC' && isFinite(num)) {
@@ -504,9 +489,10 @@ mgu.run({
 
         function applyRhmiLanguage(lang, forceButtons) {
             const targetLang = lang === 'es' ? 'es' : 'en';
-            syncSchemaLanguageLabels(settings, targetLang);
+            const langChanged = lastBundleLang !== targetLang;
+            let bundleReady = Promise.resolve(false);
 
-            if (lastBundleLang !== targetLang) {
+            if (langChanged) {
                 const baseSids = loadBaseSidStrings();
                 if (baseSids) {
                     const probeIds = ['GENERAL', 'MAIN', 'SET_LANGUAGE', 'SET_ENABLED', 'CLUSTER', 'HUD', 'ALERTS', 'DIAG'];
@@ -531,8 +517,7 @@ mgu.run({
                             patch[k] = targetLang === 'es' ? trRhmi('es', val) : val;
                         }
                         try {
-                            const pr = bundle.setStrings(patch);
-                            if (pr && typeof pr.catch === 'function') pr.catch(() => {});
+                            bundleReady = Promise.resolve(bundle.setStrings(patch)).then(() => true, () => false);
                         } catch (e) { /* ignore */ }
                     }
                 }
@@ -541,26 +526,30 @@ mgu.run({
 
             if (forceButtons || lastUiLang !== targetLang) {
                 lastUiLang = targetLang;
-                const schema = Array.isArray(settings.schema) ? settings.schema : [];
-                for (let i = 0; i < schema.length; i++) {
-                    const s = schema[i];
-                    if (!s || s.hidden || s.type !== 'bool') continue;
-                    const comp = 'SET_' + s.key.toUpperCase();
-                    if (ui.comp(comp)) {
-                        try { ui.text(comp, s.label); } catch (e) { /* ignore */ }
+                const pushControls = (bundlePatched) => {
+                    if (typeof ctx.refreshSettings === 'function') {
+                        try {
+                            ctx.refreshSettings({
+                                refreshLabels: true,
+                                bundlePatched: Boolean(bundlePatched || !langChanged),
+                                force: Boolean(forceButtons),
+                            });
+                        } catch (e) { /* ignore */ }
                     }
-                }
-                const btnKeys = Object.keys(STATIC_BUTTON_EN_LABELS);
-                for (let i = 0; i < btnKeys.length; i++) {
-                    const bk = btnKeys[i];
-                    if (bk === 'BTN_READ_NOW' && readingUdsNow) continue;
-                    if (bk === 'BTN_PROBE_BRAKE' && lastProbeActive) continue;
-                    if (ui.comp(bk)) {
-                        try { ui.text(bk, trRhmi(targetLang, STATIC_BUTTON_EN_LABELS[bk])); } catch (e) { /* ignore */ }
+                    const btnKeys = Object.keys(STATIC_BUTTON_EN_LABELS);
+                    for (let i = 0; i < btnKeys.length; i++) {
+                        const bk = btnKeys[i];
+                        if (bk === 'BTN_READ_NOW' && readingUdsNow) continue;
+                        if (bk === 'BTN_PROBE_BRAKE' && lastProbeActive) continue;
+                        if (ui.comp(bk)) {
+                            try { ui.text(bk, trRhmi(targetLang, STATIC_BUTTON_EN_LABELS[bk])); } catch (e) { /* ignore */ }
+                        }
                     }
-                }
-                if (typeof ctx.refreshSettings === 'function') {
-                    try { ctx.refreshSettings(); } catch (e) { /* ignore */ }
+                };
+                if (langChanged) {
+                    bundleReady.then((ok) => pushControls(ok));
+                } else {
+                    pushControls(true);
                 }
             }
         }
