@@ -43,6 +43,7 @@ function createMockComponent(name, id, desc, sharedBundle) {
     comp._id = id;
     comp._uiDescription = desc || null;
     comp.cells = {};
+    comp.cellTypes = {};
     comp.props = {};
     comp.getId = () => id;
     comp.getName = () => name;
@@ -50,10 +51,20 @@ function createMockComponent(name, id, desc, sharedBundle) {
     comp.setValue = (rowOrCell, cellOrVal, valOrType, maybeType) => {
         if (maybeType !== undefined) {
             comp.cells[rowOrCell + ':' + cellOrVal] = valOrType;
+            comp.cellTypes[rowOrCell + ':' + cellOrVal] = maybeType;
         } else {
             comp.cells[rowOrCell] = cellOrVal;
+            comp.cellTypes[rowOrCell] = valOrType;
         }
         return Promise.resolve();
+    };
+    comp.resolveCell = (key) => {
+        const val = comp.cells[key];
+        if (comp.cellTypes[key] === 'StringId' && sharedBundle && sharedBundle.strings &&
+            Object.prototype.hasOwnProperty.call(sharedBundle.strings, val)) {
+            return sharedBundle.strings[val];
+        }
+        return val;
     };
     comp.setProperty = (prop, val) => {
         comp.props[prop] = val;
@@ -96,6 +107,7 @@ function headUnit(stageDir, opts) {
     const spec = readSpecFromStage(stageDir);
     const uiDesc = readUiDescription(stageDir);
     const runtimeMod = require(path.join(jsDir, 'lib', 'runtime.js'));
+    const { HmiText } = require(path.join(jsDir, 'lib', 'hmi_text.js'));
     const { Settings, wireSettings } = runtimeMod;
 
     const hu = new EventEmitter();
@@ -117,13 +129,19 @@ function headUnit(stageDir, opts) {
     }
 
     // Build mock RHMI components from uiDescription.json
-    const sharedBundle = {
+    const sharedBundle = hu.bundle = {
         strings: {},
         setStrings: (patch) => {
             Object.assign(sharedBundle.strings, patch || {});
             return Promise.resolve();
         },
     };
+    try {
+        const enPath = path.join(stageDir, 'source', 'rhmiData', 'variantGroups', 'Common', 'texts', 'en_GB.json');
+        if (fs.existsSync(enPath)) Object.assign(sharedBundle.strings, JSON.parse(fs.readFileSync(enPath, 'utf8')));
+    } catch (e) { /* ignore */ }
+    const hmiText = hu.hmiText = new HmiText();
+    const ddState = Object.create(null);
     const compsByName = Object.create(null);
     const containers = uiDesc.containers || {};
     Object.keys(containers).forEach((cid) => {
@@ -223,13 +241,21 @@ function headUnit(stageDir, opts) {
                 });
             }
         },
-        dropdown: (name, headerText, itemTexts) => {
+        dropdown: (name, headerText, itemTexts, opts) => {
             const c = compsByName[name];
             if (!c) return Promise.resolve();
+            const o = opts || {};
+            const items = Array.isArray(itemTexts) ? itemTexts.map((x) => String(x == null ? '' : x)) : null;
+            const hdr = headerText != null ? String(headerText) : null;
+            const sig = (hdr == null ? '' : hdr) + '\x00' + (items ? items.join('\x00') : '');
+            if (!o.force && ddState[name] === sig) return Promise.resolve();
+            ddState[name] = sig;
+
+            const setOpts = { reuseStaticSid: true, bundlePatched: Boolean(o.bundlePatched) };
             const tasks = [];
-            if (headerText != null) tasks.push(c.setValue('HeaderText', headerText, 'Text'));
-            if (Array.isArray(itemTexts)) {
-                itemTexts.forEach((t, i) => tasks.push(c.setValue(i, 'ItemText', t, 'Text')));
+            if (hdr !== null) tasks.push(hmiText.set(c, name, null, 'HeaderText', hdr, setOpts));
+            if (items) {
+                items.forEach((t, i) => tasks.push(hmiText.set(c, name, i, 'ItemText', t, setOpts)));
             }
             return Promise.all(tasks);
         },
