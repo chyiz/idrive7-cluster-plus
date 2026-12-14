@@ -117,8 +117,25 @@ const BELOW_SPEED_BASE = { x: 392, y: 445, w: 214, h: 84 };
 // Strictly x >= 1461 so we NEVER overlap KOMBI4's GEAR_WIN (1380..1460), which both clips digits
 // and latches BMW's safety BLACK_BOX over the Right Wing (1406..1597, 342..419).
 const GEAR_D_BASE = { x: 1461, y: 650, w: 26, h: 56 };
-// Compact stacked OEM 'CABIN' micro-header + HVAC-colored interior temp between gear_d (1461..1487) and stock ambient (+57°F at 1540+)
+// Compact stacked OEM 'CABIN' micro-header + HVAC-colored interior temp.
+// Adaptive 3-pocket X placement via resolveCabinTempX():
+//   - US (°F) PHEV: x=1488..1539 (between gear_d 1461..1487 and shorter stock +57°F at 1540+)
+//   - ICE (non-PHEV/BEV): x=1712..1763 (open black pocket right of stock ambient & left of 12V 1816+)
+//   - Metric (°C) PHEV / BEV / M-cluster safe PHEV: x=1170..1221 (left of COMFORT/HYBRID 1230+, clear of +15.0°C & EV range)
 const CABIN_TEMP_BASE = { x: 1488, y: 654, w: 51, h: 50 };
+const CABIN_TEMP_X_METRIC_PHEV = 1170;
+const CABIN_TEMP_X_ICE = 1712;
+
+function resolveCabinTempX(opts) {
+    const o = opts || {};
+    const vt = o.vehicleType || 'phev';
+    const isBev = vt === 'bev';
+    const isPhev = vt === 'phev';
+    const isMetric = o.tempUnit === 'C';
+    if (!isPhev && !isBev) return CABIN_TEMP_X_ICE;
+    if (isBev || isMetric || o.mClusterSafe) return CABIN_TEMP_X_METRIC_PHEV;
+    return CABIN_TEMP_BASE.x;
+}
 const BRAKE_RAIL_BASE = { x: 1280, y: 609, w: 296, h: 31 };
 const CORNER_LEFT_BASE = { x: 8, y: 643, w: 116, h: 66 };
 // Bottom-right corner readout below battery icon (12V SoC % by default now that PHEV HV SoC overlays the HV battery gauge)
@@ -1473,10 +1490,17 @@ class OverlayRenderer {
                 this._setVisible('gear_d', false);
             }
 
-            // 1b2. Stacked 'CABIN' Interior Temperature Left of Ambient Temp (1488..1539, 654..704; HVAC-mode colored)
+            // 1b2. Stacked 'CABIN' Interior Temperature (adaptive 3-pocket placement; HVAC-mode colored)
             if (showCabinTemp) {
+                const defaultCabinX = resolveCabinTempX({
+                    vehicleType: profile && profile.vehicleType,
+                    tempUnit: units && units.tempUnit,
+                    mClusterSafe,
+                });
+                const minCabinX = defaultCabinX === CABIN_TEMP_BASE.x ? 1487 : (defaultCabinX - 12);
+                const maxCabinX = defaultCabinX === CABIN_TEMP_BASE.x ? 1489 : (defaultCabinX + 12);
                 const ctRect = {
-                    x: clamp(CABIN_TEMP_BASE.x + cx, 1487, 1489),
+                    x: clamp(defaultCabinX + cx, minCabinX, maxCabinX),
                     y: clamp(CABIN_TEMP_BASE.y + cy, 650, 658),
                     w: CABIN_TEMP_BASE.w,
                     h: CABIN_TEMP_BASE.h,
@@ -4373,6 +4397,7 @@ module.exports = {
     inspectClusterSlotConfig,
     changes,
     resolveCornerRightMode,
+    resolveCabinTempX,
     formatLeadHeadwayParts,
     formatEfficiencyStatus,
     performanceDrivePalette,
