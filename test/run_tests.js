@@ -6783,6 +6783,7 @@ function inBox(x, y, box) {
         let callSubCount = 0;
         const settingsValues = { enabled: true, displayTarget: 'cluster', demo: 'off', clusterCallYield: false };
         const fakeCtx = {
+            log: { info() {}, warn() {}, error() {}, debug() {} },
             settings: { values: settingsValues, get: (k) => settingsValues[k] },
             signals: {
                 watch: (iface, inst, handlers) => {
@@ -6794,7 +6795,7 @@ function inBox(x, y, box) {
                 on: () => {},
             },
         };
-        const hub = new SignalHub(fakeCtx, { info() {}, warn() {} }, { disableFileLog: true });
+        const hub = new SignalHub(fakeCtx, { disableFileLog: true });
         let callEvents = 0;
         hub.onCallStateChange = () => { callEvents++; };
         try {
