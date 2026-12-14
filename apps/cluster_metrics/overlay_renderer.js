@@ -1063,9 +1063,10 @@ class OverlayRenderer {
                 ? ('[sleep-diag] releasing cluster/HUD layers (cond=' + String(t.carCondition !== undefined && t.carCondition !== null ? t.carCondition : '-') + ', locked=' + Boolean(t.carLocked) + ', huOff=' + Boolean(t.huOff) + ', diagParked=' + Boolean(t.diagParked) + ')')
                 : '[sleep-diag] restoring cluster/HUD layers');
         }
+        const phoneCallYield = Boolean(s.clusterCallYield === true && (t.callHoldActive || t.callActive));
         let panelAllowed = false;
         let showMapOverlay = false;
-        if (wantCluster && !sleepYield) {
+        if (wantCluster && !sleepYield && !phoneCallYield) {
             if (clusterSlotMode === 'map_only') {
                 showMapOverlay = wazeOn;
             } else {
@@ -1412,7 +1413,7 @@ class OverlayRenderer {
             isParked, isCharging, showBrakeRail, brakeHold,
             belowSpeedLine1, belowSpeedLine2, showBelowSpeed,
             iceChargeActive, iceChargeKw, iceChargeLit,
-            panelAllowed, sleepYield, showHud, showOwnHudNav, showHudRoad, showHudTopRow, showHudHeadway, hudHeadwayMode,
+            panelAllowed, sleepYield, phoneCallYield, showHud, showOwnHudNav, showHudRoad, showHudTopRow, showHudHeadway, hudHeadwayMode,
             showHudAlertCard, showHudAlertPillOnly, showHudAlertBanner, showHudAlertCoexist, hudAlertFlashing, hudNavAlert, hudContend, hudYieldedToAlert,
             showHvSocGauge, showCabinTemp,
             wocHudOverlay, hudYieldedToNav, hudYieldReason,

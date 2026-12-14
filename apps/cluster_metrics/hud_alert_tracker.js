@@ -598,16 +598,31 @@ function decodeWbkWarning(v) {
 // ConnectivityAggregator.aggregatedCallState
 const CALL_NAMES = { DISCONNECTED: 0, INCOMING: 1, ACTIVE: 2, DIALING: 3, HELD: 4 };
 function decodeCallState(v) {
+    if (v === undefined || v === null) return null;
     if (isObj(v)) {
+        const inner = v.aggregatedCallState !== undefined ? v.aggregatedCallState
+            : (v.callState !== undefined ? v.callState
+                : (v.value !== undefined ? v.value
+                    : (v.state !== undefined ? v.state : undefined)));
+        if (inner !== undefined && inner !== v) return decodeCallState(inner);
         const keys = Object.keys(v);
-        if (keys.length === 1) v = v[keys[0]];
-        else if (v.aggregatedCallState !== undefined) v = v.aggregatedCallState;
-        else return null;
+        if (keys.length === 1 && v[keys[0]] !== v) return decodeCallState(v[keys[0]]);
+        return null;
     }
-    if (typeof v === 'number') return v >= 0 && v <= 4 ? v : null;
+    if (typeof v === 'number' && isFinite(v)) {
+        const n = Math.round(v);
+        return (n >= 0 && n <= 4) ? n : null;
+    }
     if (typeof v === 'string') {
-        const n = CALL_NAMES[v.toUpperCase().trim()];
-        return n !== undefined ? n : null;
+        const s = v.toUpperCase().trim();
+        if (!s) return null;
+        if (CALL_NAMES[s] !== undefined) return CALL_NAMES[s];
+        if (/^[0-4]$/.test(s)) return Number(s);
+        if (s.indexOf('DISCONNECT') !== -1 || s === 'IDLE' || s === 'NONE' || s === 'NO_CALL') return 0;
+        if (s.indexOf('INCOMING') !== -1 || s.indexOf('RING') !== -1 || s.indexOf('ALERT') !== -1) return 1;
+        if (s.indexOf('ACTIVE') !== -1 || s.indexOf('CONNECT') !== -1 || s.indexOf('TALK') !== -1) return 2;
+        if (s.indexOf('DIAL') !== -1 || s.indexOf('OUTGOING') !== -1 || s.indexOf('CALLING') !== -1) return 3;
+        if (s.indexOf('HOLD') !== -1 || s.indexOf('HELD') !== -1) return 4;
     }
     return null;
 }
@@ -1453,8 +1468,9 @@ class HudAlertTracker {
         };
     }
 
-    start(ctx, log) {
+    start(ctx, log, opts) {
         this._stopped = false;
+        const skipCallState = Boolean(opts && opts.skipCallState);
         if (log && !this.log) this.log = log;
         if (!ctx || !ctx.signals) return;
 
@@ -1501,10 +1517,12 @@ class HudAlertTracker {
             functionalLibraryData: (v) => this.feedWbk(v, Date.now()),
         });
 
-        // 2. Incoming phone calls
-        addWatch('call', 'de.bmw.infotainment.connectivity.telephony.ConnectivityAggregator', '1', {
-            aggregatedCallState: (v) => this.feedCallState(v, Date.now()),
-        });
+        // 2. Incoming phone calls (can be shared from SignalHub to avoid duplicate subscriptions)
+        if (!skipCallState) {
+            addWatch('call', 'de.bmw.infotainment.connectivity.telephony.ConnectivityAggregator', '1', {
+                aggregatedCallState: (v) => this.feedCallState(v, Date.now()),
+            });
+        }
 
         // 3. DisplayForesight road hazard events (speed bumps, rail, crosswalk, stop, yield, toll)
         addWatch('foresight', 'de.bmw.dass.DisplayForesight', '1', {

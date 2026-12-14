@@ -300,7 +300,7 @@
       "functionalLibraryData": "rs"
     },
     "de.bmw.infotainment.connectivity.telephony.ConnectivityAggregator": {
-      "_optional": "incoming call state so the HUD yields cleanly to BMW's call card",
+      "_optional": "call state so the HUD and optional cluster call-yield release cleanly for BMW's call card",
       "aggregatedCallState": "rs"
     },
     "com.harman.infotainment.systemfunctions.tasu.tasu.InternalTasu": {
@@ -453,6 +453,7 @@
       "repoLink": false,
       "settings": [
         "clusterSlotMode",
+        "clusterCallYield",
         "widgetMedia",
         "mediaShowAlbum",
         "widgetEfficiency",
@@ -776,6 +777,12 @@
           "Center Map Area Only (keeps stock BC widgets)"
         ]
       ]
+    },
+    {
+      "key": "clusterCallYield",
+      "label": "Hide cluster overlay during phone calls",
+      "type": "bool",
+      "default": false
     },
     {
       "key": "widgetMedia",
