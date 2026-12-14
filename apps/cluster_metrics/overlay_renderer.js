@@ -1440,9 +1440,17 @@ class OverlayRenderer {
         const bsGearStr = gearDisplay === 'below_speed' ? dGearText : '';
         const showBelowSpeed = showBsLine1 || showBsLine2 || Boolean(bsGearStr);
 
+        const rawGearX = (s.gearDigitX !== undefined && s.gearDigitX !== null && s.gearDigitX !== '')
+            ? Number(s.gearDigitX)
+            : GEAR_D_BASE.x;
+        const gearBaseX = isFinite(rawGearX) ? clamp(Math.round(rawGearX), 1425, 1466) : GEAR_D_BASE.x;
+        const minGearX = gearBaseX < GEAR_D_BASE.x ? 1425 : GEAR_D_BASE.x;
+        const maxGearX = gearBaseX > GEAR_D_BASE.x ? 1466 : 1464;
+        const gearDigitX = clamp(gearBaseX + cx, minGearX, maxGearX);
+
         this.lastSummary = {
             hero, heroCol, heroUnitCol, subText, subCol, subBolt, inNormalD, dGearText,
-            gearDisplay, mClusterSafe,
+            gearDisplay, gearDigitX, mClusterSafe,
             isParked, isCharging, showBrakeRail, brakeHold,
             belowSpeedLine1, belowSpeedLine2, showBelowSpeed,
             iceChargeActive, iceChargeKw, iceChargeLit,
@@ -1478,11 +1486,11 @@ class OverlayRenderer {
                 this._setVisible('below_speed', false);
             }
 
-            // 1b. Zone 2: Shift Position Strictly Clear of KOMBI4 GEAR_WIN (1461..1487, 650..706; NEVER <= 1460)
+            // 1b. Zone 2: Shift Position Next to D (default x=1461 clear of GEAR_WIN; calibratable via gearDigitX slider)
             const showGearDigit = gearDisplay === 'next_to_d' && inNormalD;
             if (showGearDigit) {
                 const gdRect = {
-                    x: clamp(GEAR_D_BASE.x + cx, 1461, 1464),
+                    x: gearDigitX,
                     y: clamp(GEAR_D_BASE.y + cy, 648, 654),
                     w: GEAR_D_BASE.w,
                     h: GEAR_D_BASE.h,

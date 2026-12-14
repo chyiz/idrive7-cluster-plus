@@ -476,6 +476,7 @@
         "belowSpeedLine1",
         "belowSpeedLine2",
         "gearDisplay",
+        "gearDigitX",
         "cabinTempDisplay",
         "hvSocGauge",
         "brakeIndicator",
@@ -1452,6 +1453,33 @@
         20,
         30,
         40
+      ]
+    },
+    {
+      "key": "gearDigitX",
+      "label": "Gear digit X position",
+      "type": "number",
+      "unit": "px",
+      "default": 1461,
+      "steps": [
+        1429,
+        1431,
+        1433,
+        1435,
+        1437,
+        1439,
+        1441,
+        1443,
+        1445,
+        1447,
+        1449,
+        1451,
+        1453,
+        1455,
+        1457,
+        1459,
+        1461,
+        1463
       ]
     },
     {

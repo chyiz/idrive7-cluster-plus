@@ -6496,7 +6496,7 @@ function inBox(x, y, box) {
         const uiDesc = JSON.parse(fs.readFileSync(path.join(id7Dir, 'uiDescription.json'), 'utf8'));
 
         const sliderMatches = xml.match(/type="slider" widget="LT_Slider_LeftJustified_Fill_Steps"/g) || [];
-        assert.strictEqual(sliderMatches.length, 8, 'Expected all 8 numeric settings as native LT_Slider_LeftJustified_Fill_Steps');
+        assert.strictEqual(sliderMatches.length, 9, 'Expected all 9 numeric settings as native LT_Slider_LeftJustified_Fill_Steps');
 
         const byName = {};
         Object.values(uiDesc.containers).forEach((cont) => {
@@ -6509,6 +6509,7 @@ function inBox(x, y, box) {
             ['SET_GEARBOXWARNC', 7, false],
             ['SET_HUDNUDGEX', 8, true],
             ['SET_HUDNUDGEY', 8, true],
+            ['SET_GEARDIGITX', 17, false],
             ['SET_CLUSTERNUDGEX', 6, true],
             ['SET_CLUSTERNUDGEY', 6, true],
         ].forEach((row) => {
@@ -7410,6 +7411,43 @@ function inBox(x, y, box) {
             assert(r.layers.corner_right && countPix(r.layers.corner_right.cv) > 40, 'zh-CN corner_right must draw non-zero pixels');
             assert(r.layers.cabin_temp && countPix(r.layers.cabin_temp.cv) > 40, 'zh-CN cabin_temp must draw non-zero pixels');
         }
+    });
+
+    /* 63. Gear digit X calibration slider moves gear_d live across 1429..1463 */
+    await test('Gear digit X calibration slider defaults to 1461 px and moves gear_d live across 1429..1463', () => {
+        const setCalls = [];
+        const r = new OverlayRenderer({ allowPanel: true });
+        r.cr = {
+            image: () => 42,
+            set: (ref, patch) => { setCalls.push({ ref, patch }); },
+            pixels: () => {},
+            close: () => {},
+        };
+        const model = {
+            units: unitsMod.US_PRESET,
+            profile: { vehicleType: 'phev', engineOn: false, mode: 'ev_drive', isEv: true, isCold: false, coldCeilingRpm: null, alert: null },
+            efficiency: { evKmPerKwh: 5.8, fuelLPer100km: null, isDfco: false },
+            telemetry: { speedKmh: 0, rpm: 0, hvKw: 0, soc: 70, soc12: 86, cabinTempC: 22, oilTempC: 50, coolantTempC: 72, stage: 'D', program: 'D', gear: 1 },
+        };
+
+        // Default (unset or 1461) stays strictly at 1461
+        r.render(model, { enabled: true, gearDisplay: 'next_to_d' }, 1000);
+        assert.strictEqual(r.layers.gear_d.rect.x, 1461);
+        assert.strictEqual(r.lastSummary.gearDigitX, 1461);
+
+        // Moving slider left to 1445 and 1429 moves gear_d live and pushes cr.set({ x })
+        r.render(model, { enabled: true, gearDisplay: 'next_to_d', gearDigitX: 1445 }, 1100);
+        assert.strictEqual(r.layers.gear_d.rect.x, 1445);
+        assert.strictEqual(r.lastSummary.gearDigitX, 1445);
+        assert(setCalls.some((c) => c.patch && c.patch.x === 1445), 'moving gearDigitX must live-update cluster-render layer X');
+
+        r.render(model, { enabled: true, gearDisplay: 'next_to_d', gearDigitX: 1429 }, 1200);
+        assert.strictEqual(r.layers.gear_d.rect.x, 1429);
+        assert.strictEqual(r.lastSummary.gearDigitX, 1429);
+
+        // Moving back to 1461 restores default safe wall
+        r.render(model, { enabled: true, gearDisplay: 'next_to_d', gearDigitX: 1461 }, 1300);
+        assert.strictEqual(r.layers.gear_d.rect.x, 1461);
     });
 
     console.log('\nAll ' + passed + ' tests passed.');
