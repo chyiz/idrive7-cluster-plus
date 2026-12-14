@@ -156,8 +156,15 @@ python3 scripts/upstream.py check
 
 ---
 
-## License
+## Credits & License
 
-Licensed under the **GNU General Public License v3.0 (GPL-3.0)** — see [LICENSE](LICENSE).
+- **Simplified Chinese translation**: [@JackieZ123430](https://github.com/JackieZ123430) ([#3](https://github.com/chyiz/idrive7-cluster-plus/pull/3))
+- **Referenced projects & ecosystem**:
+  - [cauliflowermossgrape/idrive7-apps](https://github.com/cauliflowermossgrape/idrive7-apps)
+  - [robertnisipeanu/idrive-apps](https://github.com/robertnisipeanu/idrive-apps) &amp; [robertnisipeanu/mgu-store](https://github.com/robertnisipeanu/mgu-store)
+  - [Hyperionism/idrive7-cockpit-plus](https://github.com/Hyperionism/idrive7-cockpit-plus)
+  - [eroobeeroo/idrive7-cluster-info](https://github.com/eroobeeroo/idrive7-cluster-info)
+  - [sergshamiryan/mgu-gear-cluster](https://github.com/sergshamiryan/mgu-gear-cluster)
+  - [jpeg-js/jpeg-js](https://github.com/jpeg-js/jpeg-js) &amp; Google Noto Sans / Noto Sans CJK (SIL OFL 1.1)
 
-Vendored runtime modules under `apps/cluster_metrics/lib/upstream/` and `scripts/` retain their respective upstream licenses (MIT, MPL-2.0, BSD-3-Clause) and bundled Noto Sans vector fonts are licensed under SIL OFL 1.1; see `upstream.json` and the packaged `NOTICE` file.
+Licensed under the **GNU General Public License v3.0 (GPL-3.0)** — see [LICENSE](LICENSE). Vendored modules and bundled fonts retain their respective upstream licenses; see `upstream.json` and the packaged `NOTICE` file.

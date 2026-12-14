@@ -21,6 +21,7 @@
     "Auto (follow iDrive)": "Auto (seguir iDrive)",
     "English": "Inglés",
     "Spanish": "Español",
+    "Chinese (Simplified)": "Chino simplificado",
     "Display Language": "Idioma de pantalla",
 
     "Units system": "Sistema de unidades",
@@ -196,6 +197,7 @@
   "runtime": {
     "langName.en": "Inglés",
     "langName.es": "Español",
+    "langName.zh-CN": "Chino simplificado",
     "mode.auto": "Auto",
     "mode.manual": "Manual",
 
