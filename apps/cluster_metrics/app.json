@@ -1032,7 +1032,7 @@
     },
     {
       "key": "cabinTempDisplay",
-      "label": "Cabin temperature (left of ambient)",
+      "label": "Cabin temperature",
       "type": "bool",
       "default": true
     },
