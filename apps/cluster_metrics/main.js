@@ -13,7 +13,7 @@ const fs = require('fs');
 const path = require('path');
 const mgu = require('./lib/runtime');
 const fontsMod = require('./lib/fonts');
-const { installStockBmwFonts, getFontStatus } = require('./bmw_font');
+const { installStockBmwFonts, warmupCjkAsync, getFontStatus } = require('./bmw_font');
 const { SignalHub } = require('./signals');
 const { EfficiencyTracker } = require('./efficiency');
 const { VehicleProfile } = require('./vehicle_profile');
@@ -248,6 +248,10 @@ function buildPreviewAlertByKey(key, units, seq, liveTpms, lang) {
 function createBackgroundRuntime(bg) {
     const { settings, log, dataDir } = bg;
     installStockBmwFonts(fontsMod, { cacheDir: dataDir, log });
+    const cjkWarmupTimer = setTimeout(() => {
+        try { warmupCjkAsync(log); } catch (e) { /* non-fatal */ }
+    }, 1500);
+    if (cjkWarmupTimer && typeof cjkWarmupTimer.unref === 'function') cjkWarmupTimer.unref();
     const calFilePath = dataDir ? path.join(dataDir, 'backdrop_calibration.json') : CAL_MIRROR_PATH;
     const loadedCal = loadWingGeometryFile(calFilePath);
     if (loadedCal && log && typeof log.info === 'function') {
@@ -365,6 +369,7 @@ function createBackgroundRuntime(bg) {
         },
         cleanup() {
             clearInterval(timer);
+            clearTimeout(cjkWarmupTimer);
             syncLaneAnimTimer(false);
             hub.stop();
             renderer.close();
