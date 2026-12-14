@@ -453,6 +453,7 @@
       "repoLink": false,
       "settings": [
         "clusterSlotMode",
+        "clusterLayout",
         "clusterCallYield",
         "widgetMedia",
         "mediaShowAlbum",
@@ -775,6 +776,26 @@
         [
           "map_only",
           "Center Map Area Only (keeps stock BC widgets)"
+        ]
+      ]
+    },
+    {
+      "key": "clusterLayout",
+      "label": "Cluster layout",
+      "type": "choice",
+      "default": "auto",
+      "options": [
+        [
+          "auto",
+          "Automatic (detect M cluster)"
+        ],
+        [
+          "standard",
+          "Standard BMW cluster"
+        ],
+        [
+          "m_compat",
+          "M Sport / M cluster"
         ]
       ]
     },

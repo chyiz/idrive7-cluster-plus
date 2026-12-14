@@ -1095,9 +1095,10 @@ mgu.run({
                 ? (' [' + gbx.clutchState + (gbx.shaftRpm ? (', ' + gbx.shaftRpm + ' rpm') : '') +
                     (gbx.lastShift ? (', ' + gbx.lastShift.from + '->' + gbx.lastShift.to + (gbx.lastShift.durationMs ? (' ' + gbx.lastShift.durationMs + 'ms') : '')) : '') + ']')
                 : '';
+            const mTag = (sum.mClusterSafe ? ' [M-guard]' : '') + (t.mdriveRaw ? (' [MDrive:' + t.mdriveRaw + ']') : '');
             const gearDesc = (sum.inNormalD
-                ? ('D' + Math.round(t.gear) + ' (white digit)')
-                : ((t.stage || '--') + ' / prog=' + (t.program || 'D') + ' / gear=' + (t.gear !== null ? t.gear : '--') + ' (hidden)')) + gbxExtra;
+                ? ('D' + Math.round(t.gear) + (sum.gearDisplay === 'below_speed' ? ' (below speed)' : ' (white digit)'))
+                : ((t.stage || '--') + ' / prog=' + (t.program || 'D') + ' / gear=' + (t.gear !== null ? t.gear : '--') + ' (hidden)')) + gbxExtra + mTag;
             const swTag = t.driverBraking === true ? 'ON' : (t.driverBraking === false ? 'OFF' : '--');
             const barTag = (typeof t.brakeBar === 'number' && isFinite(t.brakeBar)) ? (t.brakeBar.toFixed(1) + ' bar, ') : '';
             const brakeDesc = sum.brakeMode === 'off'
