@@ -6559,6 +6559,66 @@ function inBox(x, y, box) {
         }
     });
 
+    await test('BasicDataSet gearbox temp applies -48C BN2020 offset, ignores 255 sentinel, and prioritizes fresh EGS UDS', async () => {
+        const watchers = {};
+        const fakeSignals = {
+            watch(iface, _inst, handlers) {
+                watchers[iface] = handlers;
+                return { close() {} };
+            },
+        };
+        let egsReply = [0x62, 0x60, 0x00, 122]; // 82C
+        const fakeDiag = {
+            available: true,
+            busy: 0,
+            parked: false,
+            stats: { sent: 0, replies: 0, missed: 0, blocked: 0 },
+            init: async () => {},
+            silent: () => false,
+            wake: () => {},
+            cancel: () => {},
+            physical: async (ecu, sid, data) => {
+                if (ecu === 24 && sid === 0x22 && data[0] === 0x60 && data[1] === 0x00) return egsReply;
+                return null;
+            },
+        };
+        const appSpecGbx = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'app.json'), 'utf8'));
+        const ctxStub = {
+            log: { info: () => {}, warn: () => {}, error: () => {} },
+            spec: appSpecGbx,
+            settings: { values: { demo: 'off', vehicle: 'auto' }, get: (k) => (k === 'demo' ? 'off' : (k === 'enabled' ? true : 'auto')) },
+            signals: fakeSignals,
+        };
+        const hub = new SignalHub(ctxStub, {
+            diagLink: fakeDiag,
+            ipcDir: path.join(os.tmpdir(), 'nonexistent-gbx-ipc-' + process.pid),
+            edriveWantedPath: path.join(os.tmpdir(), 'nonexistent-gbx-wanted-' + process.pid + '.json'),
+        });
+        hub.start();
+        try {
+            const bds = watchers['de.bmw.infrastructure.analytics.BasicDataSet'];
+            assert(bds && typeof bds.basicDataSet === 'function', 'BasicDataSet watcher must be registered');
+
+            // Sentinel 255 must be ignored
+            bds.basicDataSet({ valueTemperatureTransmissionOil: 255 });
+            assert.strictEqual(hub.snapshot(Date.now()).gearboxOilC, null, '255 sentinel must not populate gearboxOilC');
+
+            // Raw 128 -> 128 - 48 = 80C when EGS has not answered yet
+            bds.basicDataSet({ valueTemperatureTransmissionOil: 128 });
+            assert.strictEqual(hub.snapshot(Date.now()).gearboxOilC, 80, 'raw 128 must decode to 80C (raw - 48)');
+
+            // Fresh EGS UDS (82C) overrides BDS (even when BDS updates to 138 -> 90C)
+            await hub.pollNow();
+            bds.basicDataSet({ valueTemperatureTransmissionOil: 138 });
+            assert.strictEqual(hub.snapshot(Date.now()).gearboxOilC, 82, 'fresh EGS UDS reading must take priority over BDS');
+
+            // Once EGS goes stale (> 20s) and BDS has moved, BDS fallback (90C) applies
+            assert.strictEqual(hub.snapshot(Date.now() + 25000).gearboxOilC, 90, 'moving BDS fallback must apply after EGS ages out');
+        } finally {
+            hub.stop();
+        }
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {

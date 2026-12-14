@@ -2191,6 +2191,9 @@ class SignalHub {
             disableFileLog: this.opts.disableFileLog,
         });
         this.live = { tpms: {}, brakeRestVal: null, rawBraking: null, displayLanguage: null };
+        this._bdsGbxFirst = null;
+        this._bdsGbxMoved = false;
+        this._egsFails = 0;
         this._langBySource = { hmicontext: null, hmicontext2: null };
         this.onLanguageChange = typeof this.opts.onLanguageChange === 'function' ? this.opts.onLanguageChange : null;
         this.hvacState = createHvacState();
@@ -2501,9 +2504,18 @@ class SignalHub {
         watch('de.bmw.infrastructure.analytics.BasicDataSet', {
             basicDataSet: (v) => {
                 if (!v || typeof v !== 'object') return;
-                if (typeof v.valueTemperatureTransmissionOil === 'number' && isFinite(v.valueTemperatureTransmissionOil) &&
-                    v.valueTemperatureTransmissionOil > -40 && v.valueTemperatureTransmissionOil < 180) {
-                    this.live.gearboxOilC = v.valueTemperatureTransmissionOil;
+                const rawGbx = v.valueTemperatureTransmissionOil;
+                if (typeof rawGbx === 'number' && isFinite(rawGbx) && rawGbx !== 255) {
+                    const bdsC = rawGbx - 48;
+                    if (bdsC >= -40 && bdsC <= 180) {
+                        if (this._bdsGbxFirst === null) this._bdsGbxFirst = rawGbx;
+                        else if (rawGbx !== this._bdsGbxFirst) this._bdsGbxMoved = true;
+                        this.live.gearboxOilBdsC = bdsC;
+                        const egsFresh = this.live.gearboxOilEgsT && (Date.now() - this.live.gearboxOilEgsT < 20000);
+                        if (!egsFresh && (this._bdsGbxMoved || this._egsFails >= 3 || this.live.gearboxOilEgsC === undefined)) {
+                            this.live.gearboxOilC = bdsC;
+                        }
+                    }
                 }
                 const ex = decodeBasicDataSetExtras(v);
                 if (ex.xdriveFrontPct !== undefined) this.live.xdriveFrontPct = ex.xdriveFrontPct;
@@ -3732,7 +3744,12 @@ class SignalHub {
                     if (typeof v12Val === 'number') this.live.v12 = v12Val;
                     if (!link.silent(egsCfg.ecu || 24)) {
                         const gbVal = await this.readers.egs.value('gearboxOil', egsCfg.gearboxOil || []);
-                        if (typeof gbVal === 'number') this.live.gearboxOilC = gbVal;
+                        if (typeof gbVal === 'number') {
+                            this.live.gearboxOilEgsC = gbVal;
+                            this.live.gearboxOilEgsT = Date.now();
+                            this.live.gearboxOilC = gbVal;
+                            this._egsFails = 0;
+                        }
                     }
                     if (!link.silent(dmeCfg.ecu || 18)) {
                         const iatVal = await this.readers.dme.value('iat', dmeCfg.iat || []);
@@ -3870,11 +3887,23 @@ class SignalHub {
                         }, false);
                     }
                 }
-                if (this._demand.gbxUds && slowTick % 6 === 2 && this.live.gearboxOilC === undefined && !link.silent(egsCfg.ecu || 24)) {
-                    await exclusive(async () => {
-                        const gbVal = await this.readers.egs.value('gearboxOil', egsCfg.gearboxOil || []);
-                        if (typeof gbVal === 'number') this.live.gearboxOilC = gbVal;
-                    }, false);
+                if (this._demand.gbxUds && slowTick % 2 === 0) {
+                    if (link.silent(egsCfg.ecu || 24) && slowTick % 24 === 2 && typeof link.wake === 'function') {
+                        link.wake(egsCfg.ecu || 24);
+                    }
+                    if (!link.silent(egsCfg.ecu || 24)) {
+                        await exclusive(async () => {
+                            const gbVal = await this.readers.egs.value('gearboxOil', egsCfg.gearboxOil || []);
+                            if (typeof gbVal === 'number') {
+                                this.live.gearboxOilEgsC = gbVal;
+                                this.live.gearboxOilEgsT = Date.now();
+                                this.live.gearboxOilC = gbVal;
+                                this._egsFails = 0;
+                            } else {
+                                this._egsFails++;
+                            }
+                        }, false);
+                    }
                 }
                 if (this._demand.iatUds && slowTick % 6 === 4 && !link.silent(dmeCfg.ecu || 18)) {
                     await exclusive(async () => {
@@ -4127,7 +4156,11 @@ class SignalHub {
             cabinTempC: l.cabinTempC !== undefined ? l.cabinTempC : null,
             cabinHvacMode: resolveHvacMode(this.hvacState, l.cabinTempC),
             rawCabinTemp: l.rawCabinTemp !== undefined ? l.rawCabinTemp : null,
-            gearboxOilC: l.gearboxOilC !== undefined ? l.gearboxOilC : null,
+            gearboxOilC: (l.gearboxOilEgsC !== undefined && now - (l.gearboxOilEgsT || 0) < 20000)
+                ? l.gearboxOilEgsC
+                : ((l.gearboxOilBdsC !== undefined && (this._bdsGbxMoved || this._egsFails >= 3 || l.gearboxOilEgsC === undefined))
+                    ? l.gearboxOilBdsC
+                    : (l.gearboxOilEgsC !== undefined ? l.gearboxOilEgsC : (l.gearboxOilC !== undefined ? l.gearboxOilC : null))),
             v12: l.v12 !== undefined ? l.v12 : (l.ibsV12 !== undefined ? l.ibsV12 : null),
             soc12: l.soc12 !== undefined ? l.soc12 : null,
             rawSoc12: l.rawSoc12 !== undefined ? l.rawSoc12 : null,
