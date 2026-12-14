@@ -125,6 +125,7 @@
     "Engine battery-charge bar (PHEV)": "Barra de carga por motor (PHEV)",
     "Gauge border alignment grid": "Cuadrícula de alineación",
     "Cluster readout X offset": "Desplazamiento X en cuadro",
+    "Gear digit X position": "Posición X del número de marcha",
     "Cluster readout Y offset": "Desplazamiento Y en cuadro",
     "Backdrop curve calibration": "Calibración de curvas de fondo",
 
