@@ -7002,6 +7002,56 @@ function inBox(x, y, box) {
         }
     });
 
+    /* 57. Async CJK pack pre-warming & true LRU glyph cache promotion */
+    await test('bmw_font async CJK pre-warming resolves cleanly and glyph cache uses true LRU eviction', async () => {
+        const bf = require(path.join(APP_DIR, 'bmw_font'));
+        assert.strictEqual(typeof bf.warmupCjkAsync, 'function');
+
+        // 1. Async CJK warmup resolves cleanly and is idempotent
+        const cjkRes = await new Promise((resolve) => {
+            bf.warmupCjkAsync({ info() {}, warn() {} }, (ttf) => resolve(ttf));
+        });
+        const packExists = fs.existsSync(path.join(APP_DIR, bf.CJK_PACK_FILENAME));
+        if (packExists) {
+            assert(cjkRes && cjkRes.numGlyphs > 1000, 'warmupCjkAsync must parse bundled CJK pack asynchronously');
+            assert.strictEqual(bf.getFontStatus().cjk, 'vector_cjk');
+            const cjkRes2 = await new Promise((resolve) => {
+                bf.warmupCjkAsync(null, (ttf) => resolve(ttf));
+            });
+            assert.strictEqual(cjkRes2, cjkRes, 'repeat warmupCjkAsync calls must return cached TTF immediately');
+        }
+
+        // 2. True LRU promotion: accessing oldest key moves it to tail so next eviction drops the 2nd key
+        const cache = bf._glyphCache;
+        const saved = Array.from(cache.entries());
+        try {
+            cache.clear();
+            const fakeTtf = {
+                unitsPerEm: 1000, ascent: 800, descent: -200,
+                cmapLookup: () => 0, advanceUnits: () => 500, decodeContours: () => [],
+            };
+            const firstKey = 'lru_t:20:65';
+            const secondKey = 'lru_t:20:66';
+            cache.set(firstKey, { font: { size: 20 }, g: [0, 0, 0, 0, 0, 0, 10] });
+            cache.set(secondKey, { font: { size: 20 }, g: [0, 0, 0, 0, 0, 0, 10] });
+            for (let i = 2; i < bf.GLYPH_CACHE_MAX; i++) {
+                cache.set('lru_fill:20:' + i, { font: { size: 20 }, g: [0, 0, 0, 0, 0, 0, 10] });
+            }
+            assert.strictEqual(cache.size, bf.GLYPH_CACHE_MAX);
+
+            // Touch firstKey via getOrRasterizeGlyph -> promotes it to most-recent tail!
+            bf._getOrRasterizeGlyph(fakeTtf, 'lru_t', 20, 0, 65);
+            // Insert one new glyph -> must evict secondKey (oldest untouched), NOT firstKey!
+            bf._getOrRasterizeGlyph(fakeTtf, 'lru_new', 20, 0, 67);
+            assert.strictEqual(cache.size, bf.GLYPH_CACHE_MAX);
+            assert.strictEqual(cache.has(firstKey), true, 'recently promoted glyph must survive LRU eviction');
+            assert.strictEqual(cache.has(secondKey), false, 'least-recently-used glyph must be evicted');
+        } finally {
+            cache.clear();
+            for (let i = 0; i < saved.length; i++) cache.set(saved[i][0], saved[i][1]);
+        }
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {
