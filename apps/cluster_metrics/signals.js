@@ -172,6 +172,33 @@ const GEARS = { G1: 1, G2: 2, G3: 3, G4: 4, G5: 5, G6: 6, G7: 7, G8: 8, G9: 9, G
 const STAGES = { P: 'P', R: 'R', N: 'N', D: 'D', 1: 'P', 2: 'R', 3: 'N', 4: 'D' };
 const PROGRAMS = { S_MINUS_PROGRAMM: 'S', M_MINUS_PROGRAMM: 'M', 1: 'S', 2: 'M' };
 
+function decodeMDriveGearbox(v) {
+    if (!v || typeof v !== 'object') return null;
+    const rawProg = v.displayProgramGearbox;
+    const rawDl = v.displayDriveLogicGearbox;
+    const p = PROGRAMS[rawProg];
+    // Genuine BMW M Drivelogic shift-speed bars (1/2/3 or DUENENMODUS); standard non-M cars send
+    // 0/DUNKELSCHALTUNG, 15/SIGNAL_UNGUELTIG, or omit displayDriveLogicGearbox.
+    let drivelogicActive = false;
+    if (typeof rawDl === 'number' && isFinite(rawDl)) {
+        drivelogicActive = (rawDl >= 1 && rawDl <= 3) || rawDl === 10;
+    } else if (typeof rawDl === 'string') {
+        const s = rawDl.trim().toUpperCase();
+        drivelogicActive = s === '_1' || s === '_2' || s === '_3' || s === '1' || s === '2' || s === '3' || s === 'DUENENMODUS';
+    } else if (rawDl && typeof rawDl === 'object') {
+        const inner = rawDl.value !== undefined ? rawDl.value : rawDl.name;
+        if (typeof inner === 'number' && isFinite(inner)) {
+            drivelogicActive = (inner >= 1 && inner <= 3) || inner === 10;
+        } else if (typeof inner === 'string') {
+            const s = inner.trim().toUpperCase();
+            drivelogicActive = s === '_1' || s === '_2' || s === '_3' || s === '1' || s === '2' || s === '3' || s === 'DUENENMODUS';
+        }
+    }
+    const rawStr = 'prog=' + String(rawProg !== undefined ? rawProg : '-') +
+        ',dl=' + String(rawDl !== undefined ? rawDl : '-');
+    return { program: p || 'D', drivelogicActive, raw: rawStr };
+}
+
 function gearOf(x) {
     if (typeof x === 'number') {
         if (x >= 3 && x <= 12) return x - 2;
@@ -2391,9 +2418,11 @@ class SignalHub {
 
         watch('de.bmw.infotainment.misc.MDrive', {
             dataDisplayGearbox: (v) => {
-                if (!v || typeof v !== 'object') return;
-                const p = PROGRAMS[v.displayProgramGearbox];
-                this.live.mdriveProgram = p || 'D';
+                const dec = decodeMDriveGearbox(v);
+                if (!dec) return;
+                this.live.mdriveProgram = dec.program;
+                this.live.mdriveRaw = dec.raw;
+                if (dec.drivelogicActive) this.live.mdriveActive = true;
                 markReal();
             },
         });
@@ -4110,6 +4139,8 @@ class SignalHub {
             d.callRinging = callRinging;
             d.callEndedAt = callEndedAt;
             d.callHoldActive = callHoldActive;
+            d.mdriveActive = Boolean(this.live.mdriveActive);
+            d.mdriveRaw = this.live.mdriveRaw || '';
             return d;
         }
 
@@ -4308,6 +4339,8 @@ class SignalHub {
             callRinging,
             callEndedAt,
             callHoldActive,
+            mdriveActive: Boolean(l.mdriveActive),
+            mdriveRaw: l.mdriveRaw || '',
             demo: false,
         };
     }
@@ -4370,5 +4403,5 @@ module.exports = {
     computeFrictionBrake, computeChargingState, computeIceBatteryCharge, decodeIceStartReason,
     decodePositiveEngagement, decodeSailingState, decodeSportPowertrain, decodeBasicDataSetExtras,
     decodeDscPressure, decodeDscPedal, decodeDscRegen, bcToL100, bcEvToKmPerKwh, decodeResetOption, decodeResetLogicData,
-    flagActive, gearOf, stageOf, selectionOf, programOf, driveModeOf,
+    flagActive, gearOf, stageOf, selectionOf, programOf, driveModeOf, decodeMDriveGearbox,
 };

@@ -6850,6 +6850,78 @@ function inBox(x, y, box) {
         }
     });
 
+    /* 54. Cached left-trim gear digit next to D, BEV hide & M-cluster guard */
+    await test('Gear digit left-trims flush to x=1461 with 1-time per-digit cache, hides on BEV, and guards M-clusters cleanly', () => {
+        const { decodeMDriveGearbox } = require(path.join(APP_DIR, 'signals'));
+        assert.strictEqual(decodeMDriveGearbox({ displayProgramGearbox: 'D_PROGRAMM' }).drivelogicActive, false);
+        assert.strictEqual(decodeMDriveGearbox({ displayProgramGearbox: 'S_MINUS_PROGRAMM', displayDriveLogicGearbox: 'DUNKELSCHALTUNG' }).drivelogicActive, false);
+        assert.strictEqual(decodeMDriveGearbox({ displayProgramGearbox: 0, displayDriveLogicGearbox: 15 }).drivelogicActive, false);
+        assert.strictEqual(decodeMDriveGearbox({ displayProgramGearbox: 'S_MINUS_PROGRAMM', displayDriveLogicGearbox: '_2' }).drivelogicActive, true);
+        assert.strictEqual(decodeMDriveGearbox({ displayProgramGearbox: 1, displayDriveLogicGearbox: 3 }).drivelogicActive, true);
+
+        const r = new OverlayRenderer({ allowPanel: true });
+        const baseModel = {
+            units: unitsMod.US_PRESET,
+            profile: { vehicleType: 'phev', engineOn: false, mode: 'ev_drive', isEv: true, isCold: false, coldCeilingRpm: null, alert: null },
+            efficiency: { evKmPerKwh: 5.8, fuelLPer100km: null, isDfco: false },
+            telemetry: { speedKmh: 65, rpm: 0, hvKw: 12, soc: 70, soc12: 86, cabinTempC: 22, oilTempC: 50, coolantTempC: 72, stage: 'D', program: 'D', gear: 1, mdriveActive: false },
+        };
+
+        // 1. All digits 1..8 left-trim flush to local x=0 (world x=1461) and cache once per digit
+        for (let pass = 0; pass < 3; pass++) {
+            for (let g = 1; g <= 8; g++) {
+                baseModel.telemetry.gear = g;
+                r.render(baseModel, { enabled: true, gearDisplay: 'next_to_d', clusterLayout: 'auto' }, 1000 + pass * 100 + g);
+                assert.strictEqual(r.layers.gear_d.visible, true);
+                assert.strictEqual(r.layers.gear_d.rect.x, 1461);
+                const d = r.layers.gear_d.cv.d;
+                const w = r.layers.gear_d.rect.w;
+                const h = r.layers.gear_d.rect.h;
+                let minPx = w;
+                for (let py = 0; py < h; py++) {
+                    for (let px = 0; px < minPx; px++) {
+                        if (d[(py * w + px) * 4 + 3] > 0) {
+                            minPx = px;
+                            break;
+                        }
+                    }
+                }
+                assert.strictEqual(minPx, 0, 'digit ' + g + ' must have first inked pixel flush at local x=0 (world 1461), got ' + minPx);
+            }
+        }
+        assert.strictEqual(r._gearDigitCacheStats.misses, 8, 'must rasterize & alpha-trim each digit 1..8 exactly once');
+        assert.strictEqual(r._gearDigitCacheStats.hits, 16, 'repeated renders must hit cached digit bitmaps');
+
+        // 2. BEV automatically hides gear_d and suppresses gear display
+        baseModel.telemetry.gear = 4;
+        const bevModel = Object.assign({}, baseModel, {
+            profile: Object.assign({}, baseModel.profile, { vehicleType: 'bev' }),
+        });
+        r.render(bevModel, { enabled: true, gearDisplay: 'next_to_d', clusterLayout: 'auto' }, 2000);
+        assert.strictEqual(r.layers.gear_d.visible, false, 'BEV must hide gear_d');
+        assert.strictEqual(r.lastSummary.gearDisplay, 'off');
+
+        // 3. Real M Drivelogic (mdriveActive=true) in auto mode moves gear from next_to_d -> below_speed
+        const mModel = Object.assign({}, baseModel, {
+            telemetry: Object.assign({}, baseModel.telemetry, { mdriveActive: true }),
+        });
+        r.render(mModel, { enabled: true, gearDisplay: 'next_to_d', clusterLayout: 'auto' }, 2100);
+        assert.strictEqual(r.lastSummary.mClusterSafe, true);
+        assert.strictEqual(r.lastSummary.gearDisplay, 'below_speed');
+        assert.strictEqual(r.layers.gear_d.visible, false, 'M-cluster guard must hide gear_d to protect GEAR_WIN');
+        assert.strictEqual(r.layers.below_speed.visible, true, 'gear moves cleanly to below_speed');
+
+        // 4. Explicit 'standard' overrides auto M-guard; explicit 'm_compat' enables M-guard on non-M cars (e.g. coded M gauges)
+        r.render(mModel, { enabled: true, gearDisplay: 'next_to_d', clusterLayout: 'standard' }, 2200);
+        assert.strictEqual(r.lastSummary.mClusterSafe, false);
+        assert.strictEqual(r.layers.gear_d.visible, true);
+
+        r.render(baseModel, { enabled: true, gearDisplay: 'next_to_d', clusterLayout: 'm_compat' }, 2300);
+        assert.strictEqual(r.lastSummary.mClusterSafe, true);
+        assert.strictEqual(r.lastSummary.gearDisplay, 'below_speed');
+        assert.strictEqual(r.layers.gear_d.visible, false);
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {
