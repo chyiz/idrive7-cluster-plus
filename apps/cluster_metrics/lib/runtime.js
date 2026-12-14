@@ -234,6 +234,8 @@ class Ui {
         this._focus = Object.create(null);
         this._focusHandlers = [];
         this._hmiText = new HmiText();
+        this._sliderStep = Object.create(null);
+        this._sliderDesc = Object.create(null);
         this.id8 = false;
     }
 
@@ -271,6 +273,45 @@ class Ui {
     selected(name, row) {
         const c = this.comp(name);
         return c ? this._try('selected ' + name, c.setValue('SelectedItem', row, 'UInt')) : Promise.resolve();
+    }
+
+    slider(name, stepIdx, descriptionText) {
+        const c = this.comp(name);
+        if (!c) return Promise.resolve();
+        const tasks = [];
+        if (descriptionText != null) {
+            const desc = String(descriptionText);
+            if (this._sliderDesc[name] !== desc) {
+                this._sliderDesc[name] = desc;
+                tasks.push(this._try('slider ' + name + '.TextDescription',
+                    this._hmiText.set(c, name, 0, 'TextDescription', desc)));
+            }
+        }
+        if (typeof stepIdx === 'number' && isFinite(stepIdx)) {
+            const step = Math.round(stepIdx);
+            if (this._sliderStep[name] !== step) {
+                this._sliderStep[name] = step;
+                const op = typeof c.setStepValue === 'function'
+                    ? c.setStepValue(step)
+                    : c.setValue(0, 'Value', step, 'SInt');
+                tasks.push(this._try('slider ' + name + '.Value', op));
+            }
+        }
+        return Promise.all(tasks);
+    }
+
+    onSlider(name, fn) {
+        const c = this.comp(name);
+        if (!c) return;
+        c.on('changed', (step) => {
+            if (typeof step !== 'number' || !isFinite(step)) return;
+            if (step === this._sliderStep[name]) return;
+            delete this._sliderStep[name];
+            if (this.log && this.log.info) this.log.info('slider ' + name + ' ' + step);
+            Promise.resolve().then(() => fn(step)).catch((e) => {
+                if (this.log && this.log.error) this.log.error('slider ' + name, e);
+            });
+        });
     }
 
     dropdown(name, headerText, itemTexts) {
@@ -346,6 +387,36 @@ class Ui {
     }
 }
 
+function nearestStepIndex(steps, val) {
+    if (!Array.isArray(steps) || !steps.length) return 0;
+    const exact = steps.indexOf(val);
+    if (exact >= 0) return exact;
+    const num = Number(val);
+    if (!isFinite(num)) return 0;
+    let bestIdx = 0;
+    let bestDist = Infinity;
+    for (let i = 0; i < steps.length; i++) {
+        const d = Math.abs(steps[i] - num);
+        if (d < bestDist) {
+            bestDist = d;
+            bestIdx = i;
+        }
+    }
+    return bestIdx;
+}
+
+function defaultSliderValueText(settings, s, val) {
+    const unit = s.unit === 'degC' ? '\u00b0C' : (s.unit || '');
+    const steps = s.steps || [];
+    const centered = steps.length >= 2 && Math.min.apply(null, steps) < 0 && Math.max.apply(null, steps) > 0;
+    if (typeof val === 'number' && isFinite(val)) {
+        const prefix = centered && val > 0 ? '+' : '';
+        if (unit === '\u00b0C' || unit === '\u00b0F') return prefix + val + unit;
+        return prefix + val + (unit ? (' ' + unit) : '');
+    }
+    return settings.numberText(s, val);
+}
+
 function wireSettings(ctx) {
     const ui = ctx.ui;
     const settings = ctx.settings;
@@ -353,29 +424,58 @@ function wireSettings(ctx) {
     if (!schema.length || !schema.some((s) => ui.comp('SET_' + s.key.toUpperCase()))) {
         return Promise.resolve();
     }
+    const isSlider = (s) => s.type === 'number' && Array.isArray(s.steps) && s.steps.length >= 2;
     const valuesOf = (s) => (s.type === 'choice'
         ? (s.options || []).map((o) => o[0])
         : s.type === 'number'
             ? (s.steps || [])
             : null);
 
+    const labelOf = (s) => {
+        const base = s._enLabel || s.label;
+        return typeof ctx.translateLabel === 'function' ? ctx.translateLabel(base) : s.label;
+    };
+
+    const sliderTextOf = (s) => {
+        const val = settings.get(s.key);
+        const valText = typeof ctx.formatSettingValue === 'function'
+            ? ctx.formatSettingValue(s, val)
+            : defaultSliderValueText(settings, s, val);
+        return labelOf(s) + ': ' + valText;
+    };
+
     const refresh = () => Promise.all(schema.map((s) => {
         const comp = 'SET_' + s.key.toUpperCase();
         if (!ui.comp(comp)) return null;
         if (s.when) ui.visible(comp, settings.shown(s));
         if (s.type === 'bool') {
-            return Promise.all([ui.text(comp, s.label), ui.checked(comp, !!settings.get(s.key))]);
+            return Promise.all([ui.text(comp, labelOf(s)), ui.checked(comp, !!settings.get(s.key))]);
+        }
+        if (isSlider(s) && typeof ui.slider === 'function') {
+            const idx = nearestStepIndex(s.steps, settings.get(s.key));
+            return ui.slider(comp, idx, sliderTextOf(s));
         }
         const vals = valuesOf(s);
         if (vals) {
             return ui.selected(comp, Math.max(0, vals.indexOf(settings.get(s.key))));
         }
-        return ui.cells(comp, 0, { Text1stRow: s.label, Text2ndRow: settings.display(s.key) });
+        return ui.cells(comp, 0, { Text1stRow: labelOf(s), Text2ndRow: settings.display(s.key) });
     }));
 
     for (let i = 0; i < schema.length; i++) {
         const s = schema[i];
         const comp = 'SET_' + s.key.toUpperCase();
+        if (isSlider(s) && typeof ui.onSlider === 'function') {
+            ui.onSlider(comp, (rawStep) => {
+                const idx = Math.max(0, Math.min(s.steps.length - 1, Math.round(rawStep)));
+                const v = s.steps[idx];
+                if (v !== undefined && v !== settings.get(s.key)) {
+                    settings.set(s.key, v, 'user');
+                }
+                setImmediate(() => { refresh(); });
+            });
+            continue;
+        }
         const vals = valuesOf(s);
         if (vals) {
             ui.onClick(comp, (ev) => {

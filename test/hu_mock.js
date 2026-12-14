@@ -64,6 +64,27 @@ function createMockComponent(name, id, desc, sharedBundle) {
         return Promise.resolve();
     };
     comp.updateResources = () => Promise.resolve();
+    if (desc && desc.type === 'slider') {
+        const row0 = (desc.rows && desc.rows[0]) || {};
+        const minV = (row0.MinValue && typeof row0.MinValue.value === 'number') ? row0.MinValue.value : 0;
+        const maxV = (row0.MaxValue && typeof row0.MaxValue.value === 'number') ? row0.MaxValue.value : 10;
+        comp._step = minV;
+        comp.cells['0:Value'] = minV;
+        comp.setStepValue = (v) => {
+            const clamped = Math.max(minV, Math.min(maxV, Math.round(Number(v))));
+            const changed = clamped !== comp._step;
+            comp._step = clamped;
+            comp.cells['0:Value'] = clamped;
+            if (changed) comp.emit('changed', clamped);
+            return Promise.resolve();
+        };
+        comp.turn = (dir) => comp.setStepValue(comp._step + (dir > 0 ? 1 : -1));
+        comp.on('action', (ev) => {
+            if (ev && (ev.subType === 4 || ev.subType === 5)) {
+                comp.setStepValue(comp._step + (ev.subType === 4 ? 1 : -1));
+            }
+        });
+    }
     return comp;
 }
 
@@ -149,6 +170,8 @@ function headUnit(stageDir, opts) {
         return Promise.resolve();
     };
 
+    const sliderSteps = Object.create(null);
+    const sliderDescs = Object.create(null);
     const ui = hu.ui = {
         rhmi,
         id8: false,
@@ -165,6 +188,40 @@ function headUnit(stageDir, opts) {
         selected: (name, row) => {
             const c = compsByName[name];
             return c ? c.setValue('SelectedItem', row, 'UInt') : Promise.resolve();
+        },
+        slider: (name, stepIdx, descriptionText) => {
+            const c = compsByName[name];
+            if (!c) return Promise.resolve();
+            const tasks = [];
+            if (descriptionText != null) {
+                const desc = String(descriptionText);
+                if (sliderDescs[name] !== desc) {
+                    sliderDescs[name] = desc;
+                    tasks.push(c.setValue(0, 'TextDescription', desc, 'Text'));
+                }
+            }
+            if (typeof stepIdx === 'number' && isFinite(stepIdx)) {
+                const step = Math.round(stepIdx);
+                if (sliderSteps[name] !== step) {
+                    sliderSteps[name] = step;
+                    tasks.push(typeof c.setStepValue === 'function'
+                        ? c.setStepValue(step)
+                        : c.setValue(0, 'Value', step, 'SInt'));
+                }
+            }
+            return Promise.all(tasks);
+        },
+        onSlider: (name, fn) => {
+            hu.handlers[name] = fn;
+            const c = compsByName[name];
+            if (c) {
+                c.on('changed', (step) => {
+                    if (typeof step !== 'number' || !isFinite(step)) return;
+                    if (step === sliderSteps[name]) return;
+                    delete sliderSteps[name];
+                    Promise.resolve().then(() => fn(step)).catch((e) => log.error('slider ' + name, e));
+                });
+            }
         },
         dropdown: (name, headerText, itemTexts) => {
             const c = compsByName[name];

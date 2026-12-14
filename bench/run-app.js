@@ -85,7 +85,14 @@ function applyBenchSetting(key, val) {
         if (Boolean(hu.settings.get(key)) !== Boolean(val)) widget.emit('action', {});
         return;
     }
-    const candidates = meta.type === 'choice' ? meta.options.map((opt) => opt[0]) : meta.steps;
+    if (meta.type === 'number' && Array.isArray(meta.steps)) {
+        const idx = meta.steps.indexOf(val);
+        if (idx < 0) return benchLogger.warn('invalid value for ' + key + ': ' + JSON.stringify(val));
+        if (typeof widget.setStepValue === 'function') widget.setStepValue(idx);
+        else widget.emit('changed', idx);
+        return;
+    }
+    const candidates = meta.options.map((opt) => opt[0]);
     const idx = candidates.indexOf(val);
     if (idx < 0) return benchLogger.warn('invalid value for ' + key + ': ' + JSON.stringify(val));
     widget.emit('action', { row: idx });

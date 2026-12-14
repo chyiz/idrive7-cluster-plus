@@ -25,7 +25,7 @@ const {
     loadWingGeometryFile,
     saveWingGeometryFile,
 } = require('./image_decode');
-const { formatTemp, formatSpeed } = require('./units');
+const { formatTemp, formatSpeed, resolveUnits } = require('./units');
 const { DEFAULT_WIDGET_ORDER, WIDGET_META, normalizeWidgetOrder, moveWidgetInOrder, isWidgetEnabled } = require('./media_tracker');
 const { resolveLanguage, tr, trRhmi, formatDiagLanguage } = require('./i18n');
 
@@ -464,6 +464,26 @@ mgu.run({
             return resolveLanguage(settings.get('language'), hub.live && hub.live.displayLanguage);
         }
 
+        ctx.formatSettingValue = (s, val) => {
+            const num = Number(val);
+            if (s && s.key === 'coldOilC' && isFinite(num)) {
+                const units = resolveUnits(settings.values, hub.live && hub.live.carUnits);
+                if (units && units.tempUnit === 'F') {
+                    return Math.round(num * 1.8 + 32) + '\u00b0F';
+                }
+                return Math.round(num) + '\u00b0C';
+            }
+            const unit = (s && s.unit === 'degC') ? '\u00b0C' : ((s && s.unit) || '');
+            const steps = (s && s.steps) || [];
+            const centered = steps.length >= 2 && Math.min.apply(null, steps) < 0 && Math.max.apply(null, steps) > 0;
+            if (isFinite(num)) {
+                const sign = centered && num > 0 ? '+' : '';
+                if (unit === '\u00b0C' || unit === '\u00b0F') return sign + num + unit;
+                return sign + num + (unit ? (' ' + unit) : '');
+            }
+            return String(val == null ? '' : val);
+        };
+
         function loadBaseSidStrings() {
             if (sidBaseChecked) return cachedSidBase;
             sidBaseChecked = true;
@@ -538,6 +558,9 @@ mgu.run({
                     if (ui.comp(bk)) {
                         try { ui.text(bk, trRhmi(targetLang, STATIC_BUTTON_EN_LABELS[bk])); } catch (e) { /* ignore */ }
                     }
+                }
+                if (typeof ctx.refreshSettings === 'function') {
+                    try { ctx.refreshSettings(); } catch (e) { /* ignore */ }
                 }
             }
         }
