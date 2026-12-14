@@ -32,7 +32,7 @@ const { installStockBmwFonts, getFontSource } = require('./bmw_font');
 const {
     formatTemp, formatSpeed, formatEvEff, formatFuelEff, formatPress, formatPowerKw,
 } = require('./units');
-const { tr } = require('./i18n');
+const { tr, normalizeActiveLang } = require('./i18n');
 const {
     NW: HUD_NAV_W, NH: HUD_NAV_H, ROAD_W: HUD_ROAD_W, ROAD_H: HUD_ROAD_H,
     drawHudNav, drawHudRoadBanner, drawHudAlertCard, drawHudAlertBanner, drawHudAlertStandalonePill,
@@ -1070,7 +1070,7 @@ class OverlayRenderer {
         const profile = model.profile;
         const t = model.telemetry || {};
         const eff = model.efficiency || {};
-        const lang = (model && model.lang === 'es') ? 'es' : 'en';
+        const lang = normalizeActiveLang(model && model.lang);
 
         // Consistent Cluster Display Mode ('auto' removed):
         //   - 'panel_only' (default): always render all 5 outer zones + re-implemented Right-Wing Widget on 0x203

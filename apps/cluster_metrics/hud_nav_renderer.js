@@ -12,7 +12,7 @@
  */
 
 const { withAlpha } = require('./lib/canvas');
-const { tr } = require('./i18n');
+const { tr, normalizeActiveLang } = require('./i18n');
 const {
     drawArrow,
     laneWindow,
@@ -473,10 +473,16 @@ function prepareHudText(s) {
         .replace(/[\u0000-\u001f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff\x7f]/g, '')
         .replace(/[\s\u00a0\u2000-\u200a\u202f\u205f\u3000]+/g, ' ');
     try { t = t.normalize('NFC'); } catch (e) { /* ignore */ }
-    const lig = { '\u00df': 'ss', '\u1e9e': 'SS', '\u00e6': 'ae', '\u00c6': 'AE', '\u00f8': 'o', '\u00d8': 'O', '\u0153': 'oe', '\u0152': 'OE', '\u0142': 'l', '\u0141': 'L', '\u0111': 'd', '\u0110': 'D', '\u0131': 'i' };
+    const lig = {
+        '\u00df': 'ss', '\u1e9e': 'SS', '\u00e6': 'ae', '\u00c6': 'AE',
+        '\u00f8': 'o', '\u00d8': 'O', '\u0153': 'oe', '\u0152': 'OE',
+        '\u0142': 'l', '\u0141': 'L', '\u0111': 'd', '\u0110': 'D', '\u0131': 'i',
+        '\uff08': '(', '\uff09': ')', '\uff1a': ':', '\uff01': '!', '\uff1f': '?', '\uff5e': '~',
+        '\uff0c': ',', '\u3001': '/', '\u3002': '.',
+    };
     t = t.replace(/[\u2013\u2014]/g, '-')
         .replace(/\u2026/g, '...')
-        .replace(/[^\x20-\x7e\u00a1-\u00ff]/g, (ch) => lig[ch] || '');
+        .replace(/[^\x20-\x7e\u00a1-\u00ff\u2e80-\ufaff\uac00-\ud7af]/g, (ch) => lig[ch] || '');
     return t.replace(/\s+/g, ' ').trim();
 }
 
@@ -891,7 +897,7 @@ function drawHudNav(cv, m, opts) {
 
     const midX = Math.round(cv.w / 2);
     const maxRoadW = cv.w - 12;
-    const unit = foldAscii(m.unit || '');
+    const unit = prepareHudText(m.unit || '');
     const rawDist = foldAscii(m.dist || '');
     const nL = m.lanes && m.lanes.lanes ? laneWindow(m.lanes).lanes.length : 0;
     const th = m.then || null;
@@ -1320,12 +1326,13 @@ function drawHudAlertIcon(cv, icon, cx, cy, r, severity) {
     cv.circle(cx, iy + 16 * s, Math.max(1.8, 3.8 * s), ALERT_INK);
 }
 
-function localizedAlertTitle(alert, lang) {
+function localizedAlertTitle(alert, langArg) {
+    const lang = normalizeActiveLang(langArg);
     if (!alert) return tr(lang, 'hud.roadAlert', 'ROAD ALERT');
     const id = String(alert.id || '');
-    if (lang === 'es' && id.indexOf('foresight:') === 0) {
+    if (lang !== 'en' && id.indexOf('foresight:') === 0) {
         const fKey = 'foresight.' + id.slice('foresight:'.length);
-        const fVal = tr('es', fKey, '');
+        const fVal = tr(lang, fKey, '');
         if (fVal) return fVal;
     }
     const raw = prepareHudText(alert.title || '').trim();
@@ -1333,7 +1340,7 @@ function localizedAlertTitle(alert, lang) {
 }
 
 function shortAlertLabel(alert, langArg) {
-    const lang = langArg === 'es' ? 'es' : 'en';
+    const lang = normalizeActiveLang(langArg);
     const raw = foldAscii((alert && alert.title) || '').toUpperCase().trim();
     const ic = (alert && alert.icon) || '';
     const mapPill = (enTok) => tr(lang, 'hud.pill.' + enTok, enTok);
@@ -1372,12 +1379,16 @@ function shortAlertLabel(alert, langArg) {
         if (firstWord && firstWord.length >= 3 && firstWord.length <= 9) return firstWord;
         return raw.slice(0, 9).trim();
     }
+    const cleanRaw = prepareHudText((alert && alert.title) || '').trim();
+    if (cleanRaw) {
+        return cleanRaw.length <= 6 ? cleanRaw : cleanRaw.slice(0, 6).trim();
+    }
     return ic ? ic.toUpperCase().slice(0, 8) : mapPill('ALERT');
 }
 
 function measureHudAlertPill(cv, alert, maxW, langArg) {
     if (!alert) return 0;
-    const lang = langArg === 'es' ? 'es' : 'en';
+    const lang = normalizeActiveLang(langArg);
     const lim = isNum(maxW) ? maxW : 248;
     const label = shortAlertLabel(alert, lang);
     const distStr = prepareHudText(alert.dist || '');
@@ -1401,7 +1412,7 @@ function measureHudAlertPill(cv, alert, maxW, langArg) {
 function drawHudAlertPill(cv, alert, x, y, opts) {
     if (!alert) return 0;
     const o = opts || {};
-    const lang = o.lang === 'es' ? 'es' : 'en';
+    const lang = normalizeActiveLang(o.lang);
     const pulseDim = Boolean(o.pulseDim);
     const maxW = isNum(o.maxW) ? o.maxW : 248;
     const isRed = alert.severity === 'red';
@@ -1503,7 +1514,7 @@ function measureHudTrafficPillHeight(alert) {
 }
 
 function measureTrafficHeaderParts(cv, alert, info, withDot, langArg) {
-    const lang = langArg === 'es' ? 'es' : 'en';
+    const lang = normalizeActiveLang(langArg);
     const sz = 15;
     const dotPad = withDot ? 12 : 0;
     if (alert.inside) {
@@ -1528,7 +1539,7 @@ function measureTrafficHeaderParts(cv, alert, info, withDot, langArg) {
 }
 
 function measureTrafficBottomParts(cv, alert, info, maxTextW, langArg) {
-    const lang = langArg === 'es' ? 'es' : 'en';
+    const lang = normalizeActiveLang(langArg);
     const sz = 14;
     const len = info.lenFull;
     const delay = info.delayRaw;
@@ -1559,7 +1570,7 @@ function measureTrafficBottomParts(cv, alert, info, maxTextW, langArg) {
 }
 
 function measureHudTrafficPillWidth(cv, alert, maxW, langArg) {
-    const lang = langArg === 'es' ? 'es' : 'en';
+    const lang = normalizeActiveLang(langArg);
     const lim = isNum(maxW) ? Math.min(maxW, 252) : 252;
     if (!alert) return 0;
     const info = extractTrafficCopy(alert);
@@ -1621,7 +1632,7 @@ function drawTrafficBottomCentered(cv, bot, cx, baseY, subWhite, timeCol, lblCol
 function drawHudTrafficPill(cv, alert, x, y, opts) {
     if (!alert) return 0;
     const o = opts || {};
-    const lang = o.lang === 'es' ? 'es' : 'en';
+    const lang = normalizeActiveLang(o.lang);
     const maxW = isNum(o.maxW) ? o.maxW : 252;
     const info = extractTrafficCopy(alert);
     const trObj = info.tr;
@@ -1752,7 +1763,7 @@ function drawHudAlertStandalonePill(cv, alert, opts) {
     cv.clear([0, 0, 0, 0]);
     if (!alert) return false;
     const o = opts || {};
-    const lang = o.lang === 'es' ? 'es' : 'en';
+    const lang = normalizeActiveLang(o.lang);
     const pillMaxW = cv.w - 12;
     if (alert.icon === 'traffic') {
         const pw = measureHudTrafficPillWidth(cv, alert, pillMaxW, lang);
@@ -1774,7 +1785,7 @@ function drawHudAlertCard(cv, alert, opts) {
     cv.clear([0, 0, 0, 0]);
     if (!alert) return false;
     const o = opts || {};
-    const lang = o.lang === 'es' ? 'es' : 'en';
+    const lang = normalizeActiveLang(o.lang);
     const pulseDim = Boolean(o.pulseDim);
     const midX = Math.round(cv.w / 2);
     const isRed = alert.severity === 'red';
@@ -1840,7 +1851,7 @@ function drawHudAlertBanner(cv, alert, opts) {
     cv.clear([0, 0, 0, 0]);
     if (!alert) return false;
     const o = opts || {};
-    const lang = o.lang === 'es' ? 'es' : 'en';
+    const lang = normalizeActiveLang(o.lang);
     const pulseDim = Boolean(o.pulseDim);
     const isRed = alert.severity === 'red';
     const baseCol = isRed ? ALERT_RED : ALERT_AMBER;
