@@ -2239,8 +2239,22 @@ class OverlayRenderer {
     _paintCornerRight(cv, t, units, mode, lang) {
         cv.clear(COL.clear);
         const m = formatCornerRightMetric(t, units, mode, lang);
-        drawTextOutline(cv, m.tag, cv.w - 4, 21, 16, COL.tagGray, { font: 'bold', align: 'right' });
-        drawTextOutline(cv, m.valText, cv.w - 4, 55, 28, m.col, { font: 'num', align: 'right' });
+        // Single-row bottom-aligned layout inside KOMBI4's safe pocket (1816..1914, 646..712):
+        // keeps upper half (py < 33, world y = 646..678) 100% transparent so BMW's ICE cold-start
+        // "cold" coolant label never overlaps, while staying clear of EV_RANGE (<= 1814) & SOC_GAUGE (<= 642).
+        const rightX = cv.w - 3;
+        const gap = 4;
+        let tagSz = 14;
+        let tagW = cv.textWidth(m.tag, tagSz, { font: 'bold' });
+        const maxValW = Math.max(34, rightX - 2 - tagW - gap);
+        const valFit = fitTextLine(cv, m.valText, maxValW, [22, 20, 18, 16, 14], 'num');
+        const valW = cv.textWidth(valFit.text, valFit.size, { font: 'num' });
+        if (rightX - valW - gap - tagW < 2) {
+            tagSz = 12;
+            tagW = cv.textWidth(m.tag, tagSz, { font: 'bold' });
+        }
+        drawTextOutline(cv, valFit.text, rightX, 56, valFit.size, m.col, { font: 'num', align: 'right' });
+        drawTextOutline(cv, m.tag, rightX - valW - gap, 55, tagSz, COL.tagGray, { font: 'bold', align: 'right' });
     }
 
     /**

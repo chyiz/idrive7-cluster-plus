@@ -382,7 +382,7 @@ function inBox(x, y, box) {
                         if (a === 0) continue;
                         paintedCount++;
                         if (py < h / 2) topHalfPixels++; else bottomHalfPixels++;
-                        if (name === 'corner_right' && py < 26 && a > 180) {
+                        if (name === 'corner_right' && py >= 33 && px < 40 && a > 180) {
                             const blueness = d[off + 2] - d[off];
                             if (blueness > maxTagBlueness) maxTagBlueness = blueness;
                         }
@@ -398,9 +398,15 @@ function inBox(x, y, box) {
                     assert(maxTagBlueness <= 22, 'corner_right SOC label must stay neutral gray matching battery icon (not blue), got B-R=' + maxTagBlueness);
                 }
                 assert(paintedCount > 30, scenarios[si].name + ' ' + name + ' expected painted pixels');
-                if (name === 'corner_left' || name === 'corner_right') {
+                if (name === 'corner_left') {
                     assert(topHalfPixels > 25 && bottomHalfPixels > 40,
                         scenarios[si].name + ' ' + name + ' must render large two-line readout');
+                }
+                if (name === 'corner_right') {
+                    assert.strictEqual(topHalfPixels, 0,
+                        scenarios[si].name + ' corner_right upper half (py < 33) must stay transparent to clear ICE cold-start label');
+                    assert(bottomHalfPixels > 80,
+                        scenarios[si].name + ' corner_right must render crisp bottom-aligned horizontal readout');
                 }
                 if (name === 'brake_rail' && scenarios[si].telemetry.frictionG === 0) {
                     assert.strictEqual(topHalfPixels, 0, scenarios[si].name + ' idle brake_rail must omit text above segments');
@@ -6965,6 +6971,35 @@ function inBox(x, y, box) {
 
         r.render(mkModel('ice', unitsMod.US_PRESET, false), { enabled: true }, 1500);
         assert.strictEqual(r.layers.cabin_temp.rect.x, 1712, 'US ICE cabin_temp must sit at x=1712');
+    });
+
+    /* 56. Bottom-right cold-start clearance (all corner_right modes stay strictly in lower half py >= 33) */
+    await test('Bottom-right corner_right keeps upper half transparent across all modes to clear ICE cold-start label', () => {
+        const r = new OverlayRenderer({ allowPanel: true });
+        const modes = ['soc12', 'soc', 'v12', 'batt', 'gbx', 'iat'];
+        const model = {
+            units: unitsMod.US_PRESET,
+            profile: { vehicleType: 'ice', engineOn: true, mode: 'gas_cold', isEv: false, isCold: true, coldCeilingRpm: 3800, alert: null },
+            efficiency: { evKmPerKwh: null, fuelLPer100km: 8.1, isDfco: false },
+            telemetry: { speedKmh: 45, rpm: 1600, soc: 100, soc12: 100, v12: 14.2, battTempC: 24, gearboxOilC: 92, iatC: 39, cabinTempC: 22, oilTempC: 55, coolantTempC: 52, stage: 'D', program: 'D', gear: 3 },
+        };
+        for (let i = 0; i < modes.length; i++) {
+            const m = modes[i];
+            r.render(model, { enabled: true, cornerRightDisplay: m }, 1000 + i * 100);
+            const cr = r.layers.corner_right;
+            assert(cr && cr.visible, 'corner_right visible for ' + m);
+            let upper = 0;
+            let lower = 0;
+            for (let py = 0; py < cr.rect.h; py++) {
+                for (let px = 0; px < cr.rect.w; px++) {
+                    if (cr.cv.d[(py * cr.rect.w + px) * 4 + 3] > 0) {
+                        if (py < 33) upper++; else lower++;
+                    }
+                }
+            }
+            assert.strictEqual(upper, 0, 'corner_right mode ' + m + ' must keep py < 33 transparent (got ' + upper + ' px)');
+            assert(lower > 80, 'corner_right mode ' + m + ' must paint legible lower row (got ' + lower + ' px)');
+        }
     });
 
     console.log('\nAll ' + passed + ' tests passed.');
