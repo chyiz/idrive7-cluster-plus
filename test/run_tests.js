@@ -7122,6 +7122,296 @@ function inBox(x, y, box) {
         assert(countWarmTop(r.layers.corner_left.cv) > 40, 'oil=112C turns amber/warm when oilWarnC=110');
     });
 
+    await test('Simplified Chinese (zh-CN) catalog parity, 100% CJK glyph coverage & .tgz RHMI bundles (zh_CN + zh_yue_Hans_CN)', () => {
+        const i18n = require(path.join(APP_DIR, 'i18n'));
+        const fontsMod = require(path.join(APP_DIR, 'lib', 'fonts'));
+        const { installStockBmwFonts } = require(path.join(APP_DIR, 'bmw_font'));
+        const esCat = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'locales', 'es.json'), 'utf8'));
+        const zhCat = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'locales', 'zh-CN.json'), 'utf8'));
+
+        // 1. Enum & ISO decoding + active-language resolution
+        const zhSimple = i18n.parseHmiLanguage('CHINESISCH_SIMPLE');
+        assert(zhSimple && zhSimple.valid && zhSimple.locale === 'zh-CN' && zhSimple.sdkFile === 'zh_CN' && zhSimple.appLang === 'zh-CN');
+        const zhNum = i18n.parseHmiLanguage(11);
+        assert(zhNum && zhNum.valid && zhNum.enumName === 'CHINESISCH_SIMPLE' && zhNum.appLang === 'zh-CN');
+        const yueSimple = i18n.parseHmiLanguage('KANTONESISCH_SIMPLE');
+        assert(yueSimple && yueSimple.valid && yueSimple.sdkFile === 'zh_yue_Hans_CN' && yueSimple.appLang === 'zh-CN');
+        const yueNum = i18n.parseHmiLanguage(26);
+        assert(yueNum && yueNum.valid && yueNum.enumName === 'KANTONESISCH_SIMPLE' && yueNum.appLang === 'zh-CN');
+        const zhIso = i18n.parseHmiLanguage('zh-Hans');
+        assert(zhIso && zhIso.valid && zhIso.appLang === 'zh-CN');
+        const zhTw = i18n.parseHmiLanguage('zh-TW');
+        assert(zhTw && zhTw.valid && zhTw.appLang === 'en');
+
+        assert.strictEqual(i18n.normalizeActiveLang('zh-cn'), 'zh-CN');
+        assert.strictEqual(i18n.normalizeLanguageSetting('zh_CN'), 'zh-CN');
+        assert.strictEqual(i18n.resolveLanguage('auto', zhSimple), 'zh-CN');
+        assert.strictEqual(i18n.resolveLanguage('auto', yueSimple), 'zh-CN');
+        assert.strictEqual(i18n.resolveLanguage('zh-CN', i18n.parseHmiLanguage('ENGLISCH__US')), 'zh-CN');
+        assert.strictEqual(i18n.tr('zh-CN', 'ov.noMedia', 'No Media Playing'), zhCat.runtime['ov.noMedia']);
+        assert.strictEqual(i18n.trRhmi('zh-CN', 'Enable Cluster+'), zhCat.rhmi['Enable Cluster+']);
+
+        const diagZh = i18n.formatDiagLanguage(Object.assign({ source: 'HMIContext' }, zhSimple), 'auto', 'zh-CN');
+        assert(diagZh.title.includes('显示语言') && diagZh.title.includes('简体中文'), 'DIAG_LANG title must localize to zh-CN: ' + diagZh.title);
+        assert(diagZh.detail.includes('CHINESISCH_SIMPLE -> zh-CN'), 'DIAG_LANG detail must report CHINESISCH_SIMPLE: ' + diagZh.detail);
+
+        // 2. 100% key parity with es.json & 100% glyph coverage in bundled latin_auto.pack + cjk_gothic.pack
+        assert.deepStrictEqual(Object.keys(zhCat.rhmi).sort(), Object.keys(esCat.rhmi).sort(), 'zh-CN rhmi keys must match es.json');
+        assert.deepStrictEqual(Object.keys(zhCat.runtime).sort(), Object.keys(esCat.runtime).sort(), 'zh-CN runtime keys must match es.json');
+
+        installStockBmwFonts(fontsMod, {});
+        const f = fontsMod.get('bold', 22);
+        const qg = fontsMod.resolveGlyph(f, 63);
+        const missing = [];
+        ['rhmi', 'runtime'].forEach((sec) => {
+            Object.keys(zhCat[sec]).forEach((k) => {
+                const str = zhCat[sec][k];
+                for (const ch of str) {
+                    const cp = ch.codePointAt(0);
+                    const rg = fontsMod.resolveGlyph(f, cp);
+                    if (!rg || !rg.g || (cp !== 63 && qg && rg.g === qg.g)) {
+                        missing.push(sec + '.' + k + ':' + ch + '(U+' + cp.toString(16) + ')');
+                    }
+                }
+            });
+        });
+        assert.strictEqual(missing.length, 0, 'Every zh-CN glyph must resolve in bundled font packs; missing: ' + missing.slice(0, 10).join(', '));
+        assert.deepStrictEqual(
+            fs.readdirSync(APP_DIR).filter((fn) => /\.(ttf|otf|pack)$/i.test(fn)).sort(),
+            ['cjk_gothic.pack', 'latin_auto.pack'],
+            'zh-CN must reuse existing bundled font packs with zero new font files'
+        );
+
+        // 3. Built RHMI bundles & .tgz package carry zh_CN.json, zh_yue_Hans_CN.json & locales/zh-CN.json
+        const spec = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'app.json'), 'utf8'));
+        const distStage = path.join(ROOT, 'dist', 'cluster_metrics');
+        const enStrings = JSON.parse(fs.readFileSync(path.join(distStage, 'rhmiData', 'strings', 'en_GB.json'), 'utf8'));
+        const zhStrings = JSON.parse(fs.readFileSync(path.join(distStage, 'rhmiData', 'strings', 'zh_CN.json'), 'utf8'));
+        const yueStrings = JSON.parse(fs.readFileSync(path.join(distStage, 'rhmiData', 'strings', 'zh_yue_Hans_CN.json'), 'utf8'));
+        const enKeys = Object.keys(enStrings).sort();
+        assert(enKeys.length <= 1024, 'RHMI StringId table exceeds 1024 limit: ' + enKeys.length);
+        assert.deepStrictEqual(Object.keys(zhStrings).sort(), enKeys, 'zh_CN StringIds must match en_GB');
+        assert.deepStrictEqual(Object.keys(yueStrings).sort(), enKeys, 'zh_yue_Hans_CN StringIds must match en_GB');
+        assert.deepStrictEqual(yueStrings, zhStrings, 'zh_yue_Hans_CN must match zh_CN');
+
+        for (let i = 0; i < enKeys.length; i++) {
+            const k = enKeys[i];
+            if (k.indexOf('SID_CN_DYNAMIC_') === 0 || !enStrings[k]) continue;
+            if (/^-?\d+\s*px$/i.test(enStrings[k])) continue;
+            assert(Object.prototype.hasOwnProperty.call(zhCat.rhmi, enStrings[k]),
+                'Missing zh-CN rhmi translation for app.json string: ' + JSON.stringify(enStrings[k]));
+            assert.strictEqual(zhStrings[k], zhCat.rhmi[enStrings[k]]);
+        }
+
+        const tgzPath = path.join(ROOT, 'dist', 'cluster_metrics@' + spec.version + '.tgz');
+        const tarBuf = zlib.gunzipSync(fs.readFileSync(tgzPath));
+        const entries = Object.create(null);
+        let off = 0;
+        while (off + 512 <= tarBuf.length) {
+            const hdr = tarBuf.subarray(off, off + 512);
+            if (hdr.every((b) => b === 0)) break;
+            const rawName = hdr.subarray(0, 100).toString('utf8').replace(/\0.*$/, '');
+            const prefix = hdr.subarray(345, 500).toString('utf8').replace(/\0.*$/, '');
+            const fullName = prefix ? (prefix + '/' + rawName) : rawName;
+            const sizeStr = hdr.subarray(124, 136).toString('utf8').replace(/\0.*$/, '').trim();
+            const size = sizeStr ? parseInt(sizeStr, 8) : 0;
+            const typeFlag = String.fromCharCode(hdr[156] || 48);
+            off += 512;
+            const data = tarBuf.subarray(off, off + size);
+            off += Math.ceil(size / 512) * 512;
+            if (typeFlag === '0' || typeFlag === '\0') entries[fullName] = data;
+        }
+        assert(entries['package/rhmiData/variantGroups/Common/texts/zh_CN.json'], '.tgz must contain zh_CN.json');
+        assert(entries['package/rhmiData/variantGroups/Common/texts/zh_yue_Hans_CN.json'], '.tgz must contain zh_yue_Hans_CN.json');
+        assert(entries['package/javascript/locales/zh-CN.json'], '.tgz must contain javascript/locales/zh-CN.json');
+        assert.deepStrictEqual(JSON.parse(entries['package/rhmiData/variantGroups/Common/texts/zh_CN.json'].toString('utf8')), zhStrings);
+    });
+
+    await test('End-to-end hu_mock.js zh-CN auto-detect, manual switcher, static dropdowns, sliders & CJK HUD/Cluster rendering', async () => {
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-zh-e2e-'));
+        const dataDir = path.join(tmpDir, 'data');
+        fs.mkdirSync(dataDir);
+        const builtRoot = path.join(ROOT, 'dist', 'cluster_metrics');
+        Object.keys(require.cache).forEach((k) => {
+            if (k.indexOf(builtRoot) === 0) delete require.cache[k];
+        });
+
+        const prevIpc = process.env.CLUSTER_INFO_DIR;
+        const prevSock = process.env.CLUSTER_METRICS_SOCKET;
+        const prevBench = process.env.CLUSTER_METRICS_BENCH;
+        process.env.CLUSTER_INFO_DIR = path.join(tmpDir, 'no-ipc');
+        process.env.CLUSTER_METRICS_SOCKET = path.join(tmpDir, 'unused.sock');
+        process.env.CLUSTER_METRICS_BENCH = '1';
+        const wait = (ms) => new Promise((res) => setTimeout(res, ms));
+        const hu = headUnit(builtRoot, {
+            live: true, dataDir, sets: { demo: 'on', enabled: true, language: 'auto', units: 'metric' },
+            log: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} },
+        });
+        const cellWrites = {};
+        const textWrites = {};
+        const origCells = hu.ui.cells;
+        const origText = hu.ui.text;
+        hu.ui.cells = (n, row, obj) => {
+            cellWrites[n + ':' + row] = Object.assign({}, obj);
+            return origCells(n, row, obj);
+        };
+        hu.ui.text = (n, txt, row, cell) => {
+            textWrites[n + (row ? (':' + row) : '')] = txt;
+            return origText(n, txt, row, cell);
+        };
+
+        try {
+            hu.start();
+            await wait(120);
+            await hu.ui.open('DIAG');
+            await wait(40);
+
+            // Auto-detect CHINESISCH_SIMPLE (11) -> live zh-CN across checkboxes, dropdowns (0 dynamic slots), sliders & DIAG_LANG
+            hu.feed('de.bmw.infotainment.hmi.hmicontext.HMIContext', 'currentDisplayLanguage', 11);
+            await wait(60);
+            assert.strictEqual(textWrites.SET_ENABLED, '启用 Cluster+', 'CHINESISCH_SIMPLE must switch SET_ENABLED to zh-CN');
+            const ddTarget = hu.ui.comp('SET_DISPLAYTARGET');
+            const ddLang = hu.ui.comp('SET_LANGUAGE');
+            assert.strictEqual(ddTarget.resolveCell('HeaderText'), '显示输出目标');
+            assert.strictEqual(ddTarget.resolveCell('1:ItemText'), '仅仪表盘');
+            assert.strictEqual(ddLang.resolveCell('HeaderText'), '界面语言');
+            assert.strictEqual(ddLang.resolveCell('3:ItemText'), '简体中文');
+            assert(hu.ui.comp('SET_COLDOILC').resolveCell('0:TextDescription').indexOf('机油暖机阈值: ') === 0,
+                'Slider TextDescription must localize to zh-CN: ' + hu.ui.comp('SET_COLDOILC').resolveCell('0:TextDescription'));
+            assert(cellWrites['DIAG_LANG:0'] && cellWrites['DIAG_LANG:0'].Text1stRow.includes('显示语言 (自动 -> 简体中文)'),
+                'DIAG_LANG must report zh-CN auto-detect: ' + JSON.stringify(cellWrites['DIAG_LANG:0']));
+
+            // Switch iDrive to ENGLISCH__US, then manually select SET_LANGUAGE row 3 ('zh-CN')
+            hu.feed('de.bmw.infotainment.hmi.hmicontext.HMIContext', 'currentDisplayLanguage', 'ENGLISCH__US');
+            await wait(50);
+            assert.strictEqual(textWrites.SET_ENABLED, 'Enable Cluster+');
+            hu.ui.comp('SET_LANGUAGE').emit('action', { row: 3 });
+            await wait(60);
+            assert.strictEqual(hu.settings.get('language'), 'zh-CN');
+            assert.strictEqual(textWrites.SET_ENABLED, '启用 Cluster+');
+            assert.strictEqual(ddTarget.resolveCell('HeaderText'), '显示输出目标');
+            assert(cellWrites['DIAG_LANG:0'].Text1stRow.includes('显示语言 (手动: 简体中文)')
+                && cellWrites['DIAG_LANG:0'].Text2ndRow.includes('ENGLISCH__US -> en-US'),
+                'Manual zh-CN on US English car must show Chinese UI while reporting ENGLISCH__US: ' + JSON.stringify(cellWrites['DIAG_LANG:0']));
+        } finally {
+            try { await hu.stop(); } catch (e) { /* ignore */ }
+            if (prevIpc === undefined) delete process.env.CLUSTER_INFO_DIR; else process.env.CLUSTER_INFO_DIR = prevIpc;
+            if (prevSock === undefined) delete process.env.CLUSTER_METRICS_SOCKET; else process.env.CLUSTER_METRICS_SOCKET = prevSock;
+            if (prevBench === undefined) delete process.env.CLUSTER_METRICS_BENCH; else process.env.CLUSTER_METRICS_BENCH = prevBench;
+            try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (e) { /* ignore */ }
+        }
+
+        // Render & CJK preservation verification across VehicleProfile, hud_nav_renderer & OverlayRenderer
+        const { detectAnomalies } = require(path.join(APP_DIR, 'vehicle_profile'));
+        const { formatEfficiencyStatus, performanceDrivePalette } = require(path.join(APP_DIR, 'overlay_renderer'));
+        const {
+            prepareHudText, shortAlertLabel, drawHudRoadBanner, drawHudAlertCard, drawHudAlertStandalonePill, drawHudAlertPill,
+        } = require(path.join(APP_DIR, 'hud_nav_renderer'));
+
+        assert.strictEqual(prepareHudText('延安高架路（东段）'), '延安高架路(东段)', 'prepareHudText must preserve CJK characters');
+        assert.strictEqual(shortAlertLabel({ title: 'SPEED CAMERA' }, 'zh-CN'), '测速');
+        assert.strictEqual(shortAlertLabel({ title: '前方道路施工' }, 'zh-CN'), '前方道路施工');
+
+        const vp = new VehicleProfile();
+        const alertSettings = { tpmsAlert: true, thermalAlert: true, electricalAlert: true, brakeAlert: true, coldRpmAlert: true };
+        const sample = {
+            speedKmh: 72, rpm: 0, engineTorqueNm: 0, edrivePowerKw: 12,
+            oilTempC: 75, coolantTempC: 85, battTempC: 25,
+            tpms: { FL: { pressureBar: 1.4, targetBar: 2.3, tempC: 35 } },
+            gearboxOilC: 118, soc12: 32, v12: 11.4,
+        };
+        vp.evaluate(sample, alertSettings, unitsMod.METRIC_PRESET, 1000, 'zh-CN');
+        const evResp = vp.evaluate(sample, alertSettings, unitsMod.METRIC_PRESET, 7000, 'zh-CN');
+        assert(evResp.alerts.some((a) => a.title === '胎压严重过低'), 'TPMS critical alert must render in zh-CN');
+        assert(evResp.alerts.some((a) => a.title === '变速箱温度过高'), 'Gearbox critical alert must render in zh-CN');
+        assert(evResp.alerts.some((a) => a.title === '12V 蓄电池电压过低'), '12V voltage alert must render in zh-CN');
+
+        const socState = { tpmsHist: {}, tpmsCooldown: {}, alertSince: {} };
+        detectAnomalies(
+            { speedKmh: 60, soc12: 30, v12: 12.7 },
+            alertSettings, unitsMod.METRIC_PRESET, socState,
+            1000, { lang: 'zh-CN', vehicleType: 'ice', isCold: false, brakeHeatPct: 0 }
+        );
+        const socOnly = detectAnomalies(
+            { speedKmh: 60, soc12: 30, v12: 12.7 },
+            alertSettings, unitsMod.METRIC_PRESET, socState,
+            7000, { lang: 'zh-CN', vehicleType: 'ice', isCold: false, brakeHeatPct: 0 }
+        );
+        assert(socOnly.alerts.some((a) => a.title === '12V 蓄电池电量严重不足'), '12V SoC critical alert must distinguish SoC from voltage');
+
+        assert.strictEqual(
+            formatEfficiencyStatus({ sailing: true }, {}, { vehicleType: 'phev', isEv: true }, unitsMod.METRIC_PRESET, 'zh-CN').text,
+            '滑行模式 - 空挡滑行'
+        );
+        assert.strictEqual(performanceDrivePalette('sport', false, false, 'zh-CN').headerText, '性能 - SPORT');
+
+        const countPix = (cv) => {
+            let n = 0;
+            for (let i = 3; i < cv.d.length; i += 4) if (cv.d[i] > 10) n++;
+            return n;
+        };
+        const cvRoad = new Canvas(HUD_ROAD_W, HUD_ROAD_H);
+        drawHudRoadBanner(cvRoad, { road: '中山北路', exitBadge: '出口 14B' });
+        assert(countPix(cvRoad) > 120, 'Chinese HUD road banner must render crisp CJK pixels');
+        const cvCard = new Canvas(HUD_NAV_W, HUD_NAV_H);
+        drawHudAlertCard(cvCard, { id: 'foresight:SPEED_BUMB', icon: 'bump', title: 'SPEED BUMP', severity: 'amber', dist: '200', unit: 'm' }, { lang: 'zh-CN' });
+        assert(countPix(cvCard) > 100, 'Chinese HUD alert card must draw pixels');
+        const cvPill = new Canvas(HUD_NAV_W, HUD_NAV_H);
+        drawHudAlertStandalonePill(cvPill, { icon: 'traffic', severity: 'amber', dist: '500', unit: 'm', traffic: { lengthDist: '1.2', lengthUnit: 'km', delayText: '+5 min' } }, { lang: 'zh-CN' });
+        assert(countPix(cvPill) > 60, 'Chinese HUD traffic pill must draw pixels');
+        const cvRoadPill = new Canvas(220, 44);
+        drawHudAlertPill(cvRoadPill, { icon: 'camera', title: 'SPEED CAMERA', severity: 'amber', dist: '300', unit: 'm' }, 10, 4, { lang: 'zh-CN' });
+        assert(countPix(cvRoadPill) > 30, 'Chinese inline HUD alert pill must draw pixels');
+
+        // OverlayRenderer paints all 10 right-wing widgets + outer layers in zh-CN
+        const r = new OverlayRenderer({ allowPanel: true });
+        const baseTel = {
+            speedKmh: 84, rpm: 2400, hvKw: 12.5, soc: 64, stage: 'D', program: 'D', gear: 4, driveMode: 'sport',
+            oilTempC: 92, coolantTempC: 88, gearboxOilC: 76, battTempC: 28, iatC: 24, cabinTempC: 21.5, ambientC: 19,
+            v12: 12.6, soc12: 88, hvVolts: 372, erangeKm: 28, frangeKm: 410, tripDistKm: 42.3,
+            bcResetLabel: 'SINCE CHARGE', bcEdriveKm: 18.2, bcCoastingKm: 4.1, bcAvgSpeedKmh: 58,
+            tpms: {
+                FL: { pressureBar: 2.3, targetBar: 2.3, tempC: 31 },
+                FR: { pressureBar: 2.3, targetBar: 2.3, tempC: 31 },
+                RL: { pressureBar: 2.4, targetBar: 2.4, tempC: 30 },
+                RR: { pressureBar: 2.4, targetBar: 2.4, tempC: 30 },
+            },
+            gearbox: { gear: 4, clutchState: 'locked', shaftRpm: 2400, inputTorqueNm: 310, lastShift: { from: 3, to: 4, durationMs: 180 } },
+            charging: { active: false, connected: false },
+            media: { active: true, playing: true, source: 'FM Radio', title: '夜曲', artist: '周杰伦', bcStep: 0 },
+        };
+        const pages = ['media', 'efficiency', 'performance', 'health', 'trip', 'charging', 'tpms', 'thermals', 'electrical', 'brakes'];
+        for (let i = 0; i < pages.length; i++) {
+            const p = pages[i];
+            const tel = Object.assign({}, baseTel, {
+                charging: p === 'charging' ? { active: true, connected: true, plugLocked: true, remainText: '1h 15m', finishTimeText: '20:30', currentAmps: 16 } : baseTel.charging,
+                media: Object.assign({}, baseTel.media, { bcStep: i }),
+            });
+            const alertObj = (p === 'tpms' || p === 'thermals' || p === 'electrical' || p === 'brakes') ? evResp.alerts[0] : null;
+            r.render({
+                lang: 'zh-CN',
+                units: unitsMod.METRIC_PRESET,
+                profile: {
+                    vehicleType: 'phev', engineOn: p !== 'efficiency', mode: p === 'efficiency' ? 'ev_drive' : 'hybrid',
+                    isEv: p === 'efficiency', isCold: false, coldCeilingRpm: null, alert: alertObj, alerts: alertObj ? [alertObj] : [],
+                },
+                efficiency: { evKmPerKwh: 6.4, fuelLPer100km: 7.2, isDfco: false },
+                telemetry: tel,
+            }, {
+                enabled: true, displayTarget: 'both', clusterSlotMode: 'panel_only', clusterWidget: p,
+                widgetOrder: pages.join(','), belowSpeedLine1: 'efficiency', belowSpeedLine2: 'power',
+                gearDisplay: 'bottom', cornerLeft: 'oil_gbx', cornerRight: 'v12_pct',
+                cabinTemp: true, hvGaugeSoc: true, brakeBar: 'bar_num',
+                hudLine1: 'efficiency_gear', hudLine2: 'temps', hudLine3: 'soc12',
+            }, 2000 + i * 200);
+            assert(r.layers.right_widget && countPix(r.layers.right_widget.cv) > 80, 'zh-CN right_widget ' + p + ' must draw non-zero pixels');
+            assert(r.layers.hud_main && countPix(r.layers.hud_main.cv) > 40, 'zh-CN hud_main must draw non-zero pixels');
+            assert(r.layers.corner_left && countPix(r.layers.corner_left.cv) > 40, 'zh-CN corner_left must draw non-zero pixels');
+            assert(r.layers.corner_right && countPix(r.layers.corner_right.cv) > 40, 'zh-CN corner_right must draw non-zero pixels');
+            assert(r.layers.cabin_temp && countPix(r.layers.cabin_temp.cv) > 40, 'zh-CN cabin_temp must draw non-zero pixels');
+        }
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {
