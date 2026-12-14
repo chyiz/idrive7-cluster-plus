@@ -880,6 +880,8 @@ class OverlayRenderer {
         this._hudNavAlertId = '';
         this._hudNavAlertFirstMs = 0;
         this._iceChgState = {};
+        this._gearDigitCache = Object.create(null);
+        this._gearDigitCacheStats = { hits: 0, misses: 0 };
         this.lastSummary = {};
     }
 
@@ -1162,7 +1164,15 @@ class OverlayRenderer {
         const cx = clamp(Number(s.clusterNudgeX) || 0, -12, 12);
         const cy = clamp(Number(s.clusterNudgeY) || 0, -12, 12);
 
-        const gearDisplay = s.gearDisplay === 'left_of_speed' ? 'below_speed' : (s.gearDisplay || 'next_to_d');
+        const isBevCar = Boolean(profile && profile.vehicleType === 'bev');
+        const rawLayoutPref = s.clusterLayout || 'auto';
+        const mClusterSafe = rawLayoutPref === 'm_compat'
+            ? true
+            : (rawLayoutPref === 'standard' ? false : Boolean(t.mdriveActive));
+        const rawGearDisplay = s.gearDisplay === 'left_of_speed' ? 'below_speed' : (s.gearDisplay || 'next_to_d');
+        const gearDisplay = isBevCar
+            ? 'off'
+            : ((mClusterSafe && rawGearDisplay === 'next_to_d') ? 'below_speed' : rawGearDisplay);
         const belowSpeedLine1 = s.belowSpeedLine1 || 'efficiency';
         const belowSpeedLine2 = s.belowSpeedLine2 || 'power';
         const showBsLine1 = belowSpeedLine1 !== 'off';
@@ -1410,6 +1420,7 @@ class OverlayRenderer {
 
         this.lastSummary = {
             hero, heroCol, heroUnitCol, subText, subCol, subBolt, inNormalD, dGearText,
+            gearDisplay, mClusterSafe,
             isParked, isCharging, showBrakeRail, brakeHold,
             belowSpeedLine1, belowSpeedLine2, showBelowSpeed,
             iceChargeActive, iceChargeKw, iceChargeLit,
@@ -2053,10 +2064,56 @@ class OverlayRenderer {
     }
 
     _paintGearNextToD(cv, digitStr) {
-        cv.clear(COL.clear);
-        if (digitStr) {
-            drawTextOutline(cv, digitStr, 1, 46, 38, COL.white, { font: 'bold', align: 'left' });
+        if (!digitStr) {
+            cv.clear(COL.clear);
+            return;
         }
+        const cacheKey = getFontSource() + ':' + cv.w + 'x' + cv.h + ':' + digitStr;
+        const cached = this._gearDigitCache[cacheKey];
+        if (cached && cached.length === cv.d.length) {
+            cached.copy(cv.d);
+            this._gearDigitCacheStats.hits++;
+            return;
+        }
+        this._gearDigitCacheStats.misses++;
+        cv.clear(COL.clear);
+        drawTextOutline(cv, digitStr, 0, 46, 38, COL.white, { font: 'bold', align: 'left' });
+        // Trim left glyph side-bearing once per digit so the first inked pixel sits flush at x=0
+        // (world x=1461, strictly 1px outside KOMBI4 GEAR_WIN 1380..1460) for tightest safe spacing to 'D'.
+        const d = cv.d;
+        const w = cv.w;
+        const h = cv.h;
+        let minX = w;
+        for (let y = 0; y < h; y++) {
+            const row = y * w * 4;
+            for (let x = 0; x < minX; x++) {
+                if (d[row + x * 4 + 3] > 0) {
+                    minX = x;
+                    break;
+                }
+            }
+        }
+        if (minX > 0 && minX < w) {
+            for (let y = 0; y < h; y++) {
+                const row = y * w * 4;
+                for (let x = 0; x < w; x++) {
+                    const dst = row + x * 4;
+                    if (x + minX < w) {
+                        const src = row + (x + minX) * 4;
+                        d[dst] = d[src];
+                        d[dst + 1] = d[src + 1];
+                        d[dst + 2] = d[src + 2];
+                        d[dst + 3] = d[src + 3];
+                    } else {
+                        d[dst] = 0;
+                        d[dst + 1] = 0;
+                        d[dst + 2] = 0;
+                        d[dst + 3] = 0;
+                    }
+                }
+            }
+        }
+        this._gearDigitCache[cacheKey] = Buffer.from(d);
     }
 
     /**
