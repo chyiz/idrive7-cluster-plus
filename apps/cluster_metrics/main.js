@@ -27,7 +27,7 @@ const {
 } = require('./image_decode');
 const { formatTemp, formatSpeed, resolveUnits } = require('./units');
 const { DEFAULT_WIDGET_ORDER, WIDGET_META, normalizeWidgetOrder, moveWidgetInOrder, isWidgetEnabled } = require('./media_tracker');
-const { resolveLanguage, tr, trRhmi, formatDiagLanguage } = require('./i18n');
+const { resolveLanguage, normalizeActiveLang, tr, trRhmi, formatDiagLanguage } = require('./i18n');
 
 const CAL_CURVES = ['outer', 'inner', 'top', 'handleBottom', 'bottom'];
 const CAL_CURVE_LABELS = {
@@ -100,7 +100,7 @@ function buildPreviewTpms(liveTpms, overrideCorner, overrideVal) {
 function buildPreviewAlertByKey(key, units, seq, liveTpms, lang) {
     const isBar = units && units.pressUnit === 'bar';
     const isF = units && units.tempUnit === 'F';
-    const l = lang === 'es' ? 'es' : 'en';
+    const l = normalizeActiveLang(lang);
     const flName = tr(l, 'cornerName.FL', 'Front Left');
     const frName = tr(l, 'cornerName.FR', 'Front Right');
     if (key === 'tpms_low') {
@@ -501,7 +501,7 @@ mgu.run({
         }
 
         function applyRhmiLanguage(lang, forceButtons) {
-            const targetLang = lang === 'es' ? 'es' : 'en';
+            const targetLang = normalizeActiveLang(lang);
             const langChanged = lastBundleLang !== targetLang;
             let bundleReady = Promise.resolve(false);
 
@@ -527,7 +527,7 @@ mgu.run({
                             if (k.indexOf('SID_CN_DYNAMIC_') === 0) continue;
                             const val = baseSids[k];
                             if (!val) continue;
-                            patch[k] = targetLang === 'es' ? trRhmi('es', val) : val;
+                            patch[k] = targetLang !== 'en' ? trRhmi(targetLang, val) : val;
                         }
                         try {
                             bundleReady = Promise.resolve(bundle.setStrings(patch)).then(() => true, () => false);
