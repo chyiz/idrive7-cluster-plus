@@ -5872,10 +5872,11 @@ function inBox(x, y, box) {
             textWrites[n + (row ? (':' + row) : '')] = txt;
             return origText(n, txt, row, cell);
         };
+        const origBundle = hu.bundle;
         hu.ui.comp('GENERAL').getStringBundle = () => ({
             setStrings: (patch) => {
                 bundlePatches.push(Object.assign({}, patch));
-                return Promise.resolve();
+                return origBundle.setStrings(patch);
             },
         });
 
@@ -5931,6 +5932,27 @@ function inBox(x, y, box) {
             diagLang = cellWrites['DIAG_LANG:0'];
             assert(diagLang && diagLang.Text1stRow.includes('Idioma de pantalla (Manual: Español)') && diagLang.Text2ndRow.includes('ENGLISCH__US -> en-US'),
                 'Manual ES override must show Español UI while still reporting car ENGLISCH__US -> en-US, got: ' + JSON.stringify(diagLang));
+
+            // Direct runtime dropdown localization: HeaderText + every ItemText must be written via static StringId (0 dynamic slots)
+            const ddTarget = hu.ui.comp('SET_DISPLAYTARGET');
+            const ddLang = hu.ui.comp('SET_LANGUAGE');
+            assert.strictEqual(ddTarget.cellTypes.HeaderText, 'StringId');
+            assert.strictEqual(ddTarget.cellTypes['1:ItemText'], 'StringId');
+            assert.strictEqual(ddTarget.resolveCell('HeaderText'), 'Pantalla de destino');
+            assert.strictEqual(ddTarget.resolveCell('1:ItemText'), 'Solo cuadro');
+            assert.strictEqual(ddLang.resolveCell('HeaderText'), 'Idioma');
+            assert.strictEqual(ddLang.resolveCell('0:ItemText'), 'Auto (seguir iDrive)');
+            assert.strictEqual(hu.hmiText.slots.size, 0, 'Static dropdown localization must consume 0 dynamic StringId slots');
+            assert.strictEqual(hu.settings.item('enabled').label, 'Enable Cluster+',
+                'settings.schema English labels must remain immutable');
+
+            // Switch back to English and verify dropdown HeaderText + ItemText restore live
+            hu.ui.comp('SET_LANGUAGE').emit('action', { row: 1 });
+            await wait(60);
+            assert.strictEqual(ddTarget.resolveCell('HeaderText'), 'Display target');
+            assert.strictEqual(ddTarget.resolveCell('1:ItemText'), 'Cluster only');
+            assert.strictEqual(ddLang.resolveCell('HeaderText'), 'Language');
+            assert.strictEqual(hu.hmiText.slots.size, 0, 'Restoring English dropdowns must consume 0 dynamic slots');
 
             // Back to Auto (row 0) follows ENGLISCH__US -> English, then SPANISCH__US -> Spanish
             hu.ui.comp('SET_LANGUAGE').emit('action', { row: 0 });

@@ -236,6 +236,7 @@ class Ui {
         this._hmiText = new HmiText();
         this._sliderStep = Object.create(null);
         this._sliderDesc = Object.create(null);
+        this._ddState = Object.create(null);
         this.id8 = false;
     }
 
@@ -314,16 +315,26 @@ class Ui {
         });
     }
 
-    dropdown(name, headerText, itemTexts) {
+    dropdown(name, headerText, itemTexts, opts) {
         const c = this.comp(name);
         if (!c) return Promise.resolve();
+        const o = opts || {};
+        const items = Array.isArray(itemTexts) ? itemTexts.map((x) => String(x == null ? '' : x)) : null;
+        const hdr = headerText != null ? String(headerText) : null;
+        const sig = (hdr == null ? '' : hdr) + '\x00' + (items ? items.join('\x00') : '');
+        if (!o.force && this._ddState[name] === sig) return Promise.resolve();
+        this._ddState[name] = sig;
+
+        const setOpts = { reuseStaticSid: true, bundlePatched: Boolean(o.bundlePatched) };
         const tasks = [];
-        if (headerText != null) {
-            tasks.push(this._try('dropdown ' + name + '.HeaderText', this._hmiText.set(c, name, null, 'HeaderText', headerText)));
+        if (hdr !== null) {
+            tasks.push(this._try('dropdown ' + name + '.HeaderText',
+                this._hmiText.set(c, name, null, 'HeaderText', hdr, setOpts)));
         }
-        if (Array.isArray(itemTexts)) {
-            for (let i = 0; i < itemTexts.length; i++) {
-                tasks.push(this._try('dropdown ' + name + '.' + i, this._hmiText.set(c, name, i, 'ItemText', itemTexts[i])));
+        if (items) {
+            for (let i = 0; i < items.length; i++) {
+                tasks.push(this._try('dropdown ' + name + '.' + i,
+                    this._hmiText.set(c, name, i, 'ItemText', items[i], setOpts)));
             }
         }
         return Promise.all(tasks);
@@ -431,10 +442,8 @@ function wireSettings(ctx) {
             ? (s.steps || [])
             : null);
 
-    const labelOf = (s) => {
-        const base = s._enLabel || s.label;
-        return typeof ctx.translateLabel === 'function' ? ctx.translateLabel(base) : s.label;
-    };
+    const translateText = (enText) => (typeof ctx.translateLabel === 'function' ? ctx.translateLabel(enText) : enText);
+    const labelOf = (s) => translateText(s._enLabel || s.label);
 
     const sliderTextOf = (s) => {
         const val = settings.get(s.key);
@@ -444,23 +453,34 @@ function wireSettings(ctx) {
         return labelOf(s) + ': ' + valText;
     };
 
-    const refresh = () => Promise.all(schema.map((s) => {
-        const comp = 'SET_' + s.key.toUpperCase();
-        if (!ui.comp(comp)) return null;
-        if (s.when) ui.visible(comp, settings.shown(s));
-        if (s.type === 'bool') {
-            return Promise.all([ui.text(comp, labelOf(s)), ui.checked(comp, !!settings.get(s.key))]);
-        }
-        if (isSlider(s) && typeof ui.slider === 'function') {
-            const idx = nearestStepIndex(s.steps, settings.get(s.key));
-            return ui.slider(comp, idx, sliderTextOf(s));
-        }
-        const vals = valuesOf(s);
-        if (vals) {
-            return ui.selected(comp, Math.max(0, vals.indexOf(settings.get(s.key))));
-        }
-        return ui.cells(comp, 0, { Text1stRow: labelOf(s), Text2ndRow: settings.display(s.key) });
-    }));
+    const refresh = (opts) => {
+        const o = opts || {};
+        return Promise.all(schema.map((s) => {
+            const comp = 'SET_' + s.key.toUpperCase();
+            if (!ui.comp(comp)) return null;
+            if (s.when) ui.visible(comp, settings.shown(s));
+            if (s.type === 'bool') {
+                return Promise.all([ui.text(comp, labelOf(s)), ui.checked(comp, !!settings.get(s.key))]);
+            }
+            if (isSlider(s) && typeof ui.slider === 'function') {
+                const idx = nearestStepIndex(s.steps, settings.get(s.key));
+                return ui.slider(comp, idx, sliderTextOf(s));
+            }
+            const vals = valuesOf(s);
+            if (vals) {
+                const selIdx = Math.max(0, vals.indexOf(settings.get(s.key)));
+                if (o.refreshLabels && typeof ui.dropdown === 'function' && s.type === 'choice') {
+                    const itemLabels = (s.options || []).map((opt) => translateText(opt[1]));
+                    return Promise.all([
+                        ui.dropdown(comp, labelOf(s), itemLabels, { bundlePatched: Boolean(o.bundlePatched), force: Boolean(o.force) }),
+                        ui.selected(comp, selIdx),
+                    ]);
+                }
+                return ui.selected(comp, selIdx);
+            }
+            return ui.cells(comp, 0, { Text1stRow: labelOf(s), Text2ndRow: settings.display(s.key) });
+        }));
+    };
 
     for (let i = 0; i < schema.length; i++) {
         const s = schema[i];
