@@ -1575,9 +1575,9 @@ function inBox(x, y, box) {
         assert.strictEqual(r.lastSummary.rightWidgetPage, 'efficiency');
         assert.strictEqual(r.layers.right_widget.visible, true);
 
-        // Cycle 2: Left-stalk momentary button pulse (operationColumnStalks 0 -> 4 -> 0) -> flips 'efficiency' -> 'off'
+        // Cycle 2: Left-stalk BC button bit 0x40 pulse (0 -> 0x40 -> 0) -> flips 'efficiency' -> 'off'
         mt.feedStalk({ operationColumnStalks: 0 }, 13000); // baseline rest
-        mt.feedStalk({ operationColumnStalks: 4 }, 13100); // press
+        mt.feedStalk({ operationColumnStalks: 0x40 }, 13100); // press BC bit
         assert.strictEqual(mt.feedStalk({ operationColumnStalks: 0 }, 13220), true); // release
         mSnap = mt.snapshot(13220, false);
         assert.strictEqual(mSnap.page, 'performance');
@@ -1600,42 +1600,45 @@ function inBox(x, y, box) {
         r.render(model, twoPageSet, 15150);
         assert.strictEqual(r.lastSummary.rightWidgetPage, 'media', '3rd genuine BC click must cycle right_widget back to media');
 
-        // Cycle 4: BC button reliability regression checks (zero polling, no dropped taps, no double-firing):
+        // Cycle 4: Hardware-verified 0x40 BC bitmask reliability regression checks:
         const mtRel = new MediaTracker();
         mtRel.feedStalk({ operationColumnStalks: 0 }, 1000, 'stalk');
-        // 4a. Cyclic StatusFunctionsIndicators with BLINKEN_AUS (0) must NOT suppress a BC press!
+        // 4a. BC bit 0x40 short tap during BLINKEN_AUS & staggered Complete frame registers on release
         mtRel.feedTurnSignal({ controlIndicateDirection: 'BLINKEN_AUS', activeFunctionIndicateDirection: 'BLINKEN_AUS' }, 1050);
-        mtRel.feedStalk({ operationColumnStalks: 4 }, 1100, 'stalk');
+        mtRel.feedStalk({ operationColumnStalks: 0x40 }, 1100, 'stalk');
         mtRel.feedTurnSignal({ controlIndicateDirection: 0, activeFunctionIndicateDirection: 0 }, 1130);
-        // Staggered older 0 frame from IndicatorSteeringColumnComplete must NOT cancel the active press!
         assert.strictEqual(mtRel.feedStalk({ operationColumnStalks: 0 }, 1140, 'stalk_complete'), false);
         assert.strictEqual(mtRel.feedStalk({ operationColumnStalks: 0 }, 1180, 'stalk'), true,
-            'BC press during BLINKEN_AUS heartbeat & staggered Complete frame must still register');
+            'BC press (0x40) during BLINKEN_AUS heartbeat & staggered Complete frame must register on release');
         assert.strictEqual(mtRel.bcClicks, 1);
 
-        // 4b. Cross-source delayed KombiIF status update within 450ms must NOT double-count the same press!
+        // 4b. Cross-source delayed KombiIF status update within 650ms must NOT double-count,
+        //     and PackContent-only popup changes must NOT trigger once PackBC is seen!
         mtRel.feedKombiSelection({ statusActivationInstrumentPackContent: 1, statusActivationInstrumentPackBC: 1 }, 1000);
         assert.strictEqual(mtRel.feedKombiSelection({ statusActivationInstrumentPackContent: 2, statusActivationInstrumentPackBC: 2 }, 1450), false,
             'delayed KombiIF update 270ms after stalk_bc must not double-count');
+        assert.strictEqual(mtRel.feedKombiSelection({ statusActivationInstrumentPackContent: 9, statusActivationInstrumentPackBC: 2 }, 3000), false,
+            'PackContent-only popup change without PackBC change must not trigger BC cycle');
         assert.strictEqual(mtRel.bcClicks, 1);
 
-        // 4c. Long hold (>= 160ms..1500ms) confirms ONCE while held and NEVER double-fires on release!
-        mtRel.feedStalk({ operationColumnStalks: 4 }, 2000, 'stalk');
-        assert.strictEqual(mtRel.feedStalk({ operationColumnStalks: 4 }, 2200, 'stalk'), true, 'hold >= 160ms fires once while held');
-        assert.strictEqual(mtRel.feedStalk({ operationColumnStalks: 4 }, 2600, 'stalk'), false, 'continued hold must not repeat');
-        assert.strictEqual(mtRel.feedStalk({ operationColumnStalks: 4 }, 3400, 'stalk'), false, 'long hold must not repeat');
-        assert.strictEqual(mtRel.feedStalk({ operationColumnStalks: 0 }, 3500, 'stalk'), false, 'release after hold-confirm must not double-fire');
-        assert.strictEqual(mtRel.bcClicks, 2);
+        // 4c. Long press (> 1200ms trip reset) must NOT trigger BC page cycle!
+        mtRel.feedStalk({ operationColumnStalks: 0x40 }, 3500, 'stalk');
+        assert.strictEqual(mtRel.feedStalk({ operationColumnStalks: 0x40 }, 4200, 'stalk'), false, 'held BC does not fire early');
+        assert.strictEqual(mtRel.feedStalk({ operationColumnStalks: 0 }, 4900, 'stalk'), false, 'long-press (>1200ms) trip reset must not cycle widget');
+        assert.strictEqual(mtRel.bcClicks, 1);
 
-        // 4d. Actual turn signal (TIPP_BLINKEN_LINKS_EIN) DOES suppress stalk click without corrupting _stalkRest
-        mtRel.feedTurnSignal({ controlIndicateDirection: 'TIPP_BLINKEN_LINKS_EIN', activeFunctionIndicateDirection: 'TIPPBLINKEN_LINKS' }, 4000);
-        mtRel.feedStalk({ operationColumnStalks: 1 }, 4020, 'stalk');
-        assert.strictEqual(mtRel.feedStalk({ operationColumnStalks: 0 }, 4120, 'stalk'), false, 'active turn signal must suppress stalk click');
-        mtRel.feedTurnSignal({ controlIndicateDirection: 'BLINKEN_AUS', activeFunctionIndicateDirection: 'BLINKEN_AUS' }, 4200);
-        // After turn signal clears (>250ms), next BC press works immediately (rest was NOT corrupted!)
-        mtRel.feedStalk({ operationColumnStalks: 4 }, 4600, 'stalk');
-        assert.strictEqual(mtRel.feedStalk({ operationColumnStalks: 0 }, 4680, 'stalk'), true, 'BC press after turn signal clears must work cleanly');
-        assert.strictEqual(mtRel.bcClicks, 3);
+        // 4d. High-beam flash (0x04), steady high-beam (0x08), turn signals (0x01/0x02), and HBA must NEVER trigger BC
+        [0x01, 0x02, 0x04, 0x08, 0x05].forEach((bits, idx) => {
+            const t0 = 5500 + idx * 300;
+            assert.strictEqual(mtRel.feedStalk({ operationColumnStalks: bits }, t0, 'stalk'), false);
+            assert.strictEqual(mtRel.feedStalk({ operationColumnStalks: 0 }, t0 + 100, 'stalk'), false,
+                'non-BC stalk bits 0x' + bits.toString(16) + ' must never trigger BC');
+        });
+        // Simultaneous turn signal + BC press (0x41 -> 0x01) still detects BC bit cleanly!
+        mtRel.feedStalk({ operationColumnStalks: 0x41 }, 7500, 'stalk');
+        assert.strictEqual(mtRel.feedStalk({ operationColumnStalks: 0x01 }, 7620, 'stalk'), true,
+            'BC tap while turn indicator is active (0x41 -> 0x01) must still register');
+        assert.strictEqual(mtRel.bcClicks, 2);
 
         // Fallback rendering when audio source has no cover art or is inactive
         model.telemetry.media = { active: true, title: 'FM 88.5 KQED', artist: 'Live Radio', cover: null, playing: true, page: 'media', bcStep: 0 };
