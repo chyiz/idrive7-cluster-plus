@@ -464,8 +464,8 @@ mgu.run({
 
         ctx.formatSettingValue = (s, val) => {
             const num = Number(val);
-            if (s && s.key === 'coldOilC' && isFinite(num)) {
-                const units = resolveUnits(settings.values, hub.live && hub.live.carUnits);
+            if (s && (s.key === 'coldOilC' || s.key === 'oilWarnC' || s.key === 'coolantWarnC' || s.key === 'gearboxWarnC') && isFinite(num)) {
+                const units = hub.resolvedUnits();
                 if (units && units.tempUnit === 'F') {
                     return Math.round(num * 1.8 + 32) + '\u00b0F';
                 }
