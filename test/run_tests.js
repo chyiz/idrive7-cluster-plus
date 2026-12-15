@@ -7748,6 +7748,216 @@ function inBox(x, y, box) {
         assert.strictEqual(r.lastSummary.showHud, false);
     });
 
+    await test('Stock-BMW mgu-render/1 CID UI (Home Hub, cascading drawers, credits popup, touch, CCU & neutral palette)', async () => {
+        const net = require('net');
+        const { Settings } = require(path.join(APP_DIR, 'lib', 'runtime'));
+        const { M, X, E, CAPS } = require(path.join(APP_DIR, 'lib', 'mgu_render'));
+        const { CidUi, W, H, OPEN_SOURCE_CREDITS } = require(path.join(APP_DIR, 'cid_ui'));
+        const spec = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'app.json'), 'utf8'));
+
+        const sockDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cid-ui-sock-'));
+        const sockPath = path.join(sockDir, 'mgu-render.sock');
+        const received = [];
+        let serverConn = null;
+
+        function sendMsg(sock, type, payload) {
+            const len = payload ? payload.length : 0;
+            const b = Buffer.alloc(8 + len);
+            b.writeUInt32LE(type >>> 0, 0);
+            b.writeUInt32LE(len >>> 0, 4);
+            if (len) payload.copy(b, 8);
+            sock.write(b);
+        }
+
+        const server = net.createServer((c) => {
+            serverConn = c;
+            let chunks = [];
+            let total = 0;
+            let hdr = null;
+            const consume = (n) => {
+                const full = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks, total);
+                const out = full.slice(0, n);
+                const rest = full.slice(n);
+                chunks = rest.length ? [rest] : [];
+                total = rest.length;
+                return out;
+            };
+            c.on('data', (chunk) => {
+                chunks.push(chunk);
+                total += chunk.length;
+                while (true) {
+                    if (!hdr) {
+                        if (total < 8) break;
+                        const hb = consume(8);
+                        hdr = { type: hb.readUInt32LE(0), len: hb.readUInt32LE(4) };
+                    }
+                    if (total < hdr.len) break;
+                    const type = hdr.type;
+                    const len = hdr.len;
+                    const p = consume(len);
+                    hdr = null;
+                    received.push({ type, len, p: len <= 256 ? p : p.slice(0, 64) });
+                    if (type === M.HELLO) {
+                        // Send X_READY (52 bytes) then READY (16 bytes)
+                        const xr = Buffer.alloc(52);
+                        xr.writeUInt32LE(1, 0); // version
+                        xr.writeUInt32LE(1, 4); // modes: layer
+                        xr.writeUInt32LE(CAPS.touch | CAPS.controller | CAPS.pixmap, 8);
+                        xr.writeInt32LE(84, 28); xr.writeInt32LE(80, 32);
+                        xr.writeInt32LE(1836, 36); xr.writeInt32LE(640, 40);
+                        xr.writeUInt32LE(2048, 44);
+                        xr.writeUInt32LE(60000, 48);
+                        sendMsg(c, X.READY, xr);
+
+                        const rd = Buffer.alloc(16);
+                        rd.writeUInt32LE(4, 0);
+                        rd.writeUInt32LE(1920, 4);
+                        rd.writeUInt32LE(720, 8);
+                        rd.writeUInt32LE(1, 12);
+                        sendMsg(c, E.READY, rd);
+                    }
+                }
+            });
+        });
+
+        await new Promise((resolve) => server.listen(sockPath, resolve));
+
+        const settings = new Settings(spec.settings, null, { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} }, { memoryOnly: true });
+        let diagState = false;
+        let calActive = false;
+        const cid = new CidUi({
+            settings,
+            spec,
+            socket: sockPath,
+            version: spec.version,
+            getModel: () => ({
+                telemetry: { driveMode: 'comfort', demo: false, charging: { active: false }, probeRemainingSec: 0 },
+                units: { system: 'us', tempUnit: 'F' },
+                profile: { vehicleType: 'phev', mode: 'ev', alerts: [] },
+            }),
+            getLang: () => 'en',
+            getDiagGroups: () => [{ title: 'System & Display', rows: [{ title: 'Renderer', detail: 'Connected' }] }],
+            actions: {
+                onDiagVisible: (on) => { diagState = on; },
+                setCalActive: (on) => { calActive = on; },
+            },
+        });
+
+        const wait = (ms) => new Promise((res) => setTimeout(res, ms));
+        const sendTouch = (phaseNum, x, y) => {
+            const p = Buffer.alloc(12);
+            p.writeUInt32LE(phaseNum, 0);
+            p.writeFloatLE(x, 4);
+            p.writeFloatLE(y, 8);
+            sendMsg(serverConn, E.TOUCH, p);
+        };
+        const tap = async (x, y) => {
+            sendTouch(1, x, y);
+            await wait(10);
+            sendTouch(3, x, y);
+            await wait(25);
+        };
+        const sendCcu = (knob, press, tilt) => {
+            const p = Buffer.alloc(5);
+            p[0] = 1;
+            p.writeUInt16BE(knob & 0xffff, 1);
+            p[3] = press;
+            p[4] = tilt;
+            sendMsg(serverConn, X.CCU, p);
+        };
+
+        try {
+            cid.start();
+            await wait(80);
+            assert(received.some((m) => m.type === M.HELLO && m.p.toString('utf8').includes('proto=mgu-render/1')), 'Must send mgu-render/1 HELLO');
+            assert(received.some((m) => m.type === X.MODE && m.p.readUInt32LE(0) === 1), 'Must select layer mode');
+            assert(received.some((m) => m.type === M.PLACE && m.p.readInt32LE(0) === 84 && m.p.readInt32LE(4) === 80), 'Must place into appArea');
+            assert(received.some((m) => m.type === X.PIXMAP), 'Must declare RGBX pixmap');
+            assert(received.some((m) => m.type === M.CLAIM), 'Must claim logical touch area');
+            // Autostart safety: hostVisible starts false -> must NOT show or grab controller!
+            assert.strictEqual(cid.isActive(), false, 'CID UI must stay hidden while MAIN is not visible');
+            assert(!received.some((m) => m.type === M.SHOW && m.p.readUInt32LE(0) === 1), 'Must NOT show before setHostVisible(true)');
+
+            // Show CID UI (user opens Cluster+ in BMW Apps)
+            cid.setHostVisible(true);
+            await wait(120);
+            assert.strictEqual(cid.isActive(), true, 'CID UI must activate on setHostVisible(true)');
+            assert(received.some((m) => m.type === X.PIXELS), 'Must upload canvas pixels via X_PIXELS');
+            assert(received.some((m) => m.type === M.FRAME), 'Must send OP_IMAGE FRAME');
+            assert(received.some((m) => m.type === M.SHOW && m.p.readUInt32LE(0) === 1), 'Must send SHOW(1)');
+            assert(received.some((m) => m.type === X.GRAB && m.p.readUInt32LE(0) === 1), 'Must grab iDrive controller when info.controller=true');
+
+            // Verify zero blue tint in neutral obsidian background (top-left margin pixel)
+            const bgR = cid.canvas.d[0], bgG = cid.canvas.d[1], bgB = cid.canvas.d[2];
+            assert(bgB - bgR <= 4 && bgR < 24 && bgG < 24 && bgB < 28,
+                'Background must stay neutral obsidian charcoal without blue cast, got rgb(' + bgR + ',' + bgG + ',' + bgB + ')');
+
+            // Inline Home Hub touch: tap Cluster "Map Only" segment (middle of card 1 bar: x=36+28+516/2 = 322, y=26+92+28 = 146)
+            await tap(322, 146);
+            assert.strictEqual(settings.get('clusterSlotMode'), 'map_only', 'Inline Home Hub touch must set clusterSlotMode=map_only');
+            // Tap Cluster "Full" segment (x=140, y=146)
+            await tap(140, 146);
+            assert.strictEqual(settings.get('clusterSlotMode'), 'panel_only', 'Inline Home Hub touch must restore panel_only');
+            // Tap Alerts "Off" segment on card 3 (x=1228+28+380 = 1636, y=146)
+            await tap(1636, 146);
+            assert.strictEqual(settings.get('alertsEnabled'), false, 'Inline Home Hub Alerts Off must set alertsEnabled=false');
+            await tap(1380, 146);
+            assert.strictEqual(settings.get('alertsEnabled'), true, 'Inline Home Hub Alerts On must restore alertsEnabled=true');
+
+            // Tap Units, Language & Vehicle bottom card (x=300, y=520) -> opens Detail View 'system'
+            await tap(300, 520);
+            assert.strictEqual(cid.view, 'system', 'Bottom-left card must open Units & System view');
+
+            // Open-Source Credits popup: verify all 5 open-source attributions & tap outside scrim to close
+            cid.openCredits();
+            assert.strictEqual(cid.creditsOpen, true);
+            assert.strictEqual(OPEN_SOURCE_CREDITS.length, 5);
+            await tap(120, 300); // outside credits drawer scrim
+            assert.strictEqual(cid.creditsOpen, false, 'Tapping outside credits drawer must close it');
+
+            // Open HUD cascading choice drawer & pick option via touch
+            cid.openView('hud');
+            cid.openPicker('hudLine1', 'HUD Line 1 (top)');
+            assert(cid.picker && cid.picker.opts.length >= 8 && cid.picker.opts[0][1] === 'Efficiency + Gear',
+                'Cascading picker must populate localized choice labels from app.json array options');
+            await tap(W - 300, 88 + 74 + 35); // 2nd option ('efficiency')
+            assert.strictEqual(settings.get('hudLine1'), 'efficiency', 'Tapping drawer option must persist setting');
+            assert.strictEqual(cid.picker, null, 'Picking option must dismiss drawer');
+
+            // Verify Diagnostics lifecycle hook
+            cid.openView('diag');
+            assert.strictEqual(diagState, true, 'Entering Diagnostics must notify onDiagVisible(true)');
+
+            // Verify Backdrop Calibrator active flag lifecycle
+            cid.openView('cluster');
+            assert.strictEqual(diagState, false, 'Leaving Diagnostics must notify onDiagVisible(false)');
+            cid.setClusterSub('cal');
+            assert.strictEqual(calActive, true, 'Entering Calibrator must activate live cluster contour');
+
+            // Verify iDrive rotary controller X_CCU: knob steps focus, tilt West backs out cal -> style -> Home Hub
+            sendCcu(100, 0, 0); await wait(15);
+            sendCcu(101, 0, 0); await wait(20);
+            assert.strictEqual(cid.ccuActive, true, 'CCU knob must activate rotary focus ring');
+            sendCcu(101, 0, 10); await wait(20); // tilt West: cal -> style
+            sendCcu(101, 0, 0); await wait(10);
+            assert.strictEqual(cid.clusterSub, 'style', 'CCU tilt West must exit calibrator back to style');
+            assert.strictEqual(calActive, false, 'Exiting calibrator must clear live cluster contour');
+            sendCcu(101, 0, 10); await wait(20); // tilt West: cluster -> Home Hub
+            sendCcu(101, 0, 0); await wait(10);
+            assert.strictEqual(cid.view, null, 'CCU tilt West from detail view must return to Home Hub');
+
+            // Verify server CLOSED event hides layer & releases controller grab immediately
+            sendMsg(serverConn, E.CLOSED, Buffer.alloc(0));
+            await wait(30);
+            assert.strictEqual(cid.isActive(), false, 'CLOSED from mgu-render must immediately deactivate CID UI');
+            assert.strictEqual(cid.gpu.grabbing, false, 'CLOSED must release controller grab');
+        } finally {
+            cid.stop();
+            await new Promise((resolve) => server.close(resolve));
+            try { fs.rmSync(sockDir, { recursive: true, force: true }); } catch (e) { /* ignore */ }
+        }
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {

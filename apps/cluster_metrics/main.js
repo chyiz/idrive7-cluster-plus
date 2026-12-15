@@ -29,6 +29,7 @@ const { formatTemp, formatSpeed, resolveUnits } = require('./units');
 const { DEFAULT_WIDGET_ORDER, WIDGET_META, normalizeWidgetOrder, moveWidgetInOrder, isWidgetEnabled } = require('./media_tracker');
 const { resolveLanguage, normalizeActiveLang, tr, trRhmi, formatDiagLanguage } = require('./i18n');
 const { resolveDisplayModes, migrateLegacyDisplayModes } = require('./lib/modes');
+const { CidUi } = require('./cid_ui');
 
 const CAL_CURVES = ['outer', 'inner', 'top', 'handleBottom', 'bottom'];
 const CAL_CURVE_LABELS = {
@@ -363,7 +364,11 @@ function createBackgroundRuntime(bg) {
                 state.alertPreviewKey = null;
                 state.alertPreviewUntilMs = 0;
             }
-            return { telemetry, units, profile, efficiency, previewAlert, alertPreviewRemSec, backdropCal: state.backdropCal, lang };
+            return {
+                telemetry, units, profile, efficiency, previewAlert, alertPreviewRemSec,
+                activePreviewKey: previewAlert ? state.alertPreviewKey : null,
+                backdropCal: state.backdropCal, lang,
+            };
         },
         tick(nowMs, forceUi) {
             const now = typeof nowMs === 'number' ? nowMs : Date.now();
@@ -450,6 +455,8 @@ mgu.run({
         const { hub, renderer, computeModel, tick } = runtime;
 
         let mainVisible = true;
+        let cidMainShown = typeof ui.isVisible === 'function' ? Boolean(ui.isVisible('MAIN')) : false;
+        let cidMainFocused = typeof ui.hasFocus === 'function' ? Boolean(ui.hasFocus('MAIN')) : true;
         let clusterVisible = false;
         let widgetOrderVisible = false;
         let widgetOrderSelected = -1;
@@ -458,7 +465,9 @@ mgu.run({
         let alertsVisible = false;
         let alertPreviewsVisible = false;
         let systemVisible = false;
+        let creditsVisible = false;
         let diagVisible = false;
+        let cidDiagVisible = false;
         let lastProbeActive = false;
         let lastMainUpdate = 0;
         let lastDiagUpdate = 0;
@@ -993,7 +1002,7 @@ mgu.run({
             setTwoRow('BTN_DIAG', trRhmi(lang, 'Live Telemetry & Diagnostics'), diagLine);
         }
 
-        function updateDiagRows(model) {
+        function buildDiagSnapshot(model) {
             const lang = activeLang(model);
             const t = model.telemetry;
             const units = model.units;
@@ -1002,9 +1011,10 @@ mgu.run({
             const hero = sum.hero || { value: '--', unit: '' };
             const spd = formatSpeed(t.speedKmh, units);
             const diagStats = (hub.uds && hub.uds.stats) || {};
+            const rows = Object.create(null);
 
             const langInfo = formatDiagLanguage(t.displayLanguage, settings.get('language'), lang);
-            setTwoRow('DIAG_LANG', langInfo.title, langInfo.detail);
+            rows.DIAG_LANG = { title: langInfo.title, detail: langInfo.detail };
 
             const connState = renderer.ready
                 ? tr(lang, 'ui.diag.conn.ready', 'Connected')
@@ -1026,23 +1036,18 @@ mgu.run({
                     ? 'Vector Sans'
                     : ('Ubuntu' + (fSt.error ? ' (' + fSt.error + ')' : '')));
             const refusedNote = renderer.refused.length ? (' | Refused: ' + renderer.refused[renderer.refused.length - 1]) : '';
-            setTwoRow(
-                'DIAG_RENDER',
-                tr(lang, 'ui.diag.renderTitle', 'Cluster+ {0}Renderer ({1} - Font: {2})', verTag ? (verTag + ' ') : '', connState, fontTag),
-                clusterModeNote + ' | ' + hudNote + ' | Layers: ' + renderer.layerCount() + '/64 (' +
-                    (renderer.pixelBytesTotal() / 1048576).toFixed(2) + ' MiB)' + refusedNote
-            );
+            rows.DIAG_RENDER = {
+                title: tr(lang, 'ui.diag.renderTitle', 'Cluster+ {0}Renderer ({1} - Font: {2})', verTag ? (verTag + ' ') : '', connState, fontTag),
+                detail: clusterModeNote + ' | ' + hudNote + ' | Layers: ' + renderer.layerCount() + '/64 (' +
+                    (renderer.pixelBytesTotal() / 1048576).toFixed(2) + ' MiB)' + refusedNote,
+            };
 
             const hn = t.hudNav || {};
             const navModeLabel = settings.get('hudNavMode') || 'own_nav_minimap';
             const navDetail = (hn.summary || tr(lang, 'ui.diag.noActiveRoute', 'No active route')) +
                 (hn.hudSlots ? (' | DCSM: ' + hn.hudSlots) : '') +
                 ' | ' + tr(lang, 'ui.diag.modePrefix', 'Mode: ') + navModeLabel;
-            setTwoRow(
-                'DIAG_NAV',
-                trRhmi(lang, 'HUD Navigation & Mini-Map Detector'),
-                navDetail
-            );
+            rows.DIAG_NAV = { title: trRhmi(lang, 'HUD Navigation & Mini-Map Detector'), detail: navDetail };
 
             const ha = t.hudAlerts || {};
             const haStats = ha.stats || {};
@@ -1056,11 +1061,10 @@ mgu.run({
                 ' | Watchers:' + (haStats.watchers || 0) +
                 (haStats.lastEvent ? (' | Last: ' + haStats.lastEvent) : '') +
                 (ha.logPath ? (' | Log: ' + ha.logPath) : '');
-            setTwoRow(
-                'DIAG_HUD_ALERTS',
-                tr(lang, 'ui.diag.alertsTitle', 'HUD Road Alerts & Auto-Yield ({0})', haState),
-                haDetail
-            );
+            rows.DIAG_HUD_ALERTS = {
+                title: tr(lang, 'ui.diag.alertsTitle', 'HUD Road Alerts & Auto-Yield ({0})', haState),
+                detail: haDetail,
+            };
 
             const lv = t.leadVehicle || {};
             const hwSetting = settings.get('hudHeadway') || 'full';
@@ -1081,11 +1085,10 @@ mgu.run({
                 const g8Part = (lv.rawGap8 !== null && lv.rawGap8 !== undefined ? ', g8=' + lv.rawGap8 : '');
                 lvDetail = tr(lang, 'ui.diag.hwNone', 'No lead vehicle ahead (st={0}{1})', (lv.status || 'idle'), g8Part);
             }
-            setTwoRow(
-                'DIAG_HEADWAY',
-                tr(lang, 'ui.diag.hwTitle', 'HUD Lead-Car Headway ({0} - mode: {1})', lv.active ? tr(lang, 'ui.diag.hwTracking', 'TRACKING') : tr(lang, 'ui.diag.hwClear', 'Clear'), hwSetting),
-                lvDetail
-            );
+            rows.DIAG_HEADWAY = {
+                title: tr(lang, 'ui.diag.hwTitle', 'HUD Lead-Car Headway ({0} - mode: {1})', lv.active ? tr(lang, 'ui.diag.hwTracking', 'TRACKING') : tr(lang, 'ui.diag.hwClear', 'Clear'), hwSetting),
+                detail: lvDetail,
+            };
 
             const md = t.media || {};
             const rwPage = sum.rightWidgetPage || 'off';
@@ -1101,11 +1104,10 @@ mgu.run({
                 ', meta=' + (md.rawShape || '--') +
                 ', stalk=' + (md.rawStalk !== null && md.rawStalk !== undefined ? md.rawStalk : '--') +
                 ', sel=' + (md.rawKombiSel || '--') + ')';
-            setTwoRow(
-                'DIAG_MEDIA',
-                tr(lang, 'ui.diag.mediaTitle', 'Right Widget ({0})', bcInfo),
-                mdTrack
-            );
+            rows.DIAG_MEDIA = {
+                title: tr(lang, 'ui.diag.mediaTitle', 'Right Widget ({0})', bcInfo),
+                detail: mdTrack,
+            };
 
             const chg = t.charging || {};
             const chgKw = (typeof chg.chargeKw === 'number' && isFinite(chg.chargeKw)) ? (chg.chargeKw.toFixed(1) + ' kW') : '-- kW';
@@ -1119,11 +1121,10 @@ mgu.run({
             const chgDetail = chg.active
                 ? tr(lang, 'ui.diag.chgFinish', 'Finish: {0}{1}{2} | {3}{4}{5}', (chg.finishTimeText || '--:--'), chgRem, chgHvV, chgKw, chgAmps, tzOff)
                 : tr(lang, 'ui.diag.chgPlug', 'Plug: {0}{1}', (chg.plugConnected ? tr(lang, 'ui.diag.chgConn', 'Connected ({0})', chg.source || 'idle') : tr(lang, 'ui.diag.chgUnplugged', 'Unplugged')), tzOff);
-            setTwoRow(
-                'DIAG_CHARGING',
-                tr(lang, 'ui.diag.chgTitle', 'Plug-In Charging ({0})', chg.active ? tr(lang, 'ui.diag.chgActive', 'ACTIVE - {0}', chg.source || 'charging') : tr(lang, 'ui.diag.chgInactive', 'Inactive')),
-                chgDetail
-            );
+            rows.DIAG_CHARGING = {
+                title: tr(lang, 'ui.diag.chgTitle', 'Plug-In Charging ({0})', chg.active ? tr(lang, 'ui.diag.chgActive', 'ACTIVE - {0}', chg.source || 'charging') : tr(lang, 'ui.diag.chgInactive', 'Inactive')),
+                detail: chgDetail,
+            };
 
             const dsc = t.dscBrake || {};
             const fmtBar = (v) => (typeof v === 'number' && isFinite(v) ? v.toFixed(1) + 'b' : '--');
@@ -1139,24 +1140,16 @@ mgu.run({
                 : ('Caliper: ' + fmtBar(dsc.caliperBar) + ' | K1/K2: ' + fmtBar(dsc.k1Bar) + '/' + fmtBar(dsc.k2Bar) +
                     ' | VA/HA: ' + fmtBar(dsc.ch4Bar) + '/' + fmtBar(dsc.ch8Bar) + pedPart + regPart +
                     (dsc.nrc ? (' | NRC ' + dsc.nrc) : ''));
-            setTwoRow('DIAG_BRAKE_ECU', dscTitle, dscLine);
-
-            if (t.probeRemainingSec > 0) {
-                ui.text('BTN_PROBE_BRAKE', tr(lang, 'ui.probe.recording', 'Recording Probe ({0}s)...', t.probeRemainingSec));
-            } else if (lastProbeActive) {
-                lastProbeActive = false;
-                ui.text('BTN_PROBE_BRAKE', tr(lang, 'ui.probe.saved', 'Saved {0}', asciiOnly(t.probeSavedPath || '/tmp/cluster-metrics-probe.log')));
-            }
+            rows.DIAG_BRAKE_ECU = { title: dscTitle, detail: dscLine };
 
             const tripDiag = (typeof t.tripDistKm === 'number' && isFinite(t.tripDistKm))
                 ? (' | Trip: ' + (units.distUnit === 'mi' ? (t.tripDistKm * 0.621371).toFixed(1) + ' mi' : t.tripDistKm.toFixed(1) + ' km') +
                     (typeof t.rawWayPassed === 'number' ? ' (raw=' + t.rawWayPassed + ')' : ''))
                 : '';
             const bcDiag = t.bcRawDiag ? (' | BC: ' + t.bcRawDiag) : '';
-            setTwoRow(
-                'DIAG_POWERTRAIN',
-                tr(lang, 'ui.diag.ptTitle', 'Powertrain ({0}{1} - {2})', profile.vehicleType.toUpperCase(), t.demo ? ' DEMO' : ' LIVE', profile.mode.toUpperCase()),
-                tr(
+            rows.DIAG_POWERTRAIN = {
+                title: tr(lang, 'ui.diag.ptTitle', 'Powertrain ({0}{1} - {2})', profile.vehicleType.toUpperCase(), t.demo ? ' DEMO' : ' LIVE', profile.mode.toUpperCase()),
+                detail: tr(
                     lang,
                     'ui.diag.ptDetail',
                     'Efficiency: {0} | Secondary: {1} | Speed: {2} @ {3} rpm{4}{5}',
@@ -1166,8 +1159,8 @@ mgu.run({
                     Math.round(t.rpm || 0),
                     tripDiag,
                     bcDiag
-                )
-            );
+                ),
+            };
 
             const socStr = (typeof t.soc === 'number' && isFinite(t.soc)) ? (t.soc.toFixed(1) + '%') : '--';
             const kwStr = (typeof t.hvKw === 'number' && isFinite(t.hvKw))
@@ -1178,21 +1171,19 @@ mgu.run({
                 : '--';
             const hybExtra = (t.opModeHybrid !== null && t.opModeHybrid !== undefined ? ' | Op:' + t.opModeHybrid : '') +
                 (t.iceStartReason && t.iceStartReason !== 'NONE' ? ' | ICE:' + t.iceStartReason : '');
-            setTwoRow(
-                'DIAG_BATTERY',
-                trRhmi(lang, 'HV Battery (Charge / Power / Temp)'),
-                tr(lang, 'ui.diag.battDetail', 'SoC: {0} | Power: {1} | Temp: {2} | EV Range: {3}{4}', socStr, kwStr, fmtTempAscii(t.battTempC, units), erangeStr, hybExtra)
-            );
+            rows.DIAG_BATTERY = {
+                title: trRhmi(lang, 'HV Battery (Charge / Power / Temp)'),
+                detail: tr(lang, 'ui.diag.battDetail', 'SoC: {0} | Power: {1} | Temp: {2} | EV Range: {3}{4}', socStr, kwStr, fmtTempAscii(t.battTempC, units), erangeStr, hybExtra),
+            };
 
             const hvacTag = t.cabinHvacMode === 'cooling' ? ' [AC]'
                 : (t.cabinHvacMode === 'heating' ? ' [HEAT]'
                     : (t.cabinHvacMode === 'fan' ? ' [FAN]'
                         : (t.cabinHvacMode === 'off' ? ' [OFF]' : '')));
             const rawCabinTag = typeof t.rawCabinTemp === 'number' ? (' (raw=' + t.rawCabinTemp + ')') : '';
-            setTwoRow(
-                'DIAG_TEMPS',
-                tr(lang, 'ui.diag.tempsTitle', 'Engine, Gearbox & Cabin Temperatures'),
-                tr(
+            rows.DIAG_TEMPS = {
+                title: tr(lang, 'ui.diag.tempsTitle', 'Engine, Gearbox & Cabin Temperatures'),
+                detail: tr(
                     lang,
                     'ui.diag.tempsDetail',
                     'Oil: {0} | Cool: {1} | GBX: {2} | Cabin: {3}{4}{5} | IAT: {6}',
@@ -1203,8 +1194,8 @@ mgu.run({
                     rawCabinTag,
                     hvacTag,
                     fmtTempAscii(t.iatC, units)
-                )
-            );
+                ),
+            };
 
             const gbx = t.gearbox || {};
             const gbxExtra = gbx.clutchState
@@ -1226,11 +1217,10 @@ mgu.run({
                             : (sum.iceChargeActive
                                 ? ('ICE Chg +' + sum.iceChargeKw.toFixed(1) + ' kW (' + sum.iceChargeLit + '/20)')
                                 : ('0.00g idle (' + barTag + 'sw=' + swTag + ')')))));
-            setTwoRow(
-                'DIAG_CHASSIS',
-                trRhmi(lang, 'Gearbox & Friction Brake'),
-                tr(lang, 'ui.diag.chassisDetail', 'Gear: {0} | Brake: {1}', gearDesc, brakeDesc)
-            );
+            rows.DIAG_CHASSIS = {
+                title: trRhmi(lang, 'Gearbox & Friction Brake'),
+                detail: tr(lang, 'ui.diag.chassisDetail', 'Gear: {0} | Brake: {1}', gearDesc, brakeDesc),
+            };
 
             const v12Parts = [];
             if (typeof t.v12 === 'number' && isFinite(t.v12)) v12Parts.push(t.v12.toFixed(2) + 'V');
@@ -1238,13 +1228,214 @@ mgu.run({
             const v12Str = v12Parts.length ? v12Parts.join(' ') : '--';
             const alertStr = profile.alert ? profile.alert.label : tr(lang, 'ui.diag.nominal', 'Nominal');
             const srcTag = t.ipcActive ? 'IPC+UDS' : ((hub.uds && hub.uds.smeSilentSince) ? 'UDS(auto-wake)' : 'UDS');
-            setTwoRow(
-                'DIAG_UDS',
-                tr(lang, 'ui.diag.udsTitle', 'Read-Only UDS & Aux Telemetry (Units: {0})', units.system.toUpperCase()),
-                srcTag + ' sent=' + (diagStats.sent || 0) + ' ok=' + (diagStats.replies || 0) +
+            rows.DIAG_UDS = {
+                title: tr(lang, 'ui.diag.udsTitle', 'Read-Only UDS & Aux Telemetry (Units: {0})', units.system.toUpperCase()),
+                detail: srcTag + ' sent=' + (diagStats.sent || 0) + ' ok=' + (diagStats.replies || 0) +
                     ' miss=' + (diagStats.missed || 0) + ' blk=' + (diagStats.blocked || 0) +
-                    ' | 12V: ' + v12Str + ' | ' + trRhmi(lang, 'Alerts') + ': ' + alertStr
-            );
+                    ' | 12V: ' + v12Str + ' | ' + trRhmi(lang, 'Alerts') + ': ' + alertStr,
+            };
+
+            const groups = [
+                { title: trRhmi(lang, 'System & Display'), rows: [rows.DIAG_LANG, rows.DIAG_RENDER] },
+                { title: trRhmi(lang, 'Navigation & Media'), rows: [rows.DIAG_NAV, rows.DIAG_HUD_ALERTS, rows.DIAG_HEADWAY, rows.DIAG_MEDIA] },
+                { title: trRhmi(lang, 'Powertrain & Charging'), rows: [rows.DIAG_CHARGING, rows.DIAG_POWERTRAIN, rows.DIAG_BATTERY, rows.DIAG_TEMPS] },
+                { title: trRhmi(lang, 'Chassis & Sensors'), rows: [rows.DIAG_BRAKE_ECU, rows.DIAG_CHASSIS, rows.DIAG_UDS] },
+            ];
+            return { rows, groups };
+        }
+
+        function updateDiagRows(model) {
+            const lang = activeLang(model);
+            const t = model.telemetry;
+            const snap = buildDiagSnapshot(model);
+            const keys = Object.keys(snap.rows);
+            for (let i = 0; i < keys.length; i++) {
+                const k = keys[i];
+                setTwoRow(k, snap.rows[k].title, snap.rows[k].detail);
+            }
+            if (t.probeRemainingSec > 0) {
+                ui.text('BTN_PROBE_BRAKE', tr(lang, 'ui.probe.recording', 'Recording Probe ({0}s)...', t.probeRemainingSec));
+            } else if (lastProbeActive) {
+                lastProbeActive = false;
+                ui.text('BTN_PROBE_BRAKE', tr(lang, 'ui.probe.saved', 'Saved {0}', asciiOnly(t.probeSavedPath || '/tmp/cluster-metrics-probe.log')));
+            }
+        }
+
+        function syncDiagDemand() {
+            const anyDiag = Boolean(diagVisible || cidDiagVisible);
+            runtime.diagVisible = anyDiag;
+            hub.syncDemand(settings.values, { diagVisible: anyDiag });
+        }
+
+        function triggerReadUdsNow() {
+            readingUdsNow = true;
+            ui.text('BTN_READ_NOW', tr(activeLang(), 'ui.probe.reading', 'Reading UDS...'));
+            hub.pollNow().then(() => {
+                readingUdsNow = false;
+                ui.text('BTN_READ_NOW', trRhmi(activeLang(), 'Read UDS Sensors Now'));
+                tick(Date.now(), true);
+                if (cidUi) cidUi.requestRedraw();
+            }).catch(() => {
+                readingUdsNow = false;
+                ui.text('BTN_READ_NOW', trRhmi(activeLang(), 'Read UDS Sensors Now'));
+                if (cidUi) cidUi.requestRedraw();
+            });
+        }
+
+        function triggerProbeNow() {
+            lastProbeActive = true;
+            ui.text('BTN_PROBE_BRAKE', tr(activeLang(), 'ui.probe.recording', 'Recording Probe ({0}s)...', 30));
+            hub.startProbe(30000).then(() => {
+                tick(Date.now(), true);
+                if (cidUi) cidUi.requestRedraw();
+            }).catch(() => {});
+        }
+
+        function calAddPoint() {
+            const cal = runtime.backdropCal;
+            const c = cal.curve || 'outer';
+            if (c === 'bottom') return;
+            const wg = getWingGeometry();
+            const arr = wg[c];
+            if (!arr || arr.length >= 40) return;
+            const i = Math.max(0, Math.min(arr.length - 1, cal.pointIdx));
+            const j = i < arr.length - 1 ? (i + 1) : (i - 1);
+            const a = arr[Math.min(i, j)];
+            const b = arr[Math.max(i, j)];
+            const midA = Math.round((a[0] + b[0]) / 2);
+            const midB = Math.round((a[1] + b[1]) / 2);
+            const insIdx = Math.min(i, j) + 1;
+            arr.splice(insIdx, 0, [midA, midB]);
+            setWingGeometry(wg, true);
+            cal.pointIdx = insIdx;
+            cal.saved = false;
+            syncBackdropCalUi();
+            tick(Date.now(), true);
+        }
+
+        function calDelPoint() {
+            const cal = runtime.backdropCal;
+            const c = cal.curve || 'outer';
+            if (c === 'bottom') return;
+            const wg = getWingGeometry();
+            const arr = wg[c];
+            if (!arr || arr.length <= 2) return;
+            const i = Math.max(0, Math.min(arr.length - 1, cal.pointIdx));
+            arr.splice(i, 1);
+            setWingGeometry(wg, true);
+            cal.pointIdx = Math.max(0, Math.min(arr.length - 1, i));
+            cal.saved = false;
+            syncBackdropCalUi();
+            tick(Date.now(), true);
+        }
+
+        const cidUi = process.env.CLUSTER_METRICS_NO_CID_UI === '1' ? null : new CidUi({
+            settings,
+            spec: ctx.spec,
+            log,
+            version: appVersion,
+            getModel: () => computeModel(Date.now()),
+            getLang: (m) => activeLang(m),
+            getDiagGroups: (m) => buildDiagSnapshot(m).groups,
+            getCalState: () => {
+                const cal = runtime.backdropCal;
+                const wg = getWingGeometry();
+                const c = cal.curve || 'outer';
+                const pt = getCalPointWorld(wg, c, cal.pointIdx);
+                return {
+                    curve: c,
+                    pointIdx: Math.max(0, Math.min(Math.max(0, pt.count - 1), cal.pointIdx)),
+                    step: cal.step || 5,
+                    saved: Boolean(cal.saved),
+                    x: pt.x,
+                    y: pt.y,
+                    count: pt.count,
+                    path: cal.savedPath || runtime.calFilePath || CAL_MIRROR_PATH,
+                };
+            },
+            actions: {
+                readUdsNow: triggerReadUdsNow,
+                isReadingUds: () => readingUdsNow,
+                startProbe: triggerProbeNow,
+                triggerAlertPreview: (key) => {
+                    runtime.setAlertPreview(key, Date.now());
+                    tick(Date.now(), true);
+                },
+                clearAlertPreview: () => {
+                    runtime.setAlertPreview(null, Date.now());
+                    tick(Date.now(), true);
+                },
+                setCalActive: (on) => {
+                    runtime.backdropCal.active = Boolean(on);
+                    tick(Date.now(), true);
+                },
+                calSetCurve: (curve) => {
+                    runtime.backdropCal.curve = curve;
+                    runtime.backdropCal.pointIdx = 0;
+                    syncBackdropCalUi();
+                    tick(Date.now(), true);
+                },
+                calSetStep: (step) => {
+                    runtime.backdropCal.step = step;
+                    syncBackdropCalUi();
+                    tick(Date.now(), true);
+                },
+                calPrev: () => {
+                    const wg = getWingGeometry();
+                    const pt = getCalPointWorld(wg, runtime.backdropCal.curve, runtime.backdropCal.pointIdx);
+                    if (pt.count > 1) runtime.backdropCal.pointIdx = (runtime.backdropCal.pointIdx - 1 + pt.count) % pt.count;
+                    syncBackdropCalUi();
+                    tick(Date.now(), true);
+                },
+                calNext: () => {
+                    const wg = getWingGeometry();
+                    const pt = getCalPointWorld(wg, runtime.backdropCal.curve, runtime.backdropCal.pointIdx);
+                    if (pt.count > 1) runtime.backdropCal.pointIdx = (runtime.backdropCal.pointIdx + 1) % pt.count;
+                    syncBackdropCalUi();
+                    tick(Date.now(), true);
+                },
+                calAdd: calAddPoint,
+                calDel: calDelPoint,
+                calNudge: nudgeBackdropPoint,
+                calSave: () => {
+                    const res = saveWingGeometryFile(runtime.calFilePath, CAL_MIRROR_PATH);
+                    runtime.backdropCal.saved = Boolean(res.ok);
+                    runtime.backdropCal.savedPath = res.paths.length ? res.paths.join(' | ') : (runtime.calFilePath || CAL_MIRROR_PATH);
+                    syncBackdropCalUi();
+                    tick(Date.now(), true);
+                },
+                calReset: () => {
+                    resetWingGeometry();
+                    runtime.backdropCal.pointIdx = 0;
+                    runtime.backdropCal.saved = false;
+                    syncBackdropCalUi();
+                    tick(Date.now(), true);
+                },
+                onDiagVisible: (on) => {
+                    cidDiagVisible = Boolean(on);
+                    syncDiagDemand();
+                    if (on) tick(Date.now(), true);
+                },
+                onCidVisibility: (shown, isDiag) => {
+                    cidDiagVisible = Boolean(shown && isDiag);
+                    syncDiagDemand();
+                },
+            },
+        });
+
+        function syncCidHostVisibility() {
+            if (!cidUi) return;
+            const anySub = clusterVisible || widgetOrderVisible || backdropCalVisible ||
+                hudVisible || alertsVisible || alertPreviewsVisible || systemVisible || creditsVisible || diagVisible;
+            cidUi.setHostVisible(Boolean(cidMainShown && cidMainFocused && !anySub));
+        }
+
+        if (cidUi) {
+            settings.onChange(() => {
+                cidUi.onSettingsChanged();
+            });
+            cidUi.start();
+            syncCidHostVisibility();
         }
 
         runtime.onUiTick = (model, now, forceUi) => {
@@ -1276,6 +1467,9 @@ mgu.run({
             if ((diagVisible || forceUi) && (forceUi || now - lastDiagUpdate >= 240)) {
                 lastDiagUpdate = now;
                 try { updateDiagRows(model); } catch (e) { log.warn('diag update: ' + (e.message || e)); }
+            }
+            if (cidUi) {
+                try { cidUi.onModelTick(model); } catch (e) { log.warn('cid ui tick: ' + (e.message || e)); }
             }
         };
 
@@ -1379,43 +1573,9 @@ mgu.run({
             tick(Date.now(), true);
         });
 
-        ui.onClick('CAL_ADD_PT', () => {
-            const cal = runtime.backdropCal;
-            const c = cal.curve || 'outer';
-            if (c === 'bottom') return;
-            const wg = getWingGeometry();
-            const arr = wg[c];
-            if (!arr || arr.length >= 40) return;
-            const i = Math.max(0, Math.min(arr.length - 1, cal.pointIdx));
-            const j = i < arr.length - 1 ? (i + 1) : (i - 1);
-            const a = arr[Math.min(i, j)];
-            const b = arr[Math.max(i, j)];
-            const midA = Math.round((a[0] + b[0]) / 2);
-            const midB = Math.round((a[1] + b[1]) / 2);
-            const insIdx = Math.min(i, j) + 1;
-            arr.splice(insIdx, 0, [midA, midB]);
-            setWingGeometry(wg, true);
-            cal.pointIdx = insIdx;
-            cal.saved = false;
-            syncBackdropCalUi();
-            tick(Date.now(), true);
-        });
+        ui.onClick('CAL_ADD_PT', calAddPoint);
 
-        ui.onClick('CAL_DEL_PT', () => {
-            const cal = runtime.backdropCal;
-            const c = cal.curve || 'outer';
-            if (c === 'bottom') return;
-            const wg = getWingGeometry();
-            const arr = wg[c];
-            if (!arr || arr.length <= 2) return;
-            const i = Math.max(0, Math.min(arr.length - 1, cal.pointIdx));
-            arr.splice(i, 1);
-            setWingGeometry(wg, true);
-            cal.pointIdx = Math.max(0, Math.min(arr.length - 1, i));
-            cal.saved = false;
-            syncBackdropCalUi();
-            tick(Date.now(), true);
-        });
+        ui.onClick('CAL_DEL_PT', calDelPoint);
 
         ui.onClick('CAL_SAVE', () => {
             const res = saveWingGeometryFile(runtime.calFilePath, CAL_MIRROR_PATH);
@@ -1495,37 +1655,32 @@ mgu.run({
 
         ui.onClick('BTN_DIAG', () => {
             diagVisible = true;
-            runtime.diagVisible = true;
-            hub.syncDemand(settings.values, { diagVisible: true });
+            syncDiagDemand();
             tick(Date.now(), true);
             ui.open('DIAG');
         });
 
-        ui.onClick('BTN_READ_NOW', () => {
-            readingUdsNow = true;
-            ui.text('BTN_READ_NOW', tr(activeLang(), 'ui.probe.reading', 'Reading UDS...'));
-            hub.pollNow().then(() => {
-                readingUdsNow = false;
-                ui.text('BTN_READ_NOW', trRhmi(activeLang(), 'Read UDS Sensors Now'));
-                tick(Date.now(), true);
-            }).catch(() => {
-                readingUdsNow = false;
-                ui.text('BTN_READ_NOW', trRhmi(activeLang(), 'Read UDS Sensors Now'));
-            });
-        });
+        ui.onClick('BTN_READ_NOW', triggerReadUdsNow);
 
-        ui.onClick('BTN_PROBE_BRAKE', () => {
-            lastProbeActive = true;
-            ui.text('BTN_PROBE_BRAKE', tr(activeLang(), 'ui.probe.recording', 'Recording Probe ({0}s)...', 30));
-            hub.startProbe(30000).then(() => {
-                tick(Date.now(), true);
-            }).catch(() => {});
-        });
+        ui.onClick('BTN_PROBE_BRAKE', triggerProbeNow);
+
+        if (typeof ui.onFocus === 'function') {
+            ui.onFocus((name, focused) => {
+                if (name === 'MAIN') {
+                    cidMainFocused = Boolean(focused);
+                    syncCidHostVisibility();
+                }
+            });
+        }
 
         ui.onVisible((name, shown) => {
             if (name === 'MAIN') {
                 mainVisible = shown;
-                if (shown) tick(Date.now(), true);
+                cidMainShown = Boolean(shown);
+                if (shown) {
+                    cidMainFocused = true;
+                    tick(Date.now(), true);
+                }
             } else if (name === 'SYSTEM') {
                 systemVisible = shown;
                 if (shown) {
@@ -1533,6 +1688,7 @@ mgu.run({
                     syncSystemRows(activeLang());
                 }
             } else if (name === 'CREDITS') {
+                creditsVisible = shown;
                 if (shown) applyRhmiLanguage(activeLang(), true);
             } else if (name === 'CLUSTER') {
                 clusterVisible = shown;
@@ -1579,19 +1735,23 @@ mgu.run({
                 }
             } else if (name === 'DIAG') {
                 diagVisible = shown;
-                runtime.diagVisible = shown;
-                hub.syncDemand(settings.values, { diagVisible: shown });
+                syncDiagDemand();
                 if (shown) {
                     applyRhmiLanguage(activeLang(), true);
                     tick(Date.now(), true);
                 }
             }
+            syncCidHostVisibility();
         });
 
         applyRhmiLanguage(activeLang(), true);
         tick(Date.now(), true);
 
-        ctx.stop = runtime.cleanup;
-        return runtime.cleanup;
+        const stopAll = () => {
+            if (cidUi) cidUi.stop();
+            runtime.cleanup();
+        };
+        ctx.stop = stopAll;
+        return stopAll;
     },
 });

@@ -67,6 +67,31 @@ class Canvas {
         this.w = w | 0;
         this.h = h | 0;
         this.d = new Uint8Array(this.w * this.h * 4);
+        this.clip = null;
+    }
+
+    setClip(x, y, w, h) {
+        const x0 = Math.max(0, Math.floor(x));
+        const y0 = Math.max(0, Math.floor(y));
+        const x1 = Math.min(this.w, Math.ceil(x + w));
+        const y1 = Math.min(this.h, Math.ceil(y + h));
+        this.clip = { x0, y0, x1, y1 };
+        return this;
+    }
+
+    clearClip() {
+        this.clip = null;
+        return this;
+    }
+
+    _clipBounds(x0, y0, x1, y1) {
+        if (this.clip) {
+            if (x0 < this.clip.x0) x0 = this.clip.x0;
+            if (y0 < this.clip.y0) y0 = this.clip.y0;
+            if (x1 > this.clip.x1) x1 = this.clip.x1;
+            if (y1 > this.clip.y1) y1 = this.clip.y1;
+        }
+        return [x0, y0, x1, y1];
     }
 
     clear(c) {
@@ -86,10 +111,15 @@ class Canvas {
 
     _blend(x, y, c, cov) {
         if (x < 0 || y < 0 || x >= this.w || y >= this.h) return;
+        if (this.clip && (x < this.clip.x0 || y < this.clip.y0 || x >= this.clip.x1 || y >= this.clip.y1)) return;
         const sa = (c[3] / 255) * cov;
         if (sa <= 0) return;
         const i = (y * this.w + x) * 4;
         const d = this.d;
+        if (sa >= 1) {
+            d[i] = c[0]; d[i + 1] = c[1]; d[i + 2] = c[2]; d[i + 3] = 255;
+            return;
+        }
         const da = d[i + 3] / 255;
         const oa = sa + da * (1 - sa);
         if (oa <= 0) return;
@@ -102,14 +132,30 @@ class Canvas {
 
     fillRect(x, y, w, h, c) {
         c = rgba(c);
-        const x0 = Math.max(0, Math.floor(x));
-        const y0 = Math.max(0, Math.floor(y));
-        const x1 = Math.min(this.w, Math.ceil(x + w));
-        const y1 = Math.min(this.h, Math.ceil(y + h));
+        const b = this._clipBounds(
+            Math.max(0, Math.floor(x)),
+            Math.max(0, Math.floor(y)),
+            Math.min(this.w, Math.ceil(x + w)),
+            Math.min(this.h, Math.ceil(y + h))
+        );
+        const x0 = b[0], y0 = b[1], x1 = b[2], y1 = b[3];
         if (x1 <= x0 || y1 <= y0 || c[3] === 0) return this;
         const d = this.d;
         const W4 = this.w * 4;
-        const r = c[0], g = c[1], b = c[2], ca = c[3] / 255;
+        const r = c[0], g = c[1], bCol = c[2], ca = c[3] / 255;
+        // Fast path for integer-aligned opaque rectangles (common in CID UI)
+        if (c[3] === 255 && x === Math.floor(x) && y === Math.floor(y) && w === Math.floor(w) && h === Math.floor(h)) {
+            const rowBytes = (x1 - x0) * 4;
+            const first = y0 * W4 + x0 * 4;
+            d[first] = r; d[first + 1] = g; d[first + 2] = bCol; d[first + 3] = 255;
+            for (let len = 4; len < rowBytes; len *= 2) {
+                d.copyWithin(first + len, first, first + Math.min(len, rowBytes - len));
+            }
+            for (let py = y0 + 1; py < y1; py++) {
+                d.copyWithin(py * W4 + x0 * 4, first, first + rowBytes);
+            }
+            return this;
+        }
         for (let py = y0; py < y1; py++) {
             const cy = clamp01(Math.min(py + 1, y + h) - Math.max(py, y));
             let i = py * W4 + x0 * 4;
@@ -119,7 +165,7 @@ class Canvas {
                     : cy;
                 const sa = ca * cov;
                 if (sa >= 1) {
-                    d[i] = r; d[i + 1] = g; d[i + 2] = b; d[i + 3] = 255;
+                    d[i] = r; d[i + 1] = g; d[i + 2] = bCol; d[i + 3] = 255;
                     continue;
                 }
                 if (sa <= 0) continue;
@@ -128,10 +174,100 @@ class Canvas {
                 const k = da * (1 - sa);
                 d[i] = (r * sa + d[i] * k) / oa;
                 d[i + 1] = (g * sa + d[i + 1] * k) / oa;
-                d[i + 2] = (b * sa + d[i + 2] * k) / oa;
+                d[i + 2] = (bCol * sa + d[i + 2] * k) / oa;
                 d[i + 3] = oa * 255;
             }
         }
+        return this;
+    }
+
+    fillGradV(x, y, w, h, topCol, botCol) {
+        const c0 = rgba(topCol), c1 = rgba(botCol);
+        const ix = Math.round(x), iy = Math.round(y), iw = Math.round(w), ih = Math.round(h);
+        const b = this._clipBounds(
+            Math.max(0, ix), Math.max(0, iy),
+            Math.min(this.w, ix + iw), Math.min(this.h, iy + ih)
+        );
+        const x0 = b[0], y0 = b[1], x1 = b[2], y1 = b[3];
+        if (x1 <= x0 || y1 <= y0 || ih <= 0) return this;
+        const d = this.d;
+        const W4 = this.w * 4;
+        const opaque = c0[3] === 255 && c1[3] === 255;
+        const span = Math.max(1, ih - 1);
+        const rowBytes = (x1 - x0) * 4;
+        for (let py = y0; py < y1; py++) {
+            const t = clamp01((py - iy) / span);
+            const r = Math.round(c0[0] + (c1[0] - c0[0]) * t);
+            const g = Math.round(c0[1] + (c1[1] - c0[1]) * t);
+            const bl = Math.round(c0[2] + (c1[2] - c0[2]) * t);
+            const a = Math.round(c0[3] + (c1[3] - c0[3]) * t);
+            if (opaque) {
+                const start = py * W4 + x0 * 4;
+                d[start] = r; d[start + 1] = g; d[start + 2] = bl; d[start + 3] = 255;
+                for (let len = 4; len < rowBytes; len *= 2) {
+                    d.copyWithin(start + len, start, start + Math.min(len, rowBytes - len));
+                }
+            } else if (a > 0) {
+                const sa = a / 255;
+                let i = py * W4 + x0 * 4;
+                for (let px = x0; px < x1; px++, i += 4) {
+                    const da = d[i + 3] / 255;
+                    const oa = sa + da * (1 - sa);
+                    const k = da * (1 - sa);
+                    d[i] = (r * sa + d[i] * k) / oa;
+                    d[i + 1] = (g * sa + d[i + 1] * k) / oa;
+                    d[i + 2] = (bl * sa + d[i + 2] * k) / oa;
+                    d[i + 3] = oa * 255;
+                }
+            }
+        }
+        return this;
+    }
+
+    fillGradH(x, y, w, h, leftCol, rightCol) {
+        const c0 = rgba(leftCol), c1 = rgba(rightCol);
+        const ix = Math.round(x), iy = Math.round(y), iw = Math.round(w), ih = Math.round(h);
+        const b = this._clipBounds(
+            Math.max(0, ix), Math.max(0, iy),
+            Math.min(this.w, ix + iw), Math.min(this.h, iy + ih)
+        );
+        const x0 = b[0], y0 = b[1], x1 = b[2], y1 = b[3];
+        if (x1 <= x0 || y1 <= y0 || iw <= 0) return this;
+        const d = this.d;
+        const W4 = this.w * 4;
+        const span = Math.max(1, iw - 1);
+        for (let px = x0; px < x1; px++) {
+            const t = clamp01((px - ix) / span);
+            const r = Math.round(c0[0] + (c1[0] - c0[0]) * t);
+            const g = Math.round(c0[1] + (c1[1] - c0[1]) * t);
+            const bl = Math.round(c0[2] + (c1[2] - c0[2]) * t);
+            const a = Math.round(c0[3] + (c1[3] - c0[3]) * t);
+            if (a <= 0) continue;
+            const sa = a / 255;
+            for (let py = y0; py < y1; py++) {
+                const i = py * W4 + px * 4;
+                if (sa >= 1) {
+                    d[i] = r; d[i + 1] = g; d[i + 2] = bl; d[i + 3] = 255;
+                } else {
+                    const da = d[i + 3] / 255;
+                    const oa = sa + da * (1 - sa);
+                    const k = da * (1 - sa);
+                    d[i] = (r * sa + d[i] * k) / oa;
+                    d[i + 1] = (g * sa + d[i + 1] * k) / oa;
+                    d[i + 2] = (bl * sa + d[i + 2] * k) / oa;
+                    d[i + 3] = oa * 255;
+                }
+            }
+        }
+        return this;
+    }
+
+    strokeRect(x, y, w, h, lw, c) {
+        const t = Math.max(1, Math.round(lw || 1));
+        this.fillRect(x, y, w, t, c);
+        this.fillRect(x, y + h - t, w, t, c);
+        this.fillRect(x, y + t, t, Math.max(0, h - 2 * t), c);
+        this.fillRect(x + w - t, y + t, t, Math.max(0, h - 2 * t), c);
         return this;
     }
 
@@ -412,15 +548,83 @@ class Canvas {
         return fonts.measure(f, s) * (size / f.size) + spacing * Math.max(0, s.length - 1);
     }
 
+    textClipped(str, x, y, size, c, maxW, opts) {
+        const s = String(str == null ? '' : str);
+        if (!maxW || maxW <= 0) return this.text(s, x, y, size, c, opts);
+        if (this.textWidth(s, size, opts) <= maxW) return this.text(s, x, y, size, c, opts);
+        const chars = Array.from(s);
+        const ell = '...';
+        const ellW = this.textWidth(ell, size, opts);
+        if (ellW >= maxW) return 0;
+        let lo = 0, hi = chars.length;
+        while (lo < hi) {
+            const mid = (lo + hi + 1) >> 1;
+            const cand = chars.slice(0, mid).join('');
+            if (this.textWidth(cand, size, opts) + ellW <= maxW) lo = mid;
+            else hi = mid - 1;
+        }
+        const out = chars.slice(0, lo).join('').replace(/\s+$/, '') + ell;
+        return this.text(out, x, y, size, c, opts);
+    }
+
+    wrapText(str, size, maxW, opts, maxLines) {
+        const s = String(str == null ? '' : str).trim();
+        if (!s) return [];
+        if (!maxW || maxW <= 0 || this.textWidth(s, size, opts) <= maxW) return [s];
+        const limit = maxLines || 2;
+        const lines = [];
+        const chars = Array.from(s);
+        let idx = 0;
+        while (idx < chars.length && lines.length < limit) {
+            if (lines.length === limit - 1) {
+                const rest = chars.slice(idx).join('').trim();
+                if (this.textWidth(rest, size, opts) <= maxW) {
+                    lines.push(rest);
+                } else {
+                    const ell = '...';
+                    const ellW = this.textWidth(ell, size, opts);
+                    const rc = Array.from(rest);
+                    let lo = 0, hi = rc.length;
+                    while (lo < hi) {
+                        const mid = (lo + hi + 1) >> 1;
+                        if (this.textWidth(rc.slice(0, mid).join(''), size, opts) + ellW <= maxW) lo = mid;
+                        else hi = mid - 1;
+                    }
+                    lines.push(rc.slice(0, lo).join('').replace(/\s+$/, '') + ell);
+                }
+                break;
+            }
+            let end = idx;
+            let lastBreak = -1;
+            while (end < chars.length) {
+                const cand = chars.slice(idx, end + 1).join('');
+                if (this.textWidth(cand, size, opts) > maxW) break;
+                const ch = chars[end];
+                if (ch === ' ' || ch === '/' || ch === '·' || ch.codePointAt(0) >= 0x2e80) lastBreak = end + 1;
+                end++;
+            }
+            if (end <= idx) end = idx + 1;
+            const cut = (end < chars.length && lastBreak > idx) ? lastBreak : end;
+            lines.push(chars.slice(idx, cut).join('').trim());
+            idx = cut;
+            while (idx < chars.length && chars[idx] === ' ') idx++;
+        }
+        return lines;
+    }
+
     _blit(f, gx, gy, gw, gh, dx, dy, scale, c) {
         const A = f.alpha;
         const AW = f.atlasW;
         const tw = gw * scale;
         const th = gh * scale;
-        const pxA = Math.max(0, Math.floor(dx));
-        const pxB = Math.min(this.w, Math.ceil(dx + tw));
-        const pyA = Math.max(0, Math.floor(dy));
-        const pyB = Math.min(this.h, Math.ceil(dy + th));
+        const b = this._clipBounds(
+            Math.max(0, Math.floor(dx)),
+            Math.max(0, Math.floor(dy)),
+            Math.min(this.w, Math.ceil(dx + tw)),
+            Math.min(this.h, Math.ceil(dy + th))
+        );
+        const pxA = b[0], pyA = b[1], pxB = b[2], pyB = b[3];
+        if (pxB <= pxA || pyB <= pyA) return;
         for (let py = pyA; py < pyB; py++) {
             const sy = (py + 0.5 - dy) / scale - 0.5;
             if (scale === 1) {
