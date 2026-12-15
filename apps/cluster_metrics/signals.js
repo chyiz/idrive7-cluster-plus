@@ -20,6 +20,7 @@ const { NavTracker } = require('./nav_tracker');
 const { MediaTracker } = require('./media_tracker');
 const { HudAlertTracker, decodeCallState } = require('./hud_alert_tracker');
 const { parseHmiLanguage } = require('./i18n');
+const { resolveDisplayModes } = require('./lib/modes');
 
 const IPC_STALE_MS = 3000;
 const IPC_DIR_DEFAULT = '/dev/shm/cluster-info';
@@ -2923,12 +2924,6 @@ class SignalHub {
             IndicatorSteeringColumnComplete: (v) => this.mediaTracker.feedStalk(v, Date.now(), 'stalk_complete'),
         });
 
-        watch('de.bmw.infotainment.vehicle.TPMS', {
-            statusTyrePressure: (v) => this._updateTpms('pressure', v),
-            statusTyreTemperature: (v) => this._updateTpms('temp', v),
-            statusTargetTyrePressure: (v) => this._updateTpms('target', v),
-        }, { pollMs: 10000 });
-
         watch('de.bmw.chassis.VehicleStabilizationManagement', {
             StabilizationManagement: (v) => {
                 if (!v || typeof v !== 'object') return;
@@ -2983,7 +2978,7 @@ class SignalHub {
         this._startUds().catch((e) => this.log.warn('uds init: ' + (e.message || e)));
     }
 
-    _setDynSub(key, want, iface, inst, handlers, onTeardown) {
+    _setDynSub(key, want, iface, inst, handlers, onTeardown, watchOpts) {
         const cur = this._dynSubs[key];
         if (!want) {
             if (cur) {
@@ -3002,7 +2997,9 @@ class SignalHub {
         const slot = { cancelled: false, sub: null };
         this._dynSubs[key] = slot;
         try {
-            const p = this.ctx.signals.watch(iface, inst, handlers, this.log);
+            const p = watchOpts
+                ? this.ctx.signals.watch(iface, inst, handlers, this.log, watchOpts)
+                : this.ctx.signals.watch(iface, inst, handlers, this.log);
             if (p && typeof p.then === 'function') {
                 p.then((r) => {
                     if (!r) return;
@@ -3031,17 +3028,23 @@ class SignalHub {
         const ex = this._demandExtra || {};
         const forceAll = Boolean(ex.diagVisible || this.probe.untilMs > Date.now());
 
-        const enabled = s.enabled !== false;
-        const target = s.displayTarget || 'both';
-        const wantHud = enabled && (target === 'both' || target === 'hud');
-        const wantCluster = enabled && (target === 'both' || target === 'cluster');
-        const wantPanel = wantCluster && (s.clusterSlotMode || 'panel_only') !== 'map_only';
+        const modes = resolveDisplayModes(s);
+        const wantHud = modes.wantHud;
+        const wantCluster = modes.wantCluster;
+        const wantPanel = modes.wantPanel;
+        const anyDisplayOn = modes.anyDisplayOn;
+        const alertsOn = modes.alertsEnabled;
 
         const l1 = s.hudLine1 || 'efficiency_gear';
         const l2 = s.hudLine2 || 'power';
         const l3 = s.hudLine3 || 'brake';
         const anyHudHeadway = l1 === 'headway' || l2 === 'headway' || l3 === 'headway';
         const anyHudBrake = l1 === 'brake' || l2 === 'brake' || l3 === 'brake';
+        const anyHudEff = l1 === 'efficiency_gear' || l1 === 'efficiency';
+        const anyHudPower = l1 === 'power_gear' || l2 === 'power' || l2 === 'power_gear';
+        const anyHudSoc = l1 === 'soc' || l2 === 'soc' || l2 === 'soc_oil' || l3 === 'soc' || l3 === 'soc_oil';
+        const anyHudSoc12 = l1 === 'soc12' || l2 === 'soc12' || l3 === 'soc12';
+        const anyHudTemps = l1 === 'temps' || l2 === 'temps' || l2 === 'soc_oil' || l3 === 'temps' || l3 === 'soc_oil';
 
         const mediaEnabled = s.widgetMedia !== false;
         const effEnabled = s.widgetEfficiency !== undefined ? (s.widgetEfficiency !== false)
@@ -3049,29 +3052,42 @@ class SignalHub {
         const perfEnabled = s.widgetPerformance !== false;
         const healthEnabled = s.widgetHealth !== undefined ? (s.widgetHealth !== false) : (s.widgetTpms !== false);
 
-        const wantGapAhead = (enabled && wantHud && ((s.hudHeadway || 'full') !== 'off' || anyHudHeadway)) || forceAll;
-        const wantClimate = (enabled && wantPanel && s.cabinTempDisplay !== false) || forceAll;
-        const wantMedia = (enabled && wantPanel && mediaEnabled) || forceAll;
-        const wantConsumption = (enabled && wantPanel && effEnabled) || forceAll;
-        const wantPerformance = (enabled && wantPanel && perfEnabled) || forceAll;
-        const wantNav = (enabled && wantHud) || forceAll;
-        const wantHudAlerts = (enabled && wantHud) || forceAll;
-        const wantClusterCallYield = Boolean(enabled && wantCluster && s.clusterCallYield === true);
+        const wantBelow1 = wantCluster && (s.belowSpeedLine1 || 'efficiency') !== 'off';
+        const wantBelow2 = wantCluster && (s.belowSpeedLine2 || 'power') !== 'off';
+        const wantGapAhead = (wantHud && ((s.hudHeadway || 'full') !== 'off' || anyHudHeadway)) || forceAll;
+        const wantClimate = (wantPanel && s.cabinTempDisplay !== false) || forceAll;
+        const wantMedia = (wantPanel && mediaEnabled) || forceAll;
+        const wantConsumption = (wantPanel && effEnabled) || forceAll;
+        const wantPerformance = (wantPanel && perfEnabled) || forceAll;
+        const wantNav = wantHud || forceAll;
+        const wantHudAlerts = wantHud || forceAll;
+        const wantClusterCallYield = Boolean(wantCluster && s.clusterCallYield === true);
         const wantCallState = wantClusterCallYield || wantHudAlerts || forceAll;
 
         const crMode = s.cornerRightDisplay || 'auto';
         const clMode = s.cornerLeftDisplay || 'oil_cool';
-        const legacyMute = s.smartAlerts === false &&
-            s.alertTires !== true && s.alertThermals !== true &&
-            s.alertElectrical !== true && s.alertBrakes !== true && s.alertColdRpm !== true;
-        const wantElecAlerts = !legacyMute && s.alertElectrical !== false;
-        const wantThermAlerts = !legacyMute && s.alertThermals !== false;
+        const wantTireAlerts = alertsOn && s.alertTires !== false;
+        const wantElecAlerts = alertsOn && s.alertElectrical !== false;
+        const wantThermAlerts = alertsOn && s.alertThermals !== false;
+        const wantBrakeAlerts = alertsOn && s.alertBrakes !== false;
+        const wantColdRpmAlerts = alertsOn && s.alertColdRpm === true;
         const veh = s.vehicle || 'auto';
-        const wantIceReason = (enabled && veh !== 'ice' && (wantConsumption || (s.iceChargeBar !== false &&
-            ((wantCluster && (s.brakeIndicator || 'bar_num') !== 'off') || (wantHud && anyHudBrake))))) || forceAll;
-        const wantSailing = (enabled && (wantConsumption || wantPerformance)) || forceAll;
+        const wantTpms = (anyDisplayOn && wantTireAlerts) || (wantPanel && healthEnabled) || forceAll;
+        const wantBrakeOnPanel = wantPanel && (s.brakeIndicator || 'bar_num') !== 'off';
+        const wantIceReason = (anyDisplayOn && veh !== 'ice' && (wantConsumption || (s.iceChargeBar !== false &&
+            (wantBrakeOnPanel || (wantHud && anyHudBrake))))) || forceAll;
+        const wantSailing = (anyDisplayOn && (wantConsumption || wantPerformance)) || forceAll;
+        const wantHvUds = (anyDisplayOn && veh !== 'ice' && (
+            wantBelow1 || wantBelow2 ||
+            (wantPanel && (effEnabled || perfEnabled || healthEnabled || s.hvSocGauge !== false || s.iceChargeBar !== false || crMode === 'batt' || crMode === 'soc')) ||
+            wantThermAlerts ||
+            (wantHud && (anyHudEff || anyHudPower || anyHudSoc))
+        )) || forceAll;
+        const wantFuelUds = (anyDisplayOn && (wantBelow1 || (wantPanel && (effEnabled || perfEnabled)) || (wantHud && anyHudEff))) || forceAll;
+        const wantOilUds = (anyDisplayOn && (wantThermAlerts || wantColdRpmAlerts || (wantPanel && (perfEnabled || healthEnabled || clMode !== 'off')) || (wantHud && anyHudTemps))) || forceAll;
 
         this._demand = {
+            anyActive: Boolean(anyDisplayOn || forceAll),
             gapAhead: wantGapAhead,
             climate: wantClimate,
             media: wantMedia,
@@ -3082,11 +3098,14 @@ class SignalHub {
             callState: wantCallState,
             effReason: wantIceReason,
             effSailing: wantSailing,
-            brakeUds: (enabled && (wantPerformance || (wantCluster && (s.brakeIndicator || 'bar_num') !== 'off') || (wantHud && anyHudBrake))) || forceAll,
-            hvUds: (enabled && veh !== 'ice') || forceAll,
-            v12Uds: (enabled && (wantElecAlerts || (wantPanel && healthEnabled) || (wantCluster && (crMode === 'auto' || crMode === 'v12')))) || forceAll,
-            gbxUds: (enabled && (wantThermAlerts || wantPerformance || (wantPanel && healthEnabled) || (wantCluster && (clMode === 'oil_gbx' || crMode === 'gbx')))) || forceAll,
-            iatUds: (enabled && ((wantPerformance && veh !== 'phev') || (wantCluster && (crMode === 'iat' || crMode === 'auto')))) || forceAll,
+            tpms: wantTpms,
+            brakeUds: (wantPanel && (perfEnabled || wantBrakeOnPanel)) || (wantHud && anyHudBrake) || (anyDisplayOn && wantBrakeAlerts) || forceAll,
+            hvUds: wantHvUds,
+            fuelUds: wantFuelUds,
+            oilUds: wantOilUds,
+            v12Uds: (anyDisplayOn && (wantElecAlerts || (wantPanel && (healthEnabled || crMode === 'auto' || crMode === 'v12')) || (wantHud && anyHudSoc12))) || forceAll,
+            gbxUds: (anyDisplayOn && (wantThermAlerts || (wantPanel && (perfEnabled || healthEnabled || clMode === 'oil_gbx' || crMode === 'gbx')))) || forceAll,
+            iatUds: (anyDisplayOn && ((wantPanel && perfEnabled && veh !== 'phev') || (wantPanel && (crMode === 'iat' || crMode === 'auto')))) || forceAll,
         };
 
         if (!this._started || this.stopped) return this._demand;
@@ -3294,6 +3313,12 @@ class SignalHub {
             this.callEndedAt = 0;
         });
 
+        this._setDynSub('tpms', wantTpms, 'de.bmw.infotainment.vehicle.TPMS', '1', {
+            statusTyrePressure: (v) => this._updateTpms('pressure', v),
+            statusTyreTemperature: (v) => this._updateTpms('temp', v),
+            statusTargetTyrePressure: (v) => this._updateTpms('target', v),
+        }, null, { pollMs: 10000 });
+
         if (wantNav && !this._navActive) {
             this._navActive = true;
             this.navTracker.start(this.ctx, this.log, () => Boolean(this._demand.nav));
@@ -3330,10 +3355,15 @@ class SignalHub {
             effReason: Boolean(this._dynSubs.effReason),
             media: this._mediaActive,
             callState: Boolean(this._dynSubs.callState),
+            tpms: Boolean(this._dynSubs.tpms),
             nav: this._navActive,
             hudAlerts: this._hudAlertsActive,
             brakeUds: Boolean(this._demand.brakeUds),
             hvUds: Boolean(this._demand.hvUds),
+            fuelUds: Boolean(this._demand.fuelUds),
+            v12Uds: Boolean(this._demand.v12Uds),
+            gbxUds: Boolean(this._demand.gbxUds),
+            iatUds: Boolean(this._demand.iatUds),
         };
     }
 
@@ -3549,9 +3579,9 @@ class SignalHub {
         const now = Date.now();
         // Cooperatively signal eDrive (/tmp/mgu-edrive-wanted.json) so if eDrive is installed & running,
         // it shares live HV kW & SoC into /dev/shm/cluster-info instead of both apps competing over UDS.
-        const enabled = !this.ctx.settings || this.ctx.settings.get('enabled') !== false;
+        const wantEdriveIpc = Boolean(this._demand && this._demand.hvUds);
         const udsParked = this.isSleepActive(now);
-        if (enabled && !udsParked && !this.opts.noDiag && now - this._lastWantedWrite >= 1500) {
+        if (wantEdriveIpc && !udsParked && !this.opts.noDiag && now - this._lastWantedWrite >= 1500) {
             this._lastWantedWrite = now;
             try {
                 fs.writeFileSync(this.edriveWantedPath, JSON.stringify({ t: now, power: true, soc: true }));
@@ -3873,14 +3903,18 @@ class SignalHub {
             }
         };
 
-        // Prime HV SoC %, HV kW, and DSC brake pressure sensor ID immediately upon startup
-        if (!this.isDemoActive() && !this.isSleepActive()) {
-            readSmeSocAndTemp().catch(() => {});
-            readSmePower().catch(() => {});
-            exclusive(() => probeDscOnce(), false).catch(() => {});
+        // Prime HV SoC %, HV kW, and DSC brake pressure sensor ID upon startup only when demanded
+        if (!this.isDemoActive() && !this.isSleepActive() && this._demand && this._demand.anyActive) {
+            if (this._demand.hvUds) {
+                readSmeSocAndTemp().catch(() => {});
+                readSmePower().catch(() => {});
+            }
+            if (this._demand.brakeUds) {
+                exclusive(() => probeDscOnce(), false).catch(() => {});
+            }
         }
 
-        const isEnabled = () => !this.ctx.settings || this.ctx.settings.get('enabled') !== false;
+        const isEnabled = () => Boolean(this._demand && this._demand.anyActive);
         const isSleeping = () => this.isSleepActive();
         let dscBusy = false;
 
@@ -3925,7 +3959,7 @@ class SignalHub {
             const wantSmeFast = this._demand.hvUds && !(this.ipc.active && typeof this.ipc.kw === 'number') && !checkSmeSilence();
             const rpmFast = this.live.rpm || 0;
             const injLiveFast = this.live.injVolumeT && (Date.now() - this.live.injVolumeT) < 3000;
-            const wantDmeFast = (fastTick % 2 === 0) && rpmFast >= 350 && !injLiveFast && !link.silent(dmeCfg.ecu || 18);
+            const wantDmeFast = Boolean(this._demand.fuelUds) && (fastTick % 2 === 0) && rpmFast >= 350 && !injLiveFast && !link.silent(dmeCfg.ecu || 18);
             if (!wantSmeFast && !wantDmeFast) return;
             fastBusy = true;
             try {
@@ -3971,8 +4005,9 @@ class SignalHub {
                     }
                     const injLive = this.live.injVolumeT && (Date.now() - this.live.injVolumeT) < 3000;
                     const fastFresh = (Date.now() - lastFastFuelMs) < 1500;
-                    const wantFuelUds = !fastFresh && (!injLive || dmeFuelCalibReads < 5 || (slowTick % 4 === 0));
-                    if (!link.silent(dmeCfg.ecu || 18) && (wantFuelUds || this.live.oilTempC === undefined)) {
+                    const wantFuelUds = Boolean(this._demand.fuelUds) && !fastFresh && (!injLive || dmeFuelCalibReads < 5 || (slowTick % 4 === 0));
+                    const wantOilUds = Boolean(this._demand.oilUds) && this.live.oilTempC === undefined;
+                    if (!link.silent(dmeCfg.ecu || 18) && (wantFuelUds || wantOilUds)) {
                         await exclusive(async () => {
                             if (wantFuelUds) {
                                 const frVal = await this.readers.dme.value('fuelRate', dmeCfg.fuelRate || []);
@@ -3981,7 +4016,7 @@ class SignalHub {
                                     if (frVal > 0.3 && injLive) dmeFuelCalibReads++;
                                 }
                             }
-                            if (this.live.oilTempC === undefined) {
+                            if (wantOilUds) {
                                 const oilVal = await this.readers.dme.value('oil', dmeCfg.oil || []);
                                 if (typeof oilVal === 'number') this.live.oilTempC = oilVal;
                             }

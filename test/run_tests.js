@@ -7628,6 +7628,93 @@ function inBox(x, y, box) {
         checkNeutralPlaceholder(null, 'standby-no-media');
     });
 
+    /* 67. Per-display modes (clusterSlotMode='off', hudMode='off'), alertsEnabled master switch & strict zero-demand gating */
+    await test('Per-display modes, alertsEnabled master switch & strict signal-demand shutdown', () => {
+        const { resolveDisplayModes, migrateLegacyDisplayModes } = require(path.join(APP_DIR, 'lib', 'modes'));
+
+        // 1. Direct per-surface modes + legacy compatibility
+        assert.deepStrictEqual(resolveDisplayModes({ clusterSlotMode: 'off', hudMode: 'off' }), {
+            clusterMode: 'off', hudMode: 'off', alertsEnabled: true,
+            wantCluster: false, wantPanel: false, wantMap: false, wantHud: false, anyDisplayOn: false,
+        });
+        assert.strictEqual(resolveDisplayModes({ clusterSlotMode: 'map_only', hudMode: 'on' }).wantMap, true);
+        assert.strictEqual(resolveDisplayModes({ clusterSlotMode: 'map_only', hudMode: 'on' }).wantPanel, false);
+        assert.strictEqual(resolveDisplayModes({ enabled: false }).anyDisplayOn, false);
+        assert.strictEqual(resolveDisplayModes({ displayTarget: 'cluster' }).wantHud, false);
+        assert.strictEqual(resolveDisplayModes({ displayTarget: 'hud' }).wantCluster, false);
+        assert.strictEqual(resolveDisplayModes({ alertsEnabled: false, alertTires: true }).alertsEnabled, false);
+
+        // 2. Legacy settings.json migration preserves user state cleanly
+        const mkFakeSettings = (vals) => {
+            const o = { values: Object.assign({}, vals), saved: 0, _save() { this.saved++; } };
+            return o;
+        };
+        const mig1 = mkFakeSettings({ enabled: false, displayTarget: 'both', clusterSlotMode: 'panel_only' });
+        assert.strictEqual(migrateLegacyDisplayModes(mig1), true);
+        assert.strictEqual(mig1.values.clusterSlotMode, 'off');
+        assert.strictEqual(mig1.values.hudMode, 'off');
+        assert.strictEqual('enabled' in mig1.values, false);
+        assert.strictEqual('displayTarget' in mig1.values, false);
+
+        const mig2 = mkFakeSettings({ enabled: true, displayTarget: 'cluster', smartAlerts: false });
+        migrateLegacyDisplayModes(mig2);
+        assert.strictEqual(mig2.values.clusterSlotMode, 'panel_only');
+        assert.strictEqual(mig2.values.hudMode, 'off');
+        assert.strictEqual(mig2.values.alertsEnabled, false);
+
+        const mig3 = mkFakeSettings({ enabled: true, displayTarget: 'hud' });
+        migrateLegacyDisplayModes(mig3);
+        assert.strictEqual(mig3.values.clusterSlotMode, 'off');
+        assert.strictEqual(mig3.values.hudMode, 'on');
+
+        // 3. SignalHub zero-demand when clusterSlotMode='off' & hudMode='off' (and granular drop when features disabled)
+        const fakeHub = new SignalHub({ settings: { values: {}, get: () => undefined }, log: { info: () => {}, warn: () => {}, debug: () => {} } }, { noDiag: true });
+        const dOff = fakeHub.syncDemand({ clusterSlotMode: 'off', hudMode: 'off', alertsEnabled: true }, { diagVisible: false });
+        assert.strictEqual(dOff.anyActive, false);
+        assert.strictEqual(dOff.tpms, false);
+        assert.strictEqual(dOff.media, false);
+        assert.strictEqual(dOff.nav, false);
+        assert.strictEqual(dOff.climate, false);
+        assert.strictEqual(dOff.hvUds, false);
+        assert.strictEqual(dOff.brakeUds, false);
+        assert.strictEqual(dOff.v12Uds, false);
+        assert.strictEqual(dOff.gbxUds, false);
+        assert.strictEqual(dOff.fuelUds, false);
+
+        // When only Map-Only is on with alerts muted and below-speed lines off, heavy UDS/TPMS/Media/Nav stay off!
+        const dMin = fakeHub.syncDemand({
+            clusterSlotMode: 'map_only', hudMode: 'off', alertsEnabled: false,
+            belowSpeedLine1: 'off', belowSpeedLine2: 'off',
+            widgetMedia: true, widgetHealth: true, widgetPerformance: true, widgetEfficiency: true,
+        }, { diagVisible: false });
+        assert.strictEqual(dMin.anyActive, true);
+        assert.strictEqual(dMin.media, false, 'map_only must not monitor media');
+        assert.strictEqual(dMin.tpms, false, 'map_only + alertsEnabled=false must not poll TPMS');
+        assert.strictEqual(dMin.nav, false, 'hudMode=off must not monitor HUD nav');
+        assert.strictEqual(dMin.hvUds, false, 'map_only with below-speed lines off & alerts muted must not poll HV UDS');
+        assert.strictEqual(dMin.brakeUds, false, 'map_only with alerts muted must not poll brake UDS');
+
+        // 4. VehicleProfile & OverlayRenderer respect alertsEnabled=false while preserving individual alert flags
+        const vp = new VehicleProfile();
+        const hotTel = {
+            speedKmh: 80, rpm: 2400, oilTempC: 132, coolantTempC: 118, gearboxOilC: 116,
+            tpms: { FL: { pressureBar: 1.4, targetBar: 2.4, tempC: 28 } },
+        };
+        const pOn = vp.evaluate(hotTel, { alertsEnabled: true, alertTires: true, alertThermals: true }, unitsMod.US_PRESET, 1000, 'en');
+        assert(pOn.alerts.length >= 2, 'alertsEnabled=true must emit active tire + thermal alerts');
+        const pOff = vp.evaluate(hotTel, { alertsEnabled: false, alertTires: true, alertThermals: true }, unitsMod.US_PRESET, 2000, 'en');
+        assert.strictEqual(pOff.alerts.length, 0, 'alertsEnabled=false must suppress all alerts without altering individual category toggles');
+
+        // OverlayRenderer hides both cluster & HUD when clusterSlotMode='off' & hudMode='off'
+        const r = new OverlayRenderer({ allowPanel: true });
+        r.render({
+            units: unitsMod.US_PRESET, profile: pOn, efficiency: {},
+            telemetry: { speedKmh: 60, rpm: 1500, stage: 'D', program: 'D', gear: 4 },
+        }, { clusterSlotMode: 'off', hudMode: 'off' }, 3000);
+        assert.strictEqual(r.lastSummary.panelAllowed, false);
+        assert.strictEqual(r.lastSummary.showHud, false);
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {

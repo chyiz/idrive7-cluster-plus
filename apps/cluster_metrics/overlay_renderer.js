@@ -33,6 +33,7 @@ const {
     formatTemp, formatSpeed, formatEvEff, formatFuelEff, formatPress, formatPowerKw,
 } = require('./units');
 const { tr, normalizeActiveLang } = require('./i18n');
+const { resolveDisplayModes } = require('./lib/modes');
 const {
     NW: HUD_NAV_W, NH: HUD_NAV_H, ROAD_W: HUD_ROAD_W, ROAD_H: HUD_ROAD_H,
     drawHudNav, drawHudRoadBanner, drawHudAlertCard, drawHudAlertBanner, drawHudAlertStandalonePill,
@@ -1118,10 +1119,9 @@ class OverlayRenderer {
         const now = typeof nowMs === 'number' && isFinite(nowMs) ? nowMs : Date.now();
         const s = settingsObj || {};
         this.slotStatus = inspectClusterSlotConfig(this.confDir);
-        const enabled = s.enabled !== false;
-        const targetPref = s.displayTarget || 'both';
-        const wantHud = enabled && (targetPref === 'both' || targetPref === 'hud');
-        const wantCluster = enabled && (targetPref === 'both' || targetPref === 'cluster');
+        const modes = resolveDisplayModes(s);
+        const wantHud = modes.wantHud;
+        const wantCluster = modes.wantCluster;
         const wazeOn = this._readWazeStatus(now);
 
         const units = model.units;
@@ -1130,12 +1130,12 @@ class OverlayRenderer {
         const eff = model.efficiency || {};
         const lang = normalizeActiveLang(model && model.lang);
 
-        // Consistent Cluster Display Mode ('auto' removed):
-        //   - 'panel_only' (default): always render all 5 outer zones + re-implemented Right-Wing Widget on 0x203
-        //     whether CarPlay/Waze or BMW Map is active (falls back to 'map' only if 0x202 conflict is present).
-        //   - 'map_only': never map 0x203 (leaves KOMBI4's native BC widget active); render on 'map' when wazeOn.
-        const rawSlotMode = s.clusterSlotMode || 'panel_only';
-        const clusterSlotMode = rawSlotMode === 'map_only' ? 'map_only' : 'panel_only';
+        // Unified Cluster Display Mode:
+        //   - 'panel_only' (Full Cluster): render all outer zones + Right-Wing Widgets on 0x203
+        //     (falls back to 'map' only if 0x202 conflict is present).
+        //   - 'map_only' (Center Map Area Only): never map 0x203 (leaves KOMBI4 native BC widget active).
+        //   - 'off': cluster layers disabled (stock BMW cluster).
+        const clusterSlotMode = modes.clusterMode;
         const canPanel = this.canUsePanel();
         const sleepYield = Boolean(!this.isBench && !t.demo && t.sleepActive);
         if (sleepYield !== this._lastSleepYield) {
@@ -1287,12 +1287,9 @@ class OverlayRenderer {
         }
         this._wasCharging = isCharging;
 
-        const legacyMuteAlerts = s.smartAlerts === false &&
-            s.alertTires !== true && s.alertThermals !== true &&
-            s.alertElectrical !== true && s.alertBrakes !== true && s.alertColdRpm !== true;
         const alertsByPage = {};
         const alertList = [];
-        if (!legacyMuteAlerts && profile) {
+        if (modes.alertsEnabled && profile) {
             const srcList = Array.isArray(profile.alerts) && profile.alerts.length
                 ? profile.alerts
                 : (profile.alert ? [profile.alert] : []);

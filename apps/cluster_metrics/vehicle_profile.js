@@ -8,6 +8,7 @@
  */
 
 const { tr, normalizeActiveLang } = require('./i18n');
+const { resolveDisplayModes } = require('./lib/modes');
 
 function clamp(v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; }
 
@@ -96,10 +97,8 @@ function detectAnomalies(telemetry, settings, units, state, nowMs, ctxInfo) {
     const info = ctxInfo || {};
     const lang = normalizeActiveLang(info.lang);
 
-    // Legacy compatibility: if smartAlerts was explicitly false and no per-category flag is true, mute all
-    const anyExplicitCat = s.alertTires === true || s.alertThermals === true ||
-        s.alertElectrical === true || s.alertBrakes === true || s.alertColdRpm === true;
-    if (s.smartAlerts === false && !anyExplicitCat) {
+    const modes = resolveDisplayModes(s);
+    if (!modes.alertsEnabled) {
         return { alerts: [], alertsByPage: {} };
     }
 
