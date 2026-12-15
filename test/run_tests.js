@@ -847,10 +847,11 @@ function inBox(x, y, box) {
         assert.strictEqual(enObj.SID_CLUSTER_METRICS_REPO_CREDITS_LINK, 'github.com/chyiz/mgu-apps',
             'About GitHub row must link to github.com/chyiz/mgu-apps');
         const enVals = Object.values(enObj);
-        ['Cluster+ (GNU GPL v3.0)', 'idrive7-apps (MIT License)', 'cluster-render & mgu-render (MPL-2.0)',
+        ['idrive7-apps (MIT License)', 'cluster-render & mgu-render (MPL-2.0)',
             'jpeg-js 0.4.4 (BSD-3-Clause)', 'Noto Sans & Noto Sans CJK (SIL OFL 1.1)'].forEach((cred) => {
-            assert(enVals.includes(cred), 'CREDITS screen must include open-source attribution: ' + cred);
+            assert(enVals.includes(cred), 'CREDITS screen must include third-party attribution: ' + cred);
         });
+        assert(!enVals.includes('Cluster+ (GNU GPL v3.0)'), 'CREDITS screen must not list Cluster+ itself');
 
         const prevIpc = process.env.CLUSTER_INFO_DIR;
         const prevSock = process.env.CLUSTER_METRICS_SOCKET;
@@ -7908,10 +7909,11 @@ function inBox(x, y, box) {
             await tap(300, 520);
             assert.strictEqual(cid.view, 'system', 'Bottom-left card must open Units & System view');
 
-            // Open-Source Credits popup: verify all 5 open-source attributions & tap outside scrim to close
+            // Open-Source Credits popup: verify all 4 third-party attributions (no self-entry) & tap outside scrim to close
             cid.openCredits();
             assert.strictEqual(cid.creditsOpen, true);
-            assert.strictEqual(OPEN_SOURCE_CREDITS.length, 5);
+            assert.strictEqual(OPEN_SOURCE_CREDITS.length, 4);
+            assert(!OPEN_SOURCE_CREDITS.some((c) => c.name === 'Cluster+'), 'Open-Source Credits must not include Cluster+ itself');
             await tap(120, 300); // outside credits drawer scrim
             assert.strictEqual(cid.creditsOpen, false, 'Tapping outside credits drawer must close it');
 

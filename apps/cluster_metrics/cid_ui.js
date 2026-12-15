@@ -79,12 +79,6 @@ const ALERT_PREVIEW_ROWS = [
 
 const OPEN_SOURCE_CREDITS = [
     {
-        name: 'Cluster+',
-        license: 'GNU GPL v3.0',
-        titleEn: 'Cluster+ (GNU GPL v3.0)',
-        subEn: 'Copyright (c) 2026 chyiz · github.com/chyiz/idrive7-cluster-plus',
-    },
-    {
         name: 'idrive7-apps',
         license: 'MIT',
         titleEn: 'idrive7-apps (MIT License)',
@@ -2139,9 +2133,6 @@ class CidUi {
         let y = listY - this.drawerScroll;
         for (let i = 0; i < OPEN_SOURCE_CREDITS.length; i++) {
             const item = OPEN_SOURCE_CREDITS[i];
-            if (i === 0) {
-                c.fillRect(dx + 1, y, 4, rowH - 1, accent.hex);
-            }
             const badgeTxt = item.license;
             const badgeW = Math.ceil(c.textWidth(badgeTxt, 15, { font: 'bold' })) + 24;
             const badgeX = W - 32 - badgeW;

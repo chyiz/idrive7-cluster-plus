@@ -755,12 +755,6 @@
       "items": [
         [
           "tworow",
-          "CRED_CLUSTER_PLUS",
-          "Cluster+ (GNU GPL v3.0)",
-          "Copyright (c) 2026 chyiz · github.com/chyiz/idrive7-cluster-plus"
-        ],
-        [
-          "tworow",
           "CRED_IDRIVE7_APPS",
           "idrive7-apps (MIT License)",
           "readonly-diag, dids, diag, condition & HUD nav · cauliflowermossgrape"
