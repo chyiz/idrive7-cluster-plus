@@ -22,6 +22,7 @@
     "English": "English",
     "Spanish": "Español",
     "Chinese (Simplified)": "简体中文",
+    "Russian": "俄语",
     "Display Language": "显示语言",
 
     "Units system": "单位制式",
@@ -198,6 +199,7 @@
     "langName.en": "英语",
     "langName.es": "西班牙语",
     "langName.zh-CN": "简体中文",
+    "langName.ru": "俄语",
     "mode.auto": "自动",
     "mode.manual": "手动",
 

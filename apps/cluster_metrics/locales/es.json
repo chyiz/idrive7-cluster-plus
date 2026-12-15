@@ -22,6 +22,7 @@
     "English": "Inglés",
     "Spanish": "Español",
     "Chinese (Simplified)": "Chino simplificado",
+    "Russian": "Ruso",
     "Display Language": "Idioma de pantalla",
 
     "Units system": "Sistema de unidades",
@@ -198,6 +199,7 @@
     "langName.en": "Inglés",
     "langName.es": "Español",
     "langName.zh-CN": "Chino simplificado",
+    "langName.ru": "Ruso",
     "mode.auto": "Auto",
     "mode.manual": "Manual",
 

@@ -7412,6 +7412,56 @@ function inBox(x, y, box) {
         }
     });
 
+    await test('Russian (ru) catalog parity with es.json, placeholders, Cyrillic glyph coverage & iDrive language decoding', () => {
+        const i18n = require(path.join(APP_DIR, 'i18n'));
+        const fontsMod = require(path.join(APP_DIR, 'lib', 'fonts'));
+        const { installStockBmwFonts } = require(path.join(APP_DIR, 'bmw_font'));
+        const esCat = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'locales', 'es.json'), 'utf8'));
+        const ruCat = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'locales', 'ru.json'), 'utf8'));
+
+        // 1. iDrive language enum / ISO decoding and active-language resolution
+        const ruEnum = i18n.parseHmiLanguage('RUSSISCH');
+        assert(ruEnum && ruEnum.valid && ruEnum.locale === 'ru-RU' && ruEnum.appLang === 'ru');
+        const ruNum = i18n.parseHmiLanguage(14);
+        assert(ruNum && ruNum.valid && ruNum.enumName === 'RUSSISCH' && ruNum.appLang === 'ru');
+        const ruIso = i18n.parseHmiLanguage('ru-RU');
+        assert(ruIso && ruIso.valid && ruIso.appLang === 'ru');
+        assert.strictEqual(i18n.normalizeActiveLang('RU_ru'), 'ru');
+        assert.strictEqual(i18n.normalizeLanguageSetting('ru'), 'ru');
+        assert.strictEqual(i18n.resolveLanguage('auto', ruEnum), 'ru');
+        assert.strictEqual(i18n.resolveLanguage('ru', i18n.parseHmiLanguage('ENGLISCH__US')), 'ru');
+        assert.strictEqual(i18n.tr('ru', 'ov.noMedia', 'No Media Playing'), ruCat.runtime['ov.noMedia']);
+        assert.strictEqual(i18n.trRhmi('ru', 'Enable Cluster+'), ruCat.rhmi['Enable Cluster+']);
+
+        // 2. Same keys as es.json (plus the new language entries) and the same {n} placeholders in every runtime string
+        assert.deepStrictEqual(Object.keys(ruCat.rhmi).sort(), Object.keys(esCat.rhmi).sort(), 'ru rhmi keys must match es.json');
+        assert.deepStrictEqual(Object.keys(ruCat.runtime).sort(), Object.keys(esCat.runtime).sort(), 'ru runtime keys must match es.json');
+        const holes = (str) => (String(str).match(/\{\d+\}/g) || []).sort().join(',');
+        const zhCatRu = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'locales', 'zh-CN.json'), 'utf8'));
+        Object.keys(esCat.runtime).forEach((k) => {
+            // (es.json drops the {0} of alert.imbalance.advice; zh-CN keeps it)
+            assert(holes(ruCat.runtime[k]) === holes(esCat.runtime[k]) || holes(ruCat.runtime[k]) === holes(zhCatRu.runtime[k]),
+                'ru placeholders differ from es / zh-CN for ' + k);
+        });
+
+        // 3. Every Cyrillic / Latin glyph resolves in the bundled font set (no "?" boxes)
+        installStockBmwFonts(fontsMod, {});
+        const missing = [];
+        ['rhmi', 'runtime'].forEach((sec) => {
+            Object.keys(ruCat[sec]).forEach((k) => {
+                const str = ruCat[sec][k];
+                const f = fontsMod.get('bold', 22, str);
+                const qg = fontsMod.resolveGlyph(f, 63);
+                for (const ch of str) {
+                    const cp = ch.codePointAt(0);
+                    const rg = fontsMod.resolveGlyph(f, cp);
+                    if (!rg || !rg.g || (cp !== 63 && qg && rg.g === qg.g)) missing.push(sec + '.' + k + ':' + ch + '(U+' + cp.toString(16) + ')');
+                }
+            });
+        });
+        assert.strictEqual(missing.length, 0, 'Every ru glyph must resolve in bundled fonts; missing: ' + missing.slice(0, 10).join(', '));
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {
