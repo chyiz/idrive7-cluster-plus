@@ -8038,6 +8038,109 @@ function inBox(x, y, box) {
         }
     });
 
+    /* 69. Switching from a track WITH album art to a track WITHOUT clears stale art cleanly */
+    await test('Switching from track with cover art to track without clears stale cover while keeping same-album covers', async () => {
+        const { MediaTracker } = require(path.join(APP_DIR, 'media_tracker'));
+        const { Canvas: MTCanvas } = require(path.join(APP_DIR, 'lib/canvas'));
+        const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+        const mkPng = (hex) => {
+            const c = new MTCanvas(64, 64);
+            c.fillRect(0, 0, 64, 64, hex);
+            return c.png(1);
+        };
+        const pngA = mkPng('#e86420');
+
+        // 1. Silent MGU switch: Track A (with HMI art) -> Track B (no art pushed) clears after stale timeout
+        const mt1 = new MediaTracker();
+        mt1._staleCoverMs = 80;
+        mt1.feedHmiMetadata({
+            sink: 'CID',
+            firstLineType: 'TITLE', firstLineText: 'Track With Art',
+            secondLineType: 'ARTIST', secondLineText: 'Artist A',
+            threeRowText: 'Album A',
+        }, 1000);
+        mt1.feedHmiCoverArt({ sink: 'CID', totalSize: pngA.length, offset: 0, coverArt: pngA }, true);
+        assert(mt1.cover !== null, 'Track A must have decoded cover art');
+        mt1._coverBytesAt = Date.now() - 5000;
+        mt1.feedHmiMetadata({
+            sink: 'CID',
+            firstLineType: 'TITLE', firstLineText: 'Artless Track B',
+            secondLineType: 'ARTIST', secondLineText: 'Artist B',
+            threeRowText: 'Album B',
+        }, 2000);
+        await wait(130);
+        assert.strictEqual(mt1.cover, null, 'Stale Track A cover must clear when Track B has no art');
+        mt1.stop();
+
+        // 2. Explicit empty HmiMediaState.coverArt (totalSize=0) after track switch clears immediately even within 2.5s
+        const mt2 = new MediaTracker();
+        mt2.feedHmiMetadata({
+            sink: 'CID',
+            firstLineType: 'TITLE', firstLineText: 'Song 1',
+            secondLineType: 'ARTIST', secondLineText: 'Band 1',
+        }, 1000);
+        mt2.feedHmiCoverArt({ sink: 'CID', totalSize: pngA.length, offset: 0, coverArt: pngA }, true);
+        assert(mt2.cover !== null);
+        mt2._coverBytesAt = Date.now() - 2000;
+        mt2.feedHmiMetadata({
+            sink: 'CID',
+            firstLineType: 'TITLE', firstLineText: 'Song 2 (No Art)',
+            secondLineType: 'ARTIST', secondLineText: 'Band 2',
+        }, 2000);
+        mt2.feedHmiCoverArt({ sink: 'CID', totalSize: 0, offset: 0, coverArt: Buffer.alloc(0) }, true);
+        assert.strictEqual(mt2.cover, null, 'Explicit totalSize=0 after track switch must immediately clear stale art');
+        mt2.stop();
+
+        const mpMetaObj = (t, a, al, cf) => ([
+            { key: 'TITLE', value: { stringValue: t } },
+            { key: 'ARTIST', value: { stringValue: a } },
+            { key: 'ALBUM', value: { stringValue: al } },
+            { key: 'COVER_FILE', value: { stringValue: cf || '' } },
+        ]);
+
+        // 3. CarPlay/BT Track A -> Track B (empty COVER_FILE) clears immediately even if cover came from HMI
+        const mt3 = new MediaTracker();
+        mt3.feedMediaPlayerMetadata(mpMetaObj('CP Song A', 'Artist A', 'Album A', ''), 1000, 'CarPlayMedia');
+        mt3.feedHmiCoverArt({ sink: 'CID', totalSize: pngA.length, offset: 0, coverArt: pngA }, true);
+        assert(mt3.cover !== null);
+        mt3._coverBytesAt = Date.now() - 5000;
+        mt3.feedMediaPlayerMetadata(mpMetaObj('CP Song B', 'Artist B', 'Album B', ''), 2000, 'CarPlayMedia');
+        assert.strictEqual(mt3.cover, null, 'Empty COVER_FILE on different-album Track B must clear prior cover');
+        mt3.stop();
+
+        // 4. Stale unchanged COVER_FILE left on disk on different-album switch clears instead of re-binding old cover
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-stale-cover-'));
+        const coverPath = path.join(tmpDir, 'cover.png');
+        fs.writeFileSync(coverPath, pngA);
+        const mt4 = new MediaTracker();
+        mt4._staleCoverMs = 80;
+        try {
+            mt4.feedMediaPlayerMetadata(mpMetaObj('File Song A', 'Artist A', 'Album A', coverPath), 1000, 'CarPlayMedia');
+            await wait(80);
+            assert(mt4.cover !== null, 'File cover for Track A must load');
+            mt4._coverBytesAt = Date.now() - 5000;
+            // Track B has different album, CarPlay left old coverPath untouched on disk
+            mt4.feedMediaPlayerMetadata(mpMetaObj('File Song B', 'Artist B', 'Album B', coverPath), 2000, 'CarPlayMedia');
+            await wait(140);
+            assert.strictEqual(mt4.cover, null, 'Unchanged COVER_FILE from previous album must clear after stale grace');
+        } finally {
+            mt4.stop();
+            try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (e) { /* ignore */ }
+        }
+
+        // 5. Same-album consecutive track switch preserves shared cover cleanly
+        const mt5 = new MediaTracker();
+        mt5._staleCoverMs = 60;
+        mt5.feedMediaPlayerMetadata(mpMetaObj('One More Time', 'Daft Punk', 'Discovery', ''), 1000, 'CarPlayMedia');
+        mt5.feedHmiCoverArt({ sink: 'CID', totalSize: pngA.length, offset: 0, coverArt: pngA }, true);
+        assert(mt5.cover !== null);
+        mt5._coverBytesAt = Date.now() - 5000;
+        mt5.feedMediaPlayerMetadata(mpMetaObj('Aerodynamic', 'Daft Punk', 'Discovery', ''), 2000, 'CarPlayMedia');
+        await wait(100);
+        assert(mt5.cover !== null, 'Same non-empty album track switch must preserve shared album artwork');
+        mt5.stop();
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {
