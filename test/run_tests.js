@@ -817,30 +817,40 @@ function inBox(x, y, box) {
         fs.rmSync(tmpDir, { recursive: true, force: true });
     });
 
-    /* 11. End-to-End Built App Runtime in hu_mock.js (3-Tab Native Settings + Widget Checkboxes + DIAG) */
-    await test('End-to-end built app runtime in hu_mock.js (3-tab General/Cluster/HUD + DIAG screen)', async () => {
+    /* 11. End-to-End Built App Runtime in hu_mock.js (Reorganized BMW Screens + Credits + Alert Previews + DIAG) */
+    await test('End-to-end built app runtime in hu_mock.js (Cluster/HUD/Alerts/System/Credits + DIAG)', async () => {
         const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cluster-metrics-hu-'));
         const dataDir = path.join(tmpDir, 'data');
         const ipcDir = path.join(tmpDir, 'ipc');
         fs.mkdirSync(dataDir, { recursive: true });
         fs.mkdirSync(ipcDir, { recursive: true });
 
-        // Verify built uiDescription.json uses BMW's native full-width LT_State_Wide across all 5 screens
+        // Verify built uiDescription.json uses BMW's native full-width LT_State_Wide and section headers across all 10 screens
         const uiXml = fs.readFileSync(path.join(ROOT, 'dist', 'cluster_metrics', 'rhmiData', 'uiDescription', 'application.xml'), 'utf8');
         const wideMatches = uiXml.match(/widget="LT_State_Wide"/g) || [];
-        assert(wideMatches.length >= 5, 'MAIN, GENERAL, CLUSTER, HUD, and DIAG must all use native LT_State_Wide');
-        assert(uiXml.indexOf('widget="LT_CheckBox_1Row"') >= 0, 'CLUSTER/GENERAL must include native BMW checkbox switches');
+        assert(wideMatches.length >= 10, 'All 10 native BMW screens must use LT_State_Wide, got ' + wideMatches.length);
+        assert(uiXml.indexOf('widget="LT_CheckBox_1Row"') >= 0, 'Screens must include native BMW checkbox switches');
+        assert(uiXml.indexOf('widget="LT_Label_Header_1Row"') >= 0, 'Screens must include native BMW section headers');
         const uiDesc = JSON.parse(fs.readFileSync(path.join(ROOT, 'dist', 'cluster_metrics', 'rhmiData', 'uiDescription', 'uiDescription.json'), 'utf8'));
-        assert(uiDesc.containers && Object.values(uiDesc.containers).some((c) => c.name === 'GENERAL'));
-        assert(uiDesc.containers && Object.values(uiDesc.containers).some((c) => c.name === 'CLUSTER'));
-        assert(uiDesc.containers && Object.values(uiDesc.containers).some((c) => c.name === 'HUD'));
+        const contNames = Object.values(uiDesc.containers || {}).map((c) => c.name);
+        ['MAIN', 'CLUSTER', 'HUD', 'ALERTS', 'ALERT_PREVIEWS', 'SYSTEM', 'CREDITS', 'DIAG', 'WIDGET_ORDER', 'BACKDROP_CAL'].forEach((n) => {
+            assert(contNames.includes(n), 'uiDescription must include container ' + n);
+        });
         const clusterCont = Object.values(uiDesc.containers).find((c) => c.name === 'CLUSTER');
         const chgComp = Object.values(clusterCont.components).find((c) => c.name === 'WIDGET_CHARGING');
         assert(chgComp && chgComp.type === 'checkBox', 'CLUSTER must include WIDGET_CHARGING checkbox');
 
-        const enStrings = fs.readFileSync(path.join(ROOT, 'dist', 'cluster_metrics', 'rhmiData', 'strings', 'en_GB.json'), 'utf8');
-        assert(enStrings.indexOf('github.com/chyiz/mgu-apps') >= 0, 'Settings footer must link to github.com/chyiz/mgu-apps');
-        assert.strictEqual(enStrings.toLowerCase().indexOf('cauliflowermossgrape'), -1, 'No cauliflowermossgrape link in UI strings');
+        const appVer = JSON.parse(fs.readFileSync(path.join(ROOT, 'apps', 'cluster_metrics', 'app.json'), 'utf8')).version;
+        const enObj = JSON.parse(fs.readFileSync(path.join(ROOT, 'dist', 'cluster_metrics', 'rhmiData', 'strings', 'en_GB.json'), 'utf8'));
+        assert.strictEqual(enObj.SID_CLUSTER_METRICS_MAIN_TITLE, 'Cluster+ v' + appVer,
+            'MAIN title bar must include version number, got: ' + enObj.SID_CLUSTER_METRICS_MAIN_TITLE);
+        assert.strictEqual(enObj.SID_CLUSTER_METRICS_REPO_CREDITS_LINK, 'github.com/chyiz/mgu-apps',
+            'About GitHub row must link to github.com/chyiz/mgu-apps');
+        const enVals = Object.values(enObj);
+        ['Cluster+ (GNU GPL v3.0)', 'idrive7-apps (MIT License)', 'cluster-render & mgu-render (MPL-2.0)',
+            'jpeg-js 0.4.4 (BSD-3-Clause)', 'Noto Sans & Noto Sans CJK (SIL OFL 1.1)'].forEach((cred) => {
+            assert(enVals.includes(cred), 'CREDITS screen must include open-source attribution: ' + cred);
+        });
 
         const prevIpc = process.env.CLUSTER_INFO_DIR;
         const prevSock = process.env.CLUSTER_METRICS_SOCKET;
@@ -865,22 +875,18 @@ function inBox(x, y, box) {
             await wait(120);
             assert.strictEqual(errors.length, 0, 'startup must produce zero errors: ' + errors.join('; '));
             assert(cellsUpdated.STATUS_SUMMARY, 'STATUS_SUMMARY native row must populate on MAIN');
-            const appVer = JSON.parse(fs.readFileSync(path.join(ROOT, 'apps', 'cluster_metrics', 'app.json'), 'utf8')).version;
             assert(cellsUpdated.STATUS_SUMMARY.Text1stRow.indexOf('v' + appVer) >= 0,
                 'STATUS_SUMMARY must display running app version v' + appVer + ', got: ' + cellsUpdated.STATUS_SUMMARY.Text1stRow);
-            assert(cellsUpdated.TAB_GENERAL && cellsUpdated.TAB_CLUSTER && cellsUpdated.TAB_HUD && cellsUpdated.TAB_ALERTS,
-                'MAIN 4 setting category tabs (General/Cluster/HUD/Alerts) must populate');
+            assert(cellsUpdated.TAB_CLUSTER && cellsUpdated.TAB_HUD && cellsUpdated.TAB_ALERTS && cellsUpdated.TAB_SYSTEM && cellsUpdated.BTN_DIAG,
+                'MAIN 5 hub rows (Cluster/HUD/Alerts/System/Diag) must populate');
 
-            // Navigate across General, Cluster, and HUD screens and exercise switches/checkboxes/dropdowns
-            hu.ui.comp('TAB_GENERAL').emit('action', {});
+            // Navigate across Units & System -> Open-Source Credits, Cluster, HUD, Alerts -> Previews
+            hu.ui.comp('TAB_SYSTEM').emit('action', {});
             await wait(20);
-            assert(hu.stack.includes('GENERAL'), 'TAB_GENERAL must open GENERAL page');
-            hu.ui.comp('SET_ENABLED').emit('action', {});
-            await wait(15);
-            assert.strictEqual(hu.settings.get('enabled'), false);
-            hu.ui.comp('SET_ENABLED').emit('action', {});
-            await wait(15);
-            assert.strictEqual(hu.settings.get('enabled'), true);
+            assert(hu.stack.includes('SYSTEM'), 'TAB_SYSTEM must open SYSTEM page');
+            hu.ui.comp('BTN_CREDITS').emit('action', {});
+            await wait(20);
+            assert(hu.stack.includes('CREDITS'), 'BTN_CREDITS must open CREDITS screen');
 
             hu.ui.comp('TAB_CLUSTER').emit('action', {});
             await wait(20);
@@ -894,6 +900,9 @@ function inBox(x, y, box) {
             hu.ui.comp('SET_CLUSTERSLOTMODE').emit('action', { row: 1 }); // 'map_only'
             await wait(15);
             assert.strictEqual(hu.settings.get('clusterSlotMode'), 'map_only');
+            hu.ui.comp('SET_CLUSTERSLOTMODE').emit('action', { row: 2 }); // 'off'
+            await wait(15);
+            assert.strictEqual(hu.settings.get('clusterSlotMode'), 'off');
             hu.ui.comp('SET_CLUSTERSLOTMODE').emit('action', { row: 0 }); // 'panel_only'
             await wait(15);
             assert.strictEqual(hu.settings.get('clusterSlotMode'), 'panel_only');
@@ -913,6 +922,12 @@ function inBox(x, y, box) {
             hu.ui.comp('TAB_HUD').emit('action', {});
             await wait(20);
             assert(hu.stack.includes('HUD'), 'TAB_HUD must open HUD page');
+            hu.ui.comp('SET_HUDMODE').emit('action', { row: 1 }); // 'off'
+            await wait(15);
+            assert.strictEqual(hu.settings.get('hudMode'), 'off');
+            hu.ui.comp('SET_HUDMODE').emit('action', { row: 0 }); // 'on'
+            await wait(15);
+            assert.strictEqual(hu.settings.get('hudMode'), 'on');
             hu.ui.comp('SET_HUDNAVMODE').emit('action', { row: 1 }); // 'own_nav_keep'
             await wait(15);
             assert.strictEqual(hu.settings.get('hudNavMode'), 'own_nav_keep');
@@ -929,6 +944,15 @@ function inBox(x, y, box) {
             hu.ui.comp('TAB_ALERTS').emit('action', {});
             await wait(20);
             assert(hu.stack.includes('ALERTS'), 'TAB_ALERTS must open ALERTS page');
+            hu.ui.comp('SET_ALERTSENABLED').emit('action', {});
+            await wait(15);
+            assert.strictEqual(hu.settings.get('alertsEnabled'), false);
+            hu.ui.comp('SET_ALERTSENABLED').emit('action', {});
+            await wait(15);
+            assert.strictEqual(hu.settings.get('alertsEnabled'), true);
+            hu.ui.comp('BTN_ALERT_PREVIEWS').emit('action', {});
+            await wait(20);
+            assert(hu.stack.includes('ALERT_PREVIEWS'), 'BTN_ALERT_PREVIEWS must open ALERT_PREVIEWS page');
             assert.strictEqual(hu.settings.get('alertTires'), true);
             assert.strictEqual(hu.settings.get('alertThermals'), true);
             assert.strictEqual(hu.settings.get('alertElectrical'), true);
@@ -5835,6 +5859,11 @@ function inBox(x, y, box) {
             const k = enKeys[i];
             if (k.indexOf('SID_CN_DYNAMIC_') === 0 || !enStrings[k]) continue;
             if (/^-?\d+\s*px$/i.test(enStrings[k])) continue;
+            if (/^Cluster\+\s+v\d+\.\d+\.\d+$/.test(enStrings[k])) {
+                assert.strictEqual(esEsStrings[k], enStrings[k]);
+                assert.strictEqual(esMxStrings[k], enStrings[k]);
+                continue;
+            }
             assert(Object.prototype.hasOwnProperty.call(esCat.rhmi, enStrings[k]),
                 'Missing Spanish rhmi translation for app.json string: ' + JSON.stringify(enStrings[k]));
             assert.strictEqual(esEsStrings[k], esCat.rhmi[enStrings[k]]);
@@ -5910,7 +5939,7 @@ function inBox(x, y, box) {
             return origText(n, txt, row, cell);
         };
         const origBundle = hu.bundle;
-        hu.ui.comp('GENERAL').getStringBundle = () => ({
+        hu.ui.comp('SYSTEM').getStringBundle = () => ({
             setStrings: (patch) => {
                 bundlePatches.push(Object.assign({}, patch));
                 return origBundle.setStrings(patch);
@@ -5934,9 +5963,9 @@ function inBox(x, y, box) {
             diagLang = cellWrites['DIAG_LANG:0'];
             assert(diagLang && diagLang.Text1stRow.includes('Idioma de pantalla') && diagLang.Text2ndRow.includes('SPANISCH__US -> es-MX'),
                 'SPANISCH__US must trigger Spanish DIAG_LANG with es-MX detail, got: ' + JSON.stringify(diagLang));
-            assert.strictEqual(textWrites.SET_ENABLED, 'Activar Cluster+',
-                'SET_ENABLED button label must switch live to Spanish');
-            assert(bundlePatches.some((p) => Object.keys(p).some((k) => p[k] === 'Cuadro' || p[k] === 'Idioma')),
+            assert.strictEqual(textWrites.SET_ALERTSENABLED, 'Activar alertas inteligentes',
+                'SET_ALERTSENABLED checkbox label must switch live to Spanish');
+            assert(bundlePatches.some((p) => Object.keys(p).some((k) => p[k] === 'Cuadro de instrumentos' || p[k] === 'Idioma')),
                 'StringBundle.setStrings must receive Spanish RHMI strings');
 
             // Fallback to HMIContext2 ('1') when HMIContext yields KEINE_SPRACHE
@@ -5952,11 +5981,11 @@ function inBox(x, y, box) {
             hu.ui.comp('SET_LANGUAGE').emit('action', { row: 1 });
             await wait(60);
             assert.strictEqual(hu.settings.get('language'), 'en');
-            assert.strictEqual(textWrites.SET_ENABLED, 'Enable Cluster+');
+            assert.strictEqual(textWrites.SET_ALERTSENABLED, 'Enable smart alerts');
             diagLang = cellWrites['DIAG_LANG:0'];
             assert(diagLang && diagLang.Text1stRow.includes('Display Language (Manual: English)'),
                 'Manual EN override must show Manual: English, got: ' + JSON.stringify(diagLang));
-            assert(bundlePatches.some((p) => Object.keys(p).some((k) => p[k] === 'Cluster')),
+            assert(bundlePatches.some((p) => Object.keys(p).some((k) => p[k] === 'Instrument Cluster')),
                 'Manual EN override must restore English StringBundle entries');
 
             // Feed car back to ENGLISCH__US, then manually switch SET_LANGUAGE row 2 ('es')
@@ -5965,29 +5994,29 @@ function inBox(x, y, box) {
             hu.ui.comp('SET_LANGUAGE').emit('action', { row: 2 });
             await wait(60);
             assert.strictEqual(hu.settings.get('language'), 'es');
-            assert.strictEqual(textWrites.SET_ENABLED, 'Activar Cluster+');
+            assert.strictEqual(textWrites.SET_ALERTSENABLED, 'Activar alertas inteligentes');
             diagLang = cellWrites['DIAG_LANG:0'];
             assert(diagLang && diagLang.Text1stRow.includes('Idioma de pantalla (Manual: Español)') && diagLang.Text2ndRow.includes('ENGLISCH__US -> en-US'),
                 'Manual ES override must show Español UI while still reporting car ENGLISCH__US -> en-US, got: ' + JSON.stringify(diagLang));
 
             // Direct runtime dropdown localization: HeaderText + every ItemText must be written via static StringId (0 dynamic slots)
-            const ddTarget = hu.ui.comp('SET_DISPLAYTARGET');
+            const ddTarget = hu.ui.comp('SET_HUDMODE');
             const ddLang = hu.ui.comp('SET_LANGUAGE');
             assert.strictEqual(ddTarget.cellTypes.HeaderText, 'StringId');
             assert.strictEqual(ddTarget.cellTypes['1:ItemText'], 'StringId');
-            assert.strictEqual(ddTarget.resolveCell('HeaderText'), 'Pantalla de destino');
-            assert.strictEqual(ddTarget.resolveCell('1:ItemText'), 'Solo cuadro');
+            assert.strictEqual(ddTarget.resolveCell('HeaderText'), 'Modo Head-Up Display');
+            assert.strictEqual(ddTarget.resolveCell('1:ItemText'), 'Desactivado (HUD BMW original)');
             assert.strictEqual(ddLang.resolveCell('HeaderText'), 'Idioma');
             assert.strictEqual(ddLang.resolveCell('0:ItemText'), 'Auto (seguir iDrive)');
             assert.strictEqual(hu.hmiText.slots.size, 0, 'Static dropdown localization must consume 0 dynamic StringId slots');
-            assert.strictEqual(hu.settings.item('enabled').label, 'Enable Cluster+',
+            assert.strictEqual(hu.settings.item('alertsEnabled').label, 'Enable smart alerts',
                 'settings.schema English labels must remain immutable');
 
             // Switch back to English and verify dropdown HeaderText + ItemText restore live
             hu.ui.comp('SET_LANGUAGE').emit('action', { row: 1 });
             await wait(60);
-            assert.strictEqual(ddTarget.resolveCell('HeaderText'), 'Display target');
-            assert.strictEqual(ddTarget.resolveCell('1:ItemText'), 'Cluster only');
+            assert.strictEqual(ddTarget.resolveCell('HeaderText'), 'Head-Up Display mode');
+            assert.strictEqual(ddTarget.resolveCell('1:ItemText'), 'Off (stock BMW HUD)');
             assert.strictEqual(ddLang.resolveCell('HeaderText'), 'Language');
             assert.strictEqual(hu.hmiText.slots.size, 0, 'Restoring English dropdowns must consume 0 dynamic slots');
 
@@ -5995,10 +6024,10 @@ function inBox(x, y, box) {
             hu.ui.comp('SET_LANGUAGE').emit('action', { row: 0 });
             await wait(60);
             assert.strictEqual(hu.settings.get('language'), 'auto');
-            assert.strictEqual(textWrites.SET_ENABLED, 'Enable Cluster+');
+            assert.strictEqual(textWrites.SET_ALERTSENABLED, 'Enable smart alerts');
             hu.feed('de.bmw.infotainment.hmi.hmicontext.HMIContext', 'currentDisplayLanguage', 'SPANISCH__US');
             await wait(60);
-            assert.strictEqual(textWrites.SET_ENABLED, 'Activar Cluster+');
+            assert.strictEqual(textWrites.SET_ALERTSENABLED, 'Activar alertas inteligentes');
         } finally {
             try { await hu.stop(); } catch (e) { /* ignore */ }
             if (prevIpc === undefined) delete process.env.CLUSTER_INFO_DIR; else process.env.CLUSTER_INFO_DIR = prevIpc;
@@ -7224,6 +7253,10 @@ function inBox(x, y, box) {
             const k = enKeys[i];
             if (k.indexOf('SID_CN_DYNAMIC_') === 0 || !enStrings[k]) continue;
             if (/^-?\d+\s*px$/i.test(enStrings[k])) continue;
+            if (/^Cluster\+\s+v\d+\.\d+\.\d+$/.test(enStrings[k])) {
+                assert.strictEqual(zhStrings[k], enStrings[k]);
+                continue;
+            }
             assert(Object.prototype.hasOwnProperty.call(zhCat.rhmi, enStrings[k]),
                 'Missing zh-CN rhmi translation for app.json string: ' + JSON.stringify(enStrings[k]));
             assert.strictEqual(zhStrings[k], zhCat.rhmi[enStrings[k]]);
@@ -7295,11 +7328,11 @@ function inBox(x, y, box) {
             // Auto-detect CHINESISCH_SIMPLE (11) -> live zh-CN across checkboxes, dropdowns (0 dynamic slots), sliders & DIAG_LANG
             hu.feed('de.bmw.infotainment.hmi.hmicontext.HMIContext', 'currentDisplayLanguage', 11);
             await wait(60);
-            assert.strictEqual(textWrites.SET_ENABLED, '启用 Cluster+', 'CHINESISCH_SIMPLE must switch SET_ENABLED to zh-CN');
-            const ddTarget = hu.ui.comp('SET_DISPLAYTARGET');
+            assert.strictEqual(textWrites.SET_ALERTSENABLED, '开启智能预警', 'CHINESISCH_SIMPLE must switch SET_ALERTSENABLED to zh-CN');
+            const ddTarget = hu.ui.comp('SET_HUDMODE');
             const ddLang = hu.ui.comp('SET_LANGUAGE');
-            assert.strictEqual(ddTarget.resolveCell('HeaderText'), '显示输出目标');
-            assert.strictEqual(ddTarget.resolveCell('1:ItemText'), '仅仪表盘');
+            assert.strictEqual(ddTarget.resolveCell('HeaderText'), '抬头显示模式');
+            assert.strictEqual(ddTarget.resolveCell('1:ItemText'), '关闭 (原车 BMW HUD)');
             assert.strictEqual(ddLang.resolveCell('HeaderText'), '界面语言');
             assert.strictEqual(ddLang.resolveCell('3:ItemText'), '简体中文');
             assert(hu.ui.comp('SET_COLDOILC').resolveCell('0:TextDescription').indexOf('机油暖机阈值: ') === 0,
@@ -7310,12 +7343,12 @@ function inBox(x, y, box) {
             // Switch iDrive to ENGLISCH__US, then manually select SET_LANGUAGE row 3 ('zh-CN')
             hu.feed('de.bmw.infotainment.hmi.hmicontext.HMIContext', 'currentDisplayLanguage', 'ENGLISCH__US');
             await wait(50);
-            assert.strictEqual(textWrites.SET_ENABLED, 'Enable Cluster+');
+            assert.strictEqual(textWrites.SET_ALERTSENABLED, 'Enable smart alerts');
             hu.ui.comp('SET_LANGUAGE').emit('action', { row: 3 });
             await wait(60);
             assert.strictEqual(hu.settings.get('language'), 'zh-CN');
-            assert.strictEqual(textWrites.SET_ENABLED, '启用 Cluster+');
-            assert.strictEqual(ddTarget.resolveCell('HeaderText'), '显示输出目标');
+            assert.strictEqual(textWrites.SET_ALERTSENABLED, '开启智能预警');
+            assert.strictEqual(ddTarget.resolveCell('HeaderText'), '抬头显示模式');
             assert(cellWrites['DIAG_LANG:0'].Text1stRow.includes('显示语言 (手动: 简体中文)')
                 && cellWrites['DIAG_LANG:0'].Text2ndRow.includes('ENGLISCH__US -> en-US'),
                 'Manual zh-CN on US English car must show Chinese UI while reporting ENGLISCH__US: ' + JSON.stringify(cellWrites['DIAG_LANG:0']));

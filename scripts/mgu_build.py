@@ -249,11 +249,12 @@ def build_ui(spec):
             if isinstance(ent, list):
                 kindi, name = ent[0], ent[1]
                 label = ent[2] if len(ent) > 2 else ''
-                extra = ent[3] if len(ent) > 3 and isinstance(ent[3], dict) else None
+                sub = ent[3] if len(ent) > 3 and isinstance(ent[3], str) else ''
+                extra = ent[4] if len(ent) > 4 and isinstance(ent[4], dict) else (ent[3] if len(ent) > 3 and isinstance(ent[3], dict) else None)
                 if kindi == 'twocol':
-                    rows = [{'Text1stCol': {'value': str(label), 'type': 'Text'}, 'Text2ndCol': {'value': '', 'type': 'Text'}}]
+                    rows = [{'Text1stCol': {'value': str(label), 'type': 'Text'}, 'Text2ndCol': {'value': str(sub), 'type': 'Text'}}]
                 elif kindi == 'tworow':
-                    rows = [{'Text1stRow': {'value': str(label), 'type': 'Text'}, 'Text2ndRow': {'value': '', 'type': 'Text'}}]
+                    rows = [{'Text1stRow': {'value': str(label), 'type': 'Text'}, 'Text2ndRow': {'value': str(sub), 'type': 'Text'}}]
                 else:
                     rows = [text_row(name, label)] if label else [{'Text': {'value': '', 'type': 'Text'}}]
                 items.append(comp(kindi, name, rows=rows, extra_props=extra))
@@ -315,8 +316,10 @@ def build_ui(spec):
         cont = {'type': 'state', 'name': scr['name'], 'components': {}}
         x = ['    <container id="%d" type="state" widget="%s">' % (cid, widget)]
         if main_id is not None and scr.get('parent', True):
-            x.append('        <property id="9" value="%d"/>' % main_id)
-            cont['properties'] = {'ParentState': {'value': main_id, 'type': 'UInt'}}
+            parent_ref = scr.get('parent')
+            pid = state_ids.get(parent_ref) if isinstance(parent_ref, str) and state_ids.get(parent_ref) else main_id
+            x.append('        <property id="9" value="%d"/>' % pid)
+            cont['properties'] = {'ParentState': {'value': pid, 'type': 'UInt'}}
         groups = []
         if kind == 'settings':
             items = []
@@ -327,11 +330,12 @@ def build_ui(spec):
             for it in scr.get('items', []):
                 kindi, name = it[0], it[1]
                 label = it[2] if len(it) > 2 else ''
-                extra = it[3] if len(it) > 3 and isinstance(it[3], dict) else None
+                sub = it[3] if len(it) > 3 and isinstance(it[3], str) else ''
+                extra = it[4] if len(it) > 4 and isinstance(it[4], dict) else (it[3] if len(it) > 3 and isinstance(it[3], dict) else None)
                 if kindi == 'twocol':
-                    rows = [{'Text1stCol': {'value': str(label), 'type': 'Text'}, 'Text2ndCol': {'value': '', 'type': 'Text'}}]
+                    rows = [{'Text1stCol': {'value': str(label), 'type': 'Text'}, 'Text2ndCol': {'value': str(sub), 'type': 'Text'}}]
                 elif kindi == 'tworow':
-                    rows = [{'Text1stRow': {'value': str(label), 'type': 'Text'}, 'Text2ndRow': {'value': '', 'type': 'Text'}}]
+                    rows = [{'Text1stRow': {'value': str(label), 'type': 'Text'}, 'Text2ndRow': {'value': str(sub), 'type': 'Text'}}]
                 elif kindi == 'graphic':
                     rows = [{'Graphic': {'value': '', 'type': 'Text'}}]
                 elif kindi == 'laptimer':
@@ -345,11 +349,14 @@ def build_ui(spec):
             groups.append(('List', items))
 
         tid = nid()
+        scr_title = scr.get('title', spec['title'])
+        if scr.get('appendVersion') and spec.get('version'):
+            scr_title = '%s v%s' % (scr_title, spec['version'])
         groups.append(('Titlebar', [(
             tid,
             ['            <component id="%d" type="title"/>' % tid],
             {'type': 'title', 'name': scr['name'] + '_TITLE',
-             'rows': [text_row(scr['name'] + '_TITLE', scr.get('title', spec['title']))]},
+             'rows': [text_row(scr['name'] + '_TITLE', scr_title)]},
         )]))
         for gname, gitems in groups:
             gid = nid()
