@@ -1049,9 +1049,7 @@ function ensureFontsHooked(fontsMod, log) {
     origResolveFn = fontsMod.resolveGlyph;
 
     fontsMod.get = function (name, size, text) {
-        if (name !== 'cjk' && text && /[\u0400-\u04ff]/.test(text)) {
-            return origGetFn.call(fontsMod, 'cyrillic', size, text);
-        }
+        // Cyrillic (ru) is drawn with the stock BMW / bundled vector fonts like the other Latin-script text
         if (name === 'cyrillic' || name === 'gear') {
             return origGetFn.call(fontsMod, name, size, text);
         }
