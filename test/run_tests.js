@@ -7592,6 +7592,42 @@ function inBox(x, y, box) {
         assert.strictEqual(r.lastSummary.hero.unit, 'mi/kWh');
     });
 
+    /* 66. Media widget placeholder cover art uses neutral graphite/silver palette (no blue cast) */
+    await test('Media widget placeholder cover art renders neutral graphite/silver tones without blue cast', () => {
+        const { OverlayRenderer: PlaceRenderer, RIGHT_WIDGET_BASE: PL_BASE } = require(path.join(APP_DIR, 'overlay_renderer'));
+        const { Canvas: PLCanvas } = require(path.join(APP_DIR, 'lib', 'canvas'));
+        const pr = new PlaceRenderer({ log: () => {} });
+        const checkNeutralPlaceholder = (media, label) => {
+            const cv = new PLCanvas(PL_BASE.w, PL_BASE.h);
+            pr._paintRightMedia(cv, media, null, 1244, 88, { lang: 'en', showAlbum: false });
+            let bluePx = 0;
+            let neutralTilePx = 0;
+            let neutralNotePx = 0;
+            // Inspect placeholder tile + surrounding radial glow (x=70..370, y=30..310)
+            for (let y = 30; y <= 310; y++) {
+                for (let x = 70; x <= 370; x++) {
+                    const o = (y * cv.w + x) * 4;
+                    const rr = cv.d[o], gg = cv.d[o + 1], bb = cv.d[o + 2], aa = cv.d[o + 3];
+                    if (aa < 8) continue;
+                    // Reject any saturated blue/cyan pixels (b - r > 22)
+                    if ((bb - rr) > 22) bluePx++;
+                    if (x >= 134 && x <= 306 && y >= 100 && y <= 272 && aa > 200) {
+                        if (rr >= 20 && rr <= 42 && Math.abs(bb - rr) <= 12) neutralTilePx++;
+                        if (rr >= 135 && gg >= 140 && bb >= 145 && Math.abs(bb - rr) <= 20) neutralNotePx++;
+                    }
+                }
+            }
+            assert.strictEqual(bluePx, 0, label + ': placeholder cover art must have zero blue-tinted pixels (got ' + bluePx + ')');
+            assert(neutralTilePx >= 15000, label + ': placeholder tile must render dark neutral graphite fill (got ' + neutralTilePx + ')');
+            assert(neutralNotePx >= 1200, label + ': placeholder music note must render crisp neutral silver glyph (got ' + neutralNotePx + ')');
+        };
+        checkNeutralPlaceholder({
+            active: true, playing: true, source: 'Bluetooth', title: 'Track Without Art', artist: 'Artist',
+            elapsedSec: 30, totalSec: 180, remainSec: 150, frac: 0.167, cover: null,
+        }, 'active-no-cover');
+        checkNeutralPlaceholder(null, 'standby-no-media');
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {

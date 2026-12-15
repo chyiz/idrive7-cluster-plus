@@ -190,8 +190,11 @@ const COL = {
     railDim: [48, 66, 90, 125],
     mapRailDim: [38, 62, 92, 185],
     progTrack: [36, 56, 78, 175],
-    tileBg: [16, 28, 46, 235],
-    tileRim: [68, 112, 160, 180],
+    tileBg: [26, 28, 32, 236],
+    tileRim: [110, 114, 122, 155],
+    tileGlow: [156, 160, 166],
+    tileNote: '#b2b7be',
+    tileNoteIdle: '#90969e',
     divider: [80, 125, 175, 105],
 };
 
@@ -2602,15 +2605,16 @@ class OverlayRenderer {
             }
             blitCoverArt(cv, coverX, coverY, cover, 4, coverSide);
         } else {
-            paintRadialGlow(cv, fgCx, coverY + Math.round(coverSide / 2), showAlbum ? 128 : 138, [56, 178, 246], hasMedia ? 38 : 24);
+            paintRadialGlow(cv, fgCx, coverY + Math.round(coverSide / 2), showAlbum ? 128 : 138, COL.tileGlow, hasMedia ? 26 : 18);
             cv.roundRect(coverX, coverY, coverSide, coverSide, 4, COL.tileBg);
             cv.strokeRoundRect(coverX, coverY, coverSide, coverSide, 4, 2, COL.tileRim);
             const k = coverSide / COVER_SIDE;
-            cv.roundRect(Math.round(fgCx - 29 * k), Math.round(coverY + 98 * k), Math.round(26 * k), Math.round(22 * k), Math.round(11 * k), COL.icyBlue);
-            cv.roundRect(Math.round(fgCx + 7 * k), Math.round(coverY + 90 * k), Math.round(26 * k), Math.round(22 * k), Math.round(11 * k), COL.icyBlue);
-            cv.fillRect(Math.round(fgCx - 8 * k), Math.round(coverY + 52 * k), Math.max(4, Math.round(5 * k)), Math.round(56 * k), COL.icyBlue);
-            cv.fillRect(Math.round(fgCx + 28 * k), Math.round(coverY + 46 * k), Math.max(4, Math.round(5 * k)), Math.round(54 * k), COL.icyBlue);
-            cv.fillRect(Math.round(fgCx - 8 * k), Math.round(coverY + 46 * k), Math.round(41 * k), Math.max(6, Math.round(8 * k)), COL.icyBlue);
+            const noteCol = hasMedia ? COL.tileNote : COL.tileNoteIdle;
+            cv.roundRect(Math.round(fgCx - 29 * k), Math.round(coverY + 98 * k), Math.round(26 * k), Math.round(22 * k), Math.round(11 * k), noteCol);
+            cv.roundRect(Math.round(fgCx + 7 * k), Math.round(coverY + 90 * k), Math.round(26 * k), Math.round(22 * k), Math.round(11 * k), noteCol);
+            cv.fillRect(Math.round(fgCx - 8 * k), Math.round(coverY + 52 * k), Math.max(4, Math.round(5 * k)), Math.round(56 * k), noteCol);
+            cv.fillRect(Math.round(fgCx + 28 * k), Math.round(coverY + 46 * k), Math.max(4, Math.round(5 * k)), Math.round(54 * k), noteCol);
+            cv.fillRect(Math.round(fgCx - 8 * k), Math.round(coverY + 46 * k), Math.round(41 * k), Math.max(6, Math.round(8 * k)), noteCol);
         }
 
         if (!hasMedia) {
