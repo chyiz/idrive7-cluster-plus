@@ -236,7 +236,19 @@
     "jpeg-js 0.4.4 (BSD-3-Clause)": "jpeg-js 0.4.4 (BSD-3-Clause)",
     "Album artwork JPEG decoder · Copyright (c) 2014 Eugene Ware": "专辑封面 JPEG 解码器 · Copyright (c) 2014 Eugene Ware",
     "Noto Sans & Noto Sans CJK (SIL OFL 1.1)": "Noto Sans 与 Noto Sans CJK (SIL OFL 1.1)",
-    "Bundled Latin & CJK font packs · Google": "内置西文与中文字体包 · Google"
+    "Bundled Latin & CJK font packs · Google": "内置西文与中文字体包 · Google",
+    "Map left readout": "地图左侧读数",
+    "Map right readout": "地图右侧读数",
+    "Efficiency + Power": "能耗 + 功率",
+    "HV Battery % + Temp": "高压电量 % + 温度",
+    "HV battery %": "高压电池 %",
+    "Show current gear (D1-D8)": "显示当前挡位 (D1-D8)",
+    "Map friction brake bar": "机械刹车力度条",
+    "Bar + Force": "进度 + 力度",
+    "Map left horizontal offset": "左侧水平偏移",
+    "Map left vertical offset": "左侧垂直偏移",
+    "Map right horizontal offset": "右侧水平偏移",
+    "Map right vertical offset": "右侧垂直偏移"
   },
   "runtime": {
     "langName.en": "英语",
@@ -699,6 +711,7 @@
     "cid.wsub.health": "胎压、油温与 12V 蓄电池",
     "cid.home.clFullSub": "{0} 个右侧卡片 ({1}) · 挡位、车内温度与角标",
     "cid.home.clMapSub": "仅中央地图区显示 · 保留 BMW 原车右侧 BC 卡片",
+    "cid.home.clMapCustSub": "左侧：{0} · 右侧：{1} · 保留 BMW 原车右侧卡片",
     "cid.home.clOffSub": "已关闭显示 · 使用 BMW 原车仪表盘",
     "cid.home.hudOffSub": "已关闭显示 · 使用 BMW 原车抬头显示",
     "cid.home.alOnSub": "已开启 {0}/5 项监测 · 机油 {1} · 变速箱 {2}",
@@ -752,6 +765,15 @@
     "cid.sev.crit": "严重警报",
     "cid.sev.warn": "预警提醒",
     "cid.unit.metric": "公制",
-    "cid.drawer.select": "选择选项"
+    "cid.drawer.select": "选择选项",
+    "cid.hdr.mapLeft": "地图左侧区域",
+    "cid.hdr.mapRight": "地图右侧区域",
+    "cid.map.leftX": "左侧水平偏移",
+    "cid.map.leftY": "左侧垂直偏移",
+    "cid.map.rightX": "右侧水平偏移",
+    "cid.map.rightY": "右侧垂直偏移",
+    "cid.act.resetMapPos": "重置地图位置",
+    "cid.toast.mapReset": "地图左右区域位置偏移已归零",
+    "ov.tag.cabin": "车内"
   }
 }

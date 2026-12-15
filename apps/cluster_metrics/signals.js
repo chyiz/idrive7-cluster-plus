@@ -3052,10 +3052,15 @@ class SignalHub {
         const perfEnabled = s.widgetPerformance !== false;
         const healthEnabled = s.widgetHealth !== undefined ? (s.widgetHealth !== false) : (s.widgetTpms !== false);
 
-        const wantBelow1 = wantCluster && (s.belowSpeedLine1 || 'efficiency') !== 'off';
-        const wantBelow2 = wantCluster && (s.belowSpeedLine2 || 'power') !== 'off';
+        const wantMap = modes.wantMap;
+        const mapLeftMode = s.mapLeftDisplay !== undefined ? s.mapLeftDisplay : (s.cornerLeftDisplay || 'oil_cool');
+        const mapRightMode = s.mapRightDisplay !== undefined ? s.mapRightDisplay : (s.cornerRightDisplay || 'auto');
+        const mapBrakeMode = s.mapRightBrake !== undefined ? s.mapRightBrake : (s.brakeIndicator || 'bar_num');
+
+        const wantBelow1 = wantPanel && (s.belowSpeedLine1 || 'efficiency') !== 'off';
+        const wantBelow2 = wantPanel && (s.belowSpeedLine2 || 'power') !== 'off';
         const wantGapAhead = (wantHud && ((s.hudHeadway || 'full') !== 'off' || anyHudHeadway)) || forceAll;
-        const wantClimate = (wantPanel && s.cabinTempDisplay !== false) || forceAll;
+        const wantClimate = (wantPanel && s.cabinTempDisplay !== false) || (wantMap && mapRightMode === 'cabin') || forceAll;
         const wantMedia = (wantPanel && mediaEnabled) || forceAll;
         const wantConsumption = (wantPanel && effEnabled) || forceAll;
         const wantPerformance = (wantPanel && perfEnabled) || forceAll;
@@ -3074,17 +3079,19 @@ class SignalHub {
         const veh = s.vehicle || 'auto';
         const wantTpms = (anyDisplayOn && wantTireAlerts) || (wantPanel && healthEnabled) || forceAll;
         const wantBrakeOnPanel = wantPanel && (s.brakeIndicator || 'bar_num') !== 'off';
+        const wantBrakeOnMap = wantMap && mapBrakeMode !== 'off';
         const wantIceReason = (anyDisplayOn && veh !== 'ice' && (wantConsumption || (s.iceChargeBar !== false &&
-            (wantBrakeOnPanel || (wantHud && anyHudBrake))))) || forceAll;
+            (wantBrakeOnPanel || wantBrakeOnMap || (wantHud && anyHudBrake))))) || forceAll;
         const wantSailing = (anyDisplayOn && (wantConsumption || wantPerformance)) || forceAll;
         const wantHvUds = (anyDisplayOn && veh !== 'ice' && (
             wantBelow1 || wantBelow2 ||
             (wantPanel && (effEnabled || perfEnabled || healthEnabled || s.hvSocGauge !== false || s.iceChargeBar !== false || crMode === 'batt' || crMode === 'soc')) ||
+            (wantMap && (mapLeftMode === 'eff_power' || mapLeftMode === 'hv_temp' || mapRightMode === 'batt' || mapRightMode === 'soc')) ||
             wantThermAlerts ||
             (wantHud && (anyHudEff || anyHudPower || anyHudSoc))
         )) || forceAll;
-        const wantFuelUds = (anyDisplayOn && (wantBelow1 || (wantPanel && (effEnabled || perfEnabled)) || (wantHud && anyHudEff))) || forceAll;
-        const wantOilUds = (anyDisplayOn && (wantThermAlerts || wantColdRpmAlerts || (wantPanel && (perfEnabled || healthEnabled || clMode !== 'off')) || (wantHud && anyHudTemps))) || forceAll;
+        const wantFuelUds = (anyDisplayOn && (wantBelow1 || (wantMap && mapLeftMode === 'eff_power') || (wantPanel && (effEnabled || perfEnabled)) || (wantHud && anyHudEff))) || forceAll;
+        const wantOilUds = (anyDisplayOn && (wantThermAlerts || wantColdRpmAlerts || (wantPanel && (perfEnabled || healthEnabled || clMode !== 'off')) || (wantMap && (mapLeftMode === 'oil_cool' || mapLeftMode === 'oil_gbx' || mapLeftMode === 'hv_temp')) || (wantHud && anyHudTemps))) || forceAll;
 
         this._demand = {
             anyActive: Boolean(anyDisplayOn || forceAll),
@@ -3099,13 +3106,13 @@ class SignalHub {
             effReason: wantIceReason,
             effSailing: wantSailing,
             tpms: wantTpms,
-            brakeUds: (wantPanel && (perfEnabled || wantBrakeOnPanel)) || (wantHud && anyHudBrake) || (anyDisplayOn && wantBrakeAlerts) || forceAll,
+            brakeUds: (wantPanel && (perfEnabled || wantBrakeOnPanel)) || wantBrakeOnMap || (wantHud && anyHudBrake) || (anyDisplayOn && wantBrakeAlerts) || forceAll,
             hvUds: wantHvUds,
             fuelUds: wantFuelUds,
             oilUds: wantOilUds,
-            v12Uds: (anyDisplayOn && (wantElecAlerts || (wantPanel && (healthEnabled || crMode === 'auto' || crMode === 'v12')) || (wantHud && anyHudSoc12))) || forceAll,
-            gbxUds: (anyDisplayOn && (wantThermAlerts || (wantPanel && (perfEnabled || healthEnabled || clMode === 'oil_gbx' || crMode === 'gbx')))) || forceAll,
-            iatUds: (anyDisplayOn && ((wantPanel && perfEnabled && veh !== 'phev') || (wantPanel && (crMode === 'iat' || crMode === 'auto')))) || forceAll,
+            v12Uds: (anyDisplayOn && (wantElecAlerts || (wantPanel && (healthEnabled || crMode === 'auto' || crMode === 'v12')) || (wantMap && (mapRightMode === 'auto' || mapRightMode === 'soc12' || mapRightMode === 'v12')) || (wantHud && anyHudSoc12))) || forceAll,
+            gbxUds: (anyDisplayOn && (wantThermAlerts || (wantPanel && (perfEnabled || healthEnabled || clMode === 'oil_gbx' || crMode === 'gbx')) || (wantMap && (mapLeftMode === 'oil_gbx' || mapRightMode === 'gbx')))) || forceAll,
+            iatUds: (anyDisplayOn && ((wantPanel && perfEnabled && veh !== 'phev') || (wantPanel && (crMode === 'iat' || crMode === 'auto')) || (wantMap && (mapRightMode === 'iat' || mapRightMode === 'auto')))) || forceAll,
         };
 
         if (!this._started || this.stopped) return this._demand;

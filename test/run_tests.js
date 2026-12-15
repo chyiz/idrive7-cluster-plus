@@ -746,10 +746,9 @@ function inBox(x, y, box) {
         rDefault.render(modelA, { enabled: true, clusterSlotMode: 'map_only', gearDisplay: 'next_to_d' }, 6100);
         await wait(40);
         assert.strictEqual(rDefault.lastSummary.panelAllowed, false, 'map_only must unmap 0x203');
-        assert.strictEqual(rDefault.lastSummary.showMapOverlay, true, 'map_only must activate map_speed + map_left + map_right on 0x100');
+        assert.strictEqual(rDefault.lastSummary.showMapOverlay, true, 'map_only must activate map_left + map_right on 0x100');
         assert.strictEqual(rDefault.layers.below_speed.visible, false);
         assert.strictEqual(rDefault.layers.right_widget.visible, false);
-        assert.strictEqual(rDefault.layers.map_speed.visible, true);
         assert.strictEqual(rDefault.layers.map_left.visible, true);
         assert.strictEqual(rDefault.layers.map_right.visible, true);
         assert(rDefault.layers.map_right.rect.x - (rDefault.layers.map_left.rect.x + rDefault.layers.map_left.rect.w) >= 310,
@@ -3271,14 +3270,28 @@ function inBox(x, y, box) {
         assert.strictEqual(r.lastSummary.showBelowSpeed, false);
         assert.strictEqual(r.layers.hud_main.visible, true, 'disabling cluster below_speed must not hide HUD');
 
-        // Also hides map_speed in map_only mode (both from scratch and after previously enabled over Waze map)
+        // Map-Only mode customizes Left & Right readouts and X/Y offsets independently (and keeps bezel-clipped map_speed off)
         const tmpWaze = path.join(os.tmpdir(), 'cm-waze-test27-' + process.pid + '.json');
         fs.writeFileSync(tmpWaze, JSON.stringify({ state: 'showing', target: 'map' }));
         const rMap = new OverlayRenderer({ allowPanel: true, wazeStatusPath: tmpWaze });
-        rMap.render(m, { enabled: true, clusterSlotMode: 'map_only', belowSpeedLine1: 'efficiency', belowSpeedLine2: 'power', gearDisplay: 'next_to_d' }, 5300);
-        assert.strictEqual(rMap.layers.map_speed.visible, true);
-        rMap.render(m, { enabled: true, clusterSlotMode: 'map_only', belowSpeedLine1: 'off', belowSpeedLine2: 'off', gearDisplay: 'next_to_d' }, 5350);
-        assert.strictEqual(rMap.layers.map_speed.visible, false, 'both lines OFF must also hide map_speed in map_only mode');
+        rMap.render(m, {
+            enabled: true, clusterSlotMode: 'map_only',
+            mapLeftDisplay: 'eff_power', mapRightDisplay: 'cabin',
+            mapLeftX: -20, mapLeftY: 16, mapRightX: 24, mapRightY: -12,
+        }, 5300);
+        assert.strictEqual(rMap.layers.map_left.visible, true, 'map_left must render in eff_power mode');
+        assert.strictEqual(rMap.layers.map_right.visible, true, 'map_right must render in cabin mode');
+        assert.strictEqual(rMap.layers.map_left.rect.x, 186 - 20, 'mapLeftX must move map_left independently');
+        assert.strictEqual(rMap.layers.map_left.rect.y, 380 + 16, 'mapLeftY must move map_left independently');
+        assert.strictEqual(rMap.layers.map_right.rect.x, 680 + 24, 'mapRightX must move map_right independently');
+        assert.strictEqual(rMap.layers.map_right.rect.y, 374 - 12, 'mapRightY must move map_right independently');
+        assert(countBandPx(rMap.layers.map_left.cv, 0, 68) > 120, 'eff_power map_left must draw non-zero efficiency & power pixels');
+        rMap.render(m, {
+            enabled: true, clusterSlotMode: 'map_only',
+            mapLeftDisplay: 'off', mapRightDisplay: 'off', mapRightGear: false, mapRightBrake: 'off',
+        }, 5350);
+        assert.strictEqual(rMap.layers.map_left.visible, false, 'mapLeftDisplay=off must hide map_left');
+        assert.strictEqual(rMap.layers.map_right.visible, false, 'all map_right elements off must hide map_right');
         fs.unlinkSync(tmpWaze);
     });
 
@@ -7750,18 +7763,25 @@ function inBox(x, y, box) {
         assert.strictEqual(dOff.gbxUds, false);
         assert.strictEqual(dOff.fuelUds, false);
 
-        // When only Map-Only is on with alerts muted and below-speed lines off, heavy UDS/TPMS/Media/Nav stay off!
+        // When only Map-Only is on with alerts muted and left/right heavy sensors off, heavy UDS/TPMS/Media/Nav stay off!
         const dMin = fakeHub.syncDemand({
             clusterSlotMode: 'map_only', hudMode: 'off', alertsEnabled: false,
-            belowSpeedLine1: 'off', belowSpeedLine2: 'off',
+            mapLeftDisplay: 'oil_cool', mapRightDisplay: 'off', mapRightBrake: 'off',
             widgetMedia: true, widgetHealth: true, widgetPerformance: true, widgetEfficiency: true,
         }, { diagVisible: false });
         assert.strictEqual(dMin.anyActive, true);
         assert.strictEqual(dMin.media, false, 'map_only must not monitor media');
         assert.strictEqual(dMin.tpms, false, 'map_only + alertsEnabled=false must not poll TPMS');
         assert.strictEqual(dMin.nav, false, 'hudMode=off must not monitor HUD nav');
-        assert.strictEqual(dMin.hvUds, false, 'map_only with below-speed lines off & alerts muted must not poll HV UDS');
-        assert.strictEqual(dMin.brakeUds, false, 'map_only with alerts muted must not poll brake UDS');
+        assert.strictEqual(dMin.hvUds, false, 'map_only with oil_cool & alerts muted must not poll HV UDS');
+        assert.strictEqual(dMin.brakeUds, false, 'map_only with mapRightBrake=off & alerts muted must not poll brake UDS');
+        const dMapRich = fakeHub.syncDemand({
+            clusterSlotMode: 'map_only', hudMode: 'off', alertsEnabled: false,
+            mapLeftDisplay: 'eff_power', mapRightDisplay: 'cabin', mapRightBrake: 'bar_num',
+        }, { diagVisible: false });
+        assert.strictEqual(dMapRich.hvUds, true, 'mapLeftDisplay=eff_power must request HV UDS');
+        assert.strictEqual(dMapRich.climate, true, 'mapRightDisplay=cabin must request cabin climate');
+        assert.strictEqual(dMapRich.brakeUds, true, 'mapRightBrake=bar_num must request brake UDS');
 
         // 4. VehicleProfile & OverlayRenderer respect alertsEnabled=false while preserving individual alert flags
         const vp = new VehicleProfile();

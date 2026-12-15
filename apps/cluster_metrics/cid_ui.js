@@ -1160,10 +1160,14 @@ class CidUi {
         const alOn = modes.alertsEnabled;
 
         const wNames = activeWidgets.map((id) => tr(lang, 'widget.' + id + '.short', WIDGET_META[id].shortDef)).join(', ');
+        const mapLeftVal = s.mapLeftDisplay !== undefined ? s.mapLeftDisplay : (s.cornerLeftDisplay || 'oil_cool');
+        const mapRightVal = s.mapRightDisplay !== undefined ? s.mapRightDisplay : (s.cornerRightDisplay || 'auto');
+        const mapLeftLbl = this._settingOptionLabel('mapLeftDisplay', mapLeftVal, lang);
+        const mapRightLbl = this._settingOptionLabel('mapRightDisplay', mapRightVal, lang);
         const clSub = modes.clusterMode === 'panel_only'
             ? tr(lang, 'cid.home.clFullSub', '{0} right widgets ({1}) · Gear, cabin temp & corners', activeWidgets.length, wNames || trRhmi(lang, 'Off'))
             : (modes.clusterMode === 'map_only'
-                ? tr(lang, 'cid.home.clMapSub', 'Center map readouts active · Stock BMW right BC widgets preserved')
+                ? tr(lang, 'cid.home.clMapCustSub', 'Left: {0} · Right: {1} · Stock BMW right widgets kept', mapLeftLbl, mapRightLbl)
                 : tr(lang, 'cid.home.clOffSub', 'Overlays disabled · Showing stock BMW instrument cluster'));
 
         const hudSub = hudOn
@@ -1450,8 +1454,19 @@ class CidUi {
             }
             this._drawSubTabs(c, x + w - totalW, topY, tabs, this.clusterSub, (id) => this.setClusterSub(id), accent);
         } else if (modes.clusterMode === 'map_only') {
-            c.textClipped(tr(lang, 'cid.home.clMapSub', 'Center map readouts active · Stock BMW right BC widgets preserved'),
-                x + w, topY + 34, 19, COL.textMute, w - 565, { font: 'label', align: 'right' });
+            const rstLbl = tr(lang, 'cid.act.resetMapPos', 'Reset Map Positions');
+            const tw = c.textWidth(rstLbl, 20, { font: 'label' });
+            const rw = Math.min(320, Math.ceil(tw) + 20);
+            c.textClipped(rstLbl, x + w, topY + 34, 20, [255, 255, 255, 195], rw, { font: 'label', align: 'right' });
+            const uw = Math.min(rw - 12, tw);
+            c.fillRect(x + w - uw, topY + 39, uw, 1, [255, 255, 255, 110]);
+            this._addHit(x + w - rw, topY + 4, rw, 46, () => {
+                this._setSetting('mapLeftX', 0);
+                this._setSetting('mapLeftY', 0);
+                this._setSetting('mapRightX', 0);
+                this._setSetting('mapRightY', 0);
+                this.showToast(tr(lang, 'cid.toast.mapReset', 'Map left & right positions reset to 0 px'));
+            });
         }
         c.fillRect(x, 82, w, 1, COL.hairlineStrong);
 
@@ -1474,29 +1489,36 @@ class CidUi {
         let maxBottom = bodyY;
 
         if (modes.clusterMode === 'map_only') {
+            const mapLeftVal = s.mapLeftDisplay !== undefined ? s.mapLeftDisplay : (s.cornerLeftDisplay || 'oil_cool');
+            const mapRightVal = s.mapRightDisplay !== undefined ? s.mapRightDisplay : (s.cornerRightDisplay || 'auto');
+            const mapRightGearOn = s.mapRightGear !== undefined ? (s.mapRightGear !== false) : ((s.gearDisplay || 'next_to_d') === 'next_to_d');
+
+            // Left column: Map Left Side readout + independent Left X/Y position + phone-call yield
             let y1 = bodyY - this.detailScroll;
-            y1 = this._drawSectionHeader(c, x, y1, colW, trRhmi(lang, 'Below Speedometer'), null, null, clip);
-            y1 = this._drawCheckRow(c, x, y1, colW, trRhmi(lang, 'Below speed Line 1 (top)'), trRhmi(lang, 'Efficiency / Charging kW'),
-                s.belowSpeedLine1 !== false, () => this._toggleSetting('belowSpeedLine1'), accent, clip);
-            y1 = this._drawCheckRow(c, x, y1, colW, trRhmi(lang, 'Below speed Line 2 (bottom)'), trRhmi(lang, 'Power / RPM & Boost'),
-                s.belowSpeedLine2 !== false, () => this._toggleSetting('belowSpeedLine2'), accent, clip);
-            y1 = this._drawSectionHeader(c, x, y1 + 8, colW, tr(lang, 'cid.hdr.styleCalls', 'Style & Calls'), null, null, clip);
-            y1 = this._drawSegmentRow(c, x, y1, colW, trRhmi(lang, 'Cluster layout'), 'clusterLayout', [
-                ['auto', tr(lang, 'cid.short.auto', 'Automatic')],
-                ['standard', tr(lang, 'cid.short.standard', 'Standard')],
-                ['m_compat', tr(lang, 'cid.short.mSport', 'M Sport')],
-            ], accent, clip);
-            y1 = this._drawCheckRow(c, x, y1, colW, trRhmi(lang, 'Hide cluster overlay during phone calls'), null,
+            y1 = this._drawSectionHeader(c, x, y1, colW, tr(lang, 'cid.hdr.mapLeft', 'Map Left Side'), null, null, clip);
+            y1 = this._drawPickerRow(c, x, y1, colW, trRhmi(lang, 'Map left readout'),
+                this._settingOptionLabel('mapLeftDisplay', mapLeftVal, lang),
+                () => this.openPicker('mapLeftDisplay', trRhmi(lang, 'Map left readout')), clip);
+            y1 = this._drawSliderRow(c, x, y1, colW, tr(lang, 'cid.map.leftX', 'Left horizontal offset'), 'mapLeftX', -48, 48, 4, fmtSignedPx(s.mapLeftX), accent, clip);
+            y1 = this._drawSliderRow(c, x, y1, colW, tr(lang, 'cid.map.leftY', 'Left vertical offset'), 'mapLeftY', -48, 48, 4, fmtSignedPx(s.mapLeftY), accent, clip);
+            y1 = this._drawCheckRow(c, x, y1 + 8, colW, trRhmi(lang, 'Hide cluster overlay during phone calls'), null,
                 s.clusterCallYield === true, () => this._toggleSetting('clusterCallYield'), accent, clip);
 
+            // Right column: Map Right Side readout + gear + brake bar + independent Right X/Y position
             let y2 = bodyY - this.detailScroll;
-            y2 = this._drawSectionHeader(c, col2X, y2, colW, trRhmi(lang, 'Position'), tr(lang, 'cid.act.resetZero', 'Reset 0 px'), () => {
-                this._setSetting('clusterNudgeX', 0);
-                this._setSetting('clusterNudgeY', 0);
-                this.showToast(tr(lang, 'cid.toast.clReset', 'Cluster offsets reset to 0 px'));
-            }, clip);
-            y2 = this._drawSliderRow(c, col2X, y2, colW, trRhmi(lang, 'Cluster readout X offset'), 'clusterNudgeX', -12, 12, 4, fmtSignedPx(s.clusterNudgeX), accent, clip);
-            y2 = this._drawSliderRow(c, col2X, y2, colW, trRhmi(lang, 'Cluster readout Y offset'), 'clusterNudgeY', -12, 12, 4, fmtSignedPx(s.clusterNudgeY), accent, clip);
+            y2 = this._drawSectionHeader(c, col2X, y2, colW, tr(lang, 'cid.hdr.mapRight', 'Map Right Side'), null, null, clip);
+            y2 = this._drawPickerRow(c, col2X, y2, colW, trRhmi(lang, 'Map right readout'),
+                this._settingOptionLabel('mapRightDisplay', mapRightVal, lang),
+                () => this.openPicker('mapRightDisplay', trRhmi(lang, 'Map right readout')), clip);
+            y2 = this._drawCheckRow(c, col2X, y2, colW, trRhmi(lang, 'Show current gear (D1-D8)'), null,
+                mapRightGearOn, () => this._setSetting('mapRightGear', !mapRightGearOn), accent, clip);
+            y2 = this._drawSegmentRow(c, col2X, y2, colW, trRhmi(lang, 'Map friction brake bar'), 'mapRightBrake', [
+                ['bar_num', tr(lang, 'cid.short.barForce', 'Bar + Force')],
+                ['bar_only', trRhmi(lang, 'Segments only')],
+                ['off', trRhmi(lang, 'Off')],
+            ], accent, clip);
+            y2 = this._drawSliderRow(c, col2X, y2, colW, tr(lang, 'cid.map.rightX', 'Right horizontal offset'), 'mapRightX', -48, 48, 4, fmtSignedPx(s.mapRightX), accent, clip);
+            y2 = this._drawSliderRow(c, col2X, y2, colW, tr(lang, 'cid.map.rightY', 'Right vertical offset'), 'mapRightY', -48, 48, 4, fmtSignedPx(s.mapRightY), accent, clip);
             maxBottom = Math.max(y1, y2) + this.detailScroll;
         } else if (this.clusterSub === 'widgets') {
             let y = bodyY - this.detailScroll;

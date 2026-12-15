@@ -1692,6 +1692,240 @@
       ]
     },
     {
+      "key": "mapLeftDisplay",
+      "label": "Map left readout",
+      "type": "choice",
+      "default": "oil_cool",
+      "options": [
+        [
+          "oil_cool",
+          "Oil + Coolant"
+        ],
+        [
+          "oil_gbx",
+          "Oil + Gearbox oil"
+        ],
+        [
+          "eff_power",
+          "Efficiency + Power"
+        ],
+        [
+          "hv_temp",
+          "HV Battery % + Temp"
+        ],
+        [
+          "off",
+          "Off"
+        ]
+      ]
+    },
+    {
+      "key": "mapRightDisplay",
+      "label": "Map right readout",
+      "type": "choice",
+      "default": "auto",
+      "options": [
+        [
+          "auto",
+          "Auto (12V % / 12V V / IAT)"
+        ],
+        [
+          "soc12",
+          "12V battery %"
+        ],
+        [
+          "batt",
+          "HV battery temp"
+        ],
+        [
+          "gbx",
+          "Gearbox oil temp"
+        ],
+        [
+          "v12",
+          "12V battery voltage"
+        ],
+        [
+          "iat",
+          "Intake air temp"
+        ],
+        [
+          "soc",
+          "HV battery %"
+        ],
+        [
+          "cabin",
+          "Cabin temperature"
+        ],
+        [
+          "off",
+          "Off"
+        ]
+      ]
+    },
+    {
+      "key": "mapRightGear",
+      "label": "Show current gear (D1-D8)",
+      "type": "bool",
+      "default": true
+    },
+    {
+      "key": "mapRightBrake",
+      "label": "Map friction brake bar",
+      "type": "choice",
+      "default": "bar_num",
+      "options": [
+        [
+          "bar_num",
+          "Bar + Force"
+        ],
+        [
+          "bar_only",
+          "Segments only"
+        ],
+        [
+          "off",
+          "Off"
+        ]
+      ]
+    },
+    {
+      "key": "mapLeftX",
+      "label": "Map left horizontal offset",
+      "type": "number",
+      "unit": "px",
+      "default": 0,
+      "steps": [
+        -48,
+        -44,
+        -40,
+        -36,
+        -32,
+        -28,
+        -24,
+        -20,
+        -16,
+        -12,
+        -8,
+        -4,
+        0,
+        4,
+        8,
+        12,
+        16,
+        20,
+        24,
+        28,
+        32,
+        36,
+        40,
+        44,
+        48
+      ]
+    },
+    {
+      "key": "mapLeftY",
+      "label": "Map left vertical offset",
+      "type": "number",
+      "unit": "px",
+      "default": 0,
+      "steps": [
+        -48,
+        -44,
+        -40,
+        -36,
+        -32,
+        -28,
+        -24,
+        -20,
+        -16,
+        -12,
+        -8,
+        -4,
+        0,
+        4,
+        8,
+        12,
+        16,
+        20,
+        24,
+        28,
+        32,
+        36,
+        40,
+        44,
+        48
+      ]
+    },
+    {
+      "key": "mapRightX",
+      "label": "Map right horizontal offset",
+      "type": "number",
+      "unit": "px",
+      "default": 0,
+      "steps": [
+        -48,
+        -44,
+        -40,
+        -36,
+        -32,
+        -28,
+        -24,
+        -20,
+        -16,
+        -12,
+        -8,
+        -4,
+        0,
+        4,
+        8,
+        12,
+        16,
+        20,
+        24,
+        28,
+        32,
+        36,
+        40,
+        44,
+        48
+      ]
+    },
+    {
+      "key": "mapRightY",
+      "label": "Map right vertical offset",
+      "type": "number",
+      "unit": "px",
+      "default": 0,
+      "steps": [
+        -48,
+        -44,
+        -40,
+        -36,
+        -32,
+        -28,
+        -24,
+        -20,
+        -16,
+        -12,
+        -8,
+        -4,
+        0,
+        4,
+        8,
+        12,
+        16,
+        20,
+        24,
+        28,
+        32,
+        36,
+        40,
+        44,
+        48
+      ]
+    },
+    {
       "key": "gaugeCalGrid",
       "label": "Gauge border alignment grid",
       "type": "bool",

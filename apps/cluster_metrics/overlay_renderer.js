@@ -834,6 +834,10 @@ function formatCornerRightMetric(t, units, mode, lang, tempThresh) {
         tag = '12V';
         valText = (typeof t.v12 === 'number' && isFinite(t.v12)) ? (t.v12.toFixed(1) + 'V') : '--';
         col = (typeof t.v12 === 'number' && t.v12 < 12.1) ? COL.amber : COL.white;
+    } else if (mode === 'cabin') {
+        tag = tr(lang, 'ov.tag.cabin', 'CAB');
+        valText = formatTemp(t.cabinTempC, units).text;
+        col = cabinHvacPalette(t.cabinHvacMode).val;
     } else {
         tag = tr(lang, 'ov.tag.iat', 'IAT');
         valText = formatTemp(t.iatC, units).text;
@@ -1999,29 +2003,27 @@ class OverlayRenderer {
             this._setVisible('hud_nav', false);
         }
 
-        // 3. MAP SLOT SIDE-BOTTOM OVERLAYS (0x100, contend: false — optional Map-Slot-Only mode)
+        // 3. MAP SLOT SIDE-BOTTOM OVERLAYS (0x100, contend: false — Map-Only mode with independent Left & Right customization)
         if (showMapOverlay) {
-            if (showBelowSpeed) {
-                const msRect = {
-                    x: clamp(MAP_SPEED_RECT.x + cx, 8, 32),
-                    y: clamp(MAP_SPEED_RECT.y + cy, 313, 335),
-                    w: MAP_SPEED_RECT.w,
-                    h: MAP_SPEED_RECT.h,
-                };
-                const lMapSpd = this._ensureOrLocal('map_speed', {
-                    target: 'map', klass: 'overlay', contend: false,
-                    x: msRect.x, y: msRect.y, w: msRect.w, h: msRect.h,
-                    visible: false, z: 20,
-                });
-                this._paintBelowSpeed(lMapSpd.cv, hero, heroCol, heroUnitCol, subText, subCol, subBolt, bsGearStr, gearDisplay === 'below_speed', 84, showBsLine1, showBsLine2);
-                this._uploadAndShow('map_speed');
-            } else {
-                this._setVisible('map_speed', false);
-            }
+            // map_speed (x=16) sits behind BMW's left speedometer bezel on 0x100; keep it hidden in map_only
+            // (users who want Efficiency + Power in Map-Only select 'eff_power' on the visible Left readout!)
+            this._setVisible('map_speed', false);
+
+            const mapLeftMode = s.mapLeftDisplay !== undefined ? s.mapLeftDisplay : cornerLeftMode;
+            const mapRightSetting = s.mapRightDisplay !== undefined ? s.mapRightDisplay : s.cornerRightDisplay;
+            const mapRightMode = resolveCornerRightMode(mapRightSetting, profile, t, hvSocGaugeEnabled);
+            const mapGearOn = s.mapRightGear !== undefined ? (s.mapRightGear !== false) : (gearDisplay === 'next_to_d');
+            const mapBrakeMode = s.mapRightBrake !== undefined ? s.mapRightBrake : brakeMode;
+            const mapShowBrake = mapBrakeMode !== 'off' && !isParked;
+
+            const mlx = s.mapLeftX !== undefined ? clamp(Number(s.mapLeftX) || 0, -48, 48) : cx;
+            const mly = s.mapLeftY !== undefined ? clamp(Number(s.mapLeftY) || 0, -48, 48) : cy;
+            const mrx = s.mapRightX !== undefined ? clamp(Number(s.mapRightX) || 0, -48, 48) : cx;
+            const mry = s.mapRightY !== undefined ? clamp(Number(s.mapRightY) || 0, -48, 48) : cy;
 
             const mlRect = {
-                x: clamp(MAP_LEFT_RECT.x + cx, 176, 204),
-                y: clamp(MAP_LEFT_RECT.y + cy, 368, 392),
+                x: clamp(MAP_LEFT_RECT.x + mlx, 138, 250),
+                y: clamp(MAP_LEFT_RECT.y + mly, 332, 412),
                 w: MAP_LEFT_RECT.w,
                 h: MAP_LEFT_RECT.h,
             };
@@ -2030,22 +2032,24 @@ class OverlayRenderer {
                 x: mlRect.x, y: mlRect.y, w: mlRect.w, h: mlRect.h,
                 visible: false, z: 20,
             });
-            if (cornerLeftMode !== 'off') {
-                this._paintMapLeft(lMapLeft.cv, t, units, cornerLeftMode, tempThresh, lang);
+            if (mapLeftMode !== 'off') {
+                this._paintMapLeft(lMapLeft.cv, t, units, mapLeftMode, tempThresh, lang, {
+                    hero, heroCol, heroUnitCol, subText, subCol, subBolt, profile,
+                });
                 this._uploadAndShow('map_left');
             } else {
                 this._setVisible('map_left', false);
             }
 
             const mrRect = {
-                x: clamp(MAP_RIGHT_RECT.x + cx, 664, 696),
-                y: clamp(MAP_RIGHT_RECT.y + cy, 362, 386),
+                x: clamp(MAP_RIGHT_RECT.x + mrx, 620, 748),
+                y: clamp(MAP_RIGHT_RECT.y + mry, 326, 406),
                 w: MAP_RIGHT_RECT.w,
                 h: MAP_RIGHT_RECT.h,
             };
             const alertMap = activeAlert;
-            const gearOnMapRight = gearDisplay === 'next_to_d' ? dGearText : '';
-            const showMapRight = Boolean(showBrakeRail || cornerRightMode !== 'off' || gearOnMapRight || alertMap);
+            const gearOnMapRight = mapGearOn ? dGearText : '';
+            const showMapRight = Boolean(mapShowBrake || mapRightMode !== 'off' || gearOnMapRight || alertMap);
             const lMapRight = this._ensureOrLocal('map_right', {
                 target: 'map', klass: 'overlay', contend: false,
                 x: mrRect.x, y: mrRect.y, w: mrRect.w, h: mrRect.h,
@@ -2053,8 +2057,8 @@ class OverlayRenderer {
             });
             if (showMapRight) {
                 this._paintMapRight(
-                    lMapRight.cv, gearOnMapRight, t, units, cornerRightMode,
-                    showBrakeRail, brakeMode === 'bar_num' && (brakeLit === 0 || !brakeHold),
+                    lMapRight.cv, gearOnMapRight, t, units, mapRightMode,
+                    mapShowBrake, mapBrakeMode === 'bar_num' && (brakeLit === 0 || !brakeHold),
                     fg, brakeLit, Boolean(t.absActive), alertMap, iceChargeKw, lang, tempThresh
                 );
                 this._uploadAndShow('map_right');
@@ -4223,11 +4227,54 @@ class OverlayRenderer {
         }
     }
 
-    _paintMapLeft(cv, t, units, mode, coldOrThresh, lang) {
+    _paintMapLeft(cv, t, units, mode, coldOrThresh, lang, effCtx) {
         cv.clear(COL.clear);
         const thresh = (coldOrThresh && typeof coldOrThresh === 'object')
             ? coldOrThresh
             : resolveTempThresholds({ coldOilC: coldOrThresh });
+
+        if (mode === 'eff_power' && effCtx && effCtx.hero) {
+            const h = effCtx.hero;
+            const uLen = String(h.unit || '').length;
+            const uSize = uLen >= 8 ? 11 : (uLen >= 6 ? 13 : 15);
+            let xOff = 4;
+            if (h.bolt) {
+                xOff += drawLightningBolt(cv, 4, 10, effCtx.heroCol || COL.cyan, 16) + 4;
+            }
+            const vW = drawTextOutline(cv, h.value, xOff, 28, 25, effCtx.heroCol || COL.white, { font: 'num', align: 'left' });
+            if (h.unit) {
+                drawTextOutline(cv, h.unit, xOff + vW + 5, 27, uSize, effCtx.heroUnitCol || COL.softBlue, { font: 'bold', align: 'left' });
+            }
+            const sub = effCtx.subText || '--';
+            const bPad = effCtx.subBolt ? (boltWidth(14) + 4) : 0;
+            const sFit = fitTextLine(cv, sub, cv.w - 8 - bPad, [18, 16, 14, 13], 'bold');
+            if (effCtx.subBolt) {
+                drawLightningBolt(cv, 4, 46, effCtx.subCol || COL.cyan, 14);
+                drawTextOutline(cv, sFit.text, 4 + bPad, 59, sFit.size, effCtx.subCol || COL.softBlue, { font: 'bold', align: 'left' });
+            } else {
+                drawTextOutline(cv, sFit.text, 4, 59, sFit.size, effCtx.subCol || COL.softBlue, { font: 'bold', align: 'left' });
+            }
+            return;
+        }
+
+        if (mode === 'hv_temp') {
+            const hasSoc = typeof t.soc === 'number' && isFinite(t.soc);
+            const socPct = hasSoc ? clamp(Math.round(t.soc), 0, 100) : null;
+            const colSoc = socPct !== null ? (socPct <= 10 ? COL.red : (socPct <= 20 ? COL.amber : COL.white)) : COL.dim;
+            drawTextOutline(cv, tr(lang, 'ov.soc', 'SOC'), 4, 27, 18, COL.tagBlue, { font: 'bold', align: 'left' });
+            drawTextOutline(cv, socPct !== null ? (socPct + '%') : '--%', 54, 28, 24, colSoc, { font: 'num', align: 'left' });
+
+            const hasBatt = typeof t.battTempC === 'number' && isFinite(t.battTempC);
+            const tmpVal = hasBatt ? formatTemp(t.battTempC, units) : formatTemp(t.oilTempC, units);
+            const tmpTag = hasBatt ? tr(lang, 'ov.tag.batt', 'BAT') : tr(lang, 'ov.tag.oil', 'OIL');
+            const colTmp = hasBatt
+                ? (t.battTempC < 18 ? COL.icyBlue : (t.battTempC >= 40 ? COL.red : (t.battTempC > 32 ? COL.amber : COL.white)))
+                : (typeof t.oilTempC === 'number' && t.oilTempC >= thresh.oilWarnC ? COL.amber : COL.white);
+            drawTextOutline(cv, tmpTag, 4, 58, 18, COL.tagBlue, { font: 'bold', align: 'left' });
+            drawTextOutline(cv, tmpVal.text, 54, 59, 24, colTmp, { font: 'bold', align: 'left' });
+            return;
+        }
+
         const oil = formatTemp(t.oilTempC, units);
         const isColdOil = typeof t.oilTempC === 'number' && t.oilTempC < thresh.coldOilC;
         const isCritOil = typeof t.oilTempC === 'number' && t.oilTempC >= thresh.oilWarnC + 14;

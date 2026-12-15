@@ -236,7 +236,19 @@
     "jpeg-js 0.4.4 (BSD-3-Clause)": "jpeg-js 0.4.4 (BSD-3-Clause)",
     "Album artwork JPEG decoder · Copyright (c) 2014 Eugene Ware": "Decodificador JPEG de carátulas · Copyright (c) 2014 Eugene Ware",
     "Noto Sans & Noto Sans CJK (SIL OFL 1.1)": "Noto Sans y Noto Sans CJK (SIL OFL 1.1)",
-    "Bundled Latin & CJK font packs · Google": "Fuentes latinas y CJK incluidas · Google"
+    "Bundled Latin & CJK font packs · Google": "Fuentes latinas y CJK incluidas · Google",
+    "Map left readout": "Lectura izquierda del mapa",
+    "Map right readout": "Lectura derecha del mapa",
+    "Efficiency + Power": "Eficiencia + Potencia",
+    "HV Battery % + Temp": "Batería HV % + Temp.",
+    "HV battery %": "Batería HV %",
+    "Show current gear (D1-D8)": "Mostrar marcha actual (D1-D8)",
+    "Map friction brake bar": "Barra de freno hidráulico",
+    "Bar + Force": "Barra + Fuerza",
+    "Map left horizontal offset": "Desplazamiento horizontal izquierdo",
+    "Map left vertical offset": "Desplazamiento vertical izquierdo",
+    "Map right horizontal offset": "Desplazamiento horizontal derecho",
+    "Map right vertical offset": "Desplazamiento vertical derecho"
   },
   "runtime": {
     "langName.en": "Inglés",
@@ -692,6 +704,7 @@
     "cid.wsub.health": "Neumáticos, temperaturas y batería 12V",
     "cid.home.clFullSub": "{0} widgets derechos ({1}) · Marcha, cabina y esquinas",
     "cid.home.clMapSub": "Lecturas centrales activas · Widgets BC de BMW conservados",
+    "cid.home.clMapCustSub": "Izq.: {0} · Der.: {1} · Widgets derechos de BMW conservados",
     "cid.home.clOffSub": "Superposiciones desactivadas · Cuadro BMW original",
     "cid.home.hudOffSub": "Superposiciones desactivadas · HUD BMW original",
     "cid.home.alOnSub": "{0} de 5 monitores activos · Aceite {1} · Cambio {2}",
@@ -745,6 +758,15 @@
     "cid.sev.crit": "Crítica",
     "cid.sev.warn": "Aviso",
     "cid.unit.metric": "Métrico",
-    "cid.drawer.select": "SELECCIONAR OPCIÓN"
+    "cid.drawer.select": "SELECCIONAR OPCIÓN",
+    "cid.hdr.mapLeft": "Lado izquierdo del mapa",
+    "cid.hdr.mapRight": "Lado derecho del mapa",
+    "cid.map.leftX": "Desplazamiento horizontal izquierdo",
+    "cid.map.leftY": "Desplazamiento vertical izquierdo",
+    "cid.map.rightX": "Desplazamiento horizontal derecho",
+    "cid.map.rightY": "Desplazamiento vertical derecho",
+    "cid.act.resetMapPos": "Restablecer posiciones",
+    "cid.toast.mapReset": "Posiciones del mapa restablecidas a 0 px",
+    "ov.tag.cabin": "CAB"
   }
 }
