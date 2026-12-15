@@ -7425,6 +7425,101 @@ function inBox(x, y, box) {
         assert.strictEqual(r.layers.gear_d.rect.x, 1461, 'gear_d must stay strictly >= 1461 clear of GEAR_WIN');
     });
 
+    /* 64. BC widget cycling from empty 'off' page to Media uploads pixels BEFORE visible=true (zero stale-page flash) */
+    await test('BC cycling from empty off page to Media uploads fresh pixels before setting visible=true (including under backpressure)', () => {
+        const ops = [];
+        const mockSock = new EventEmitter();
+        let nextId = 1;
+        const fakeLayers = new Map();
+        const fakeCr = {
+            ready: true,
+            targets: 'panel hud',
+            sock: mockSock,
+            layers: fakeLayers,
+            blocked: false,
+            image(opts) {
+                const ref = nextId++;
+                fakeLayers.set(ref, { whole: false, dirty: [], opts: Object.assign({}, opts) });
+                ops.push({ op: 'image', ref, visible: opts.visible });
+                return ref;
+            },
+            set(ref, patch) {
+                ops.push({ op: 'set', ref, patch: Object.assign({}, patch) });
+            },
+            pixels(ref, rects) {
+                const l = fakeLayers.get(ref);
+                if (this.blocked && l) {
+                    l.whole = true;
+                } else if (l) {
+                    l.whole = false;
+                    l.dirty = [];
+                }
+                ops.push({ op: 'pixels', ref, whole: !rects, blocked: this.blocked });
+            },
+            close() {},
+        };
+
+        const r = new OverlayRenderer({ allowPanel: true });
+        r.cr = fakeCr;
+        const baseSettings = {
+            enabled: true,
+            displayTarget: 'cluster',
+            widgetOrder: 'media,efficiency,performance,health',
+            widgetMedia: true,
+            widgetEfficiency: true,
+            widgetPerformance: true,
+            widgetHealth: true,
+        };
+        const mkModel = (bcStep) => ({
+            units: unitsMod.US_PRESET,
+            profile: { vehicleType: 'phev', engineOn: false, mode: 'ev_drive', isEv: true, isCold: false, coldCeilingRpm: null, alert: null },
+            efficiency: { evKmPerKwh: 5.8, fuelLPer100km: null, isDfco: false },
+            telemetry: {
+                speedKmh: 60, rpm: 0, hvKw: 10, soc: 70, soc12: 88, v12: 14.2,
+                cabinTempC: 22, oilTempC: 60, coolantTempC: 75, stage: 'D', program: 'D', gear: 4,
+                media: { active: true, playing: true, title: 'Midnight City', artist: 'M83', coverRev: 1, elapsedSec: 30, totalSec: 200, remainSec: 170, frac: 0.15, bcStep },
+            },
+        });
+
+        // 1. Start on health (step 3)
+        r.render(mkModel(3), baseSettings, 1000);
+        assert.strictEqual(r.lastSummary.rightWidgetPage, 'health');
+        const rwRef = r.layers.right_widget.ref;
+        assert.strictEqual(r.layers.right_widget.visible, true);
+
+        // 2. Cycle to empty 'off' page (step 4) -> right_widget hidden
+        r.render(mkModel(4), baseSettings, 1500);
+        assert.strictEqual(r.lastSummary.rightWidgetPage, 'off');
+        assert.strictEqual(r.layers.right_widget.visible, false);
+
+        // 3. Cycle from empty 'off' page to first 'media' page (step 5) -> pixels MUST upload BEFORE visible=true!
+        ops.length = 0;
+        r.render(mkModel(5), baseSettings, 2000);
+        assert.strictEqual(r.lastSummary.rightWidgetPage, 'media');
+        const rwOps = ops.filter((e) => e.ref === rwRef);
+        const pxIdx = rwOps.findIndex((e) => e.op === 'pixels');
+        const visIdx = rwOps.findIndex((e) => e.op === 'set' && e.patch.visible === true);
+        assert(pxIdx >= 0 && visIdx >= 0, 'right_widget must upload pixels and become visible on off->media');
+        assert(pxIdx < visIdx, 'pixels must be written strictly BEFORE set(visible:true) to prevent stale-page flash, got ' + JSON.stringify(rwOps));
+
+        // 4. Repeat health -> off -> media under socket backpressure: visible=true must wait until drain flushes Media frame
+        r.render(mkModel(8), baseSettings, 2500); // health (GPU now holds health)
+        assert.strictEqual(r.lastSummary.rightWidgetPage, 'health');
+        r.render(mkModel(9), baseSettings, 3000); // off
+        assert.strictEqual(r.lastSummary.rightWidgetPage, 'off');
+        assert.strictEqual(r.layers.right_widget.visible, false);
+        ops.length = 0;
+        fakeCr.blocked = true;
+        r.render(mkModel(10), baseSettings, 3500); // media while blocked -> pixels queued, stay hidden!
+        assert.strictEqual(r.lastSummary.rightWidgetPage, 'media');
+        assert.strictEqual(r.layers.right_widget.visible, false, 'right_widget must stay hidden while Media pixels are still queued on blocked socket');
+        // Simulate ClusterRender drain flushing queued frame then firing drain
+        fakeCr.blocked = false;
+        fakeLayers.get(rwRef).whole = false;
+        mockSock.emit('drain');
+        assert.strictEqual(r.layers.right_widget.visible, true, 'right_widget must become visible immediately after drain flushes Media frame');
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {
