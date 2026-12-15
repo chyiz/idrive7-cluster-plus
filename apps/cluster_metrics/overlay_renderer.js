@@ -1406,7 +1406,7 @@ class OverlayRenderer {
             subCol = COL.softBlue;
         } else {
             hero = profile.isEv
-                ? formatEvEff(eff.evKmPerKwh, units)
+                ? formatEvEff(eff.evKmPerKwh, units, eff.isEvRegen)
                 : formatFuelEff(eff.fuelLPer100km, eff.isDfco, units);
             heroCol = profile.mode === 'ev_regen' ? COL.cyan : COL.white;
             heroUnitCol = profile.isEv ? COL.softBlue : COL.white;
@@ -2705,12 +2705,13 @@ class OverlayRenderer {
         let instNum = null;
         let instText = '---';
         if (isEv) {
-            const ef = formatEvEff(eff && eff.evKmPerKwh, units);
+            const evZeroDraw = Boolean((eff && eff.isEvRegen) || isRegen || (eff && eff.evKmPerKwh >= 500));
+            const ef = formatEvEff(eff && eff.evKmPerKwh, units, Boolean(eff && eff.isEvRegen));
             instText = ef.value;
             if (eff && typeof eff.evKmPerKwh === 'number' && isFinite(eff.evKmPerKwh) && eff.evKmPerKwh > 0) {
-                if (evMode === 'kwh_100km') instNum = isRegen ? 0 : (100 / eff.evKmPerKwh);
-                else if (evMode === 'wh_mi') instNum = isRegen ? 0 : (1000 / (eff.evKmPerKwh * 0.6213711922));
-                else instNum = eff.evKmPerKwh * 0.6213711922;
+                if (evMode === 'kwh_100km') instNum = evZeroDraw ? 0 : (100 / eff.evKmPerKwh);
+                else if (evMode === 'wh_mi') instNum = evZeroDraw ? 0 : (1000 / (eff.evKmPerKwh * 0.6213711922));
+                else instNum = evZeroDraw ? scale.max : (eff.evKmPerKwh * 0.6213711922);
             }
         } else {
             const ff = formatFuelEff(eff && eff.fuelLPer100km, isDfco, units);

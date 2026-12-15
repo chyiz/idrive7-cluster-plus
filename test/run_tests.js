@@ -7546,6 +7546,52 @@ function inBox(x, y, box) {
         assert.strictEqual(r.layers.right_widget.visible, true, 'right_widget must become visible immediately after drain flushes Media frame');
     });
 
+    /* 65. Max regen & light cruise EV efficiency hit full per-unit BMW scales (20.0 mi/kWh, 0.0 kWh/100km, 0 Wh/mi) */
+    await test('EV efficiency hits full per-unit BMW max/min ranges during regen, light cruise & heavy accel', () => {
+        const eff = new EfficiencyTracker();
+        // 1. Max regen while moving: mi/kWh hits 20.0 (not 11.8!), kWh/100km hits 0.0, Wh/mi hits 0
+        const regen = eff.update({ speedKmh: 72, rpm: 0, engineOn: false, hvKw: -28.0 }, 200000);
+        assert.strictEqual(regen.isEvRegen, true, 'negative hvKw while moving must flag isEvRegen');
+        assert.strictEqual(unitsMod.formatEvEff(regen.evKmPerKwh, { evEffUnit: 'mi_kwh' }, regen.isEvRegen).value, '20.0',
+            'max regen in mi/kWh must reach stock 20.0 (never capped at 11.8)');
+        assert.strictEqual(unitsMod.formatEvEff(regen.evKmPerKwh, { evEffUnit: 'kwh_100km' }, regen.isEvRegen).value, '0.0',
+            'max regen in kWh/100km must drop to 0.0');
+        assert.strictEqual(unitsMod.formatEvEff(regen.evKmPerKwh, { evEffUnit: 'wh_mi' }, regen.isEvRegen).value, '0',
+            'max regen in Wh/mi must drop to 0');
+        assert.strictEqual(unitsMod.formatEvEff(regen.evKmPerKwh, { evEffUnit: 'km_kwh' }, regen.isEvRegen).value, '30.0',
+            'max regen in km/kWh must reach 30.0');
+
+        // 2. Light highway cruise (100 km/h @ 4.0 kW = 25 km/kWh = 15.5 mi/kWh = 4.0 kWh/100km = 64 Wh/mi)
+        const light = eff.update({ speedKmh: 100, rpm: 0, engineOn: false, hvKw: 4.0 }, 201000);
+        assert.strictEqual(light.isEvRegen, false);
+        assert.strictEqual(unitsMod.formatEvEff(light.evKmPerKwh, { evEffUnit: 'mi_kwh' }, light.isEvRegen).value, '15.5');
+        assert.strictEqual(unitsMod.formatEvEff(light.evKmPerKwh, { evEffUnit: 'kwh_100km' }, light.isEvRegen).value, '4.0');
+        assert.strictEqual(unitsMod.formatEvEff(light.evKmPerKwh, { evEffUnit: 'wh_mi' }, light.isEvRegen).value, '64');
+
+        // 3. Very gentle downhill (100 km/h @ 2.0 kW = 50 km/kWh -> 20.0 mi/kWh cap, 2.0 kWh/100km, 32 Wh/mi)
+        const gentle = eff.update({ speedKmh: 100, rpm: 0, engineOn: false, hvKw: 2.0 }, 202000);
+        assert.strictEqual(unitsMod.formatEvEff(gentle.evKmPerKwh, { evEffUnit: 'mi_kwh' }, gentle.isEvRegen).value, '20.0');
+        assert.strictEqual(unitsMod.formatEvEff(gentle.evKmPerKwh, { evEffUnit: 'kwh_100km' }, gentle.isEvRegen).value, '2.0');
+        assert.strictEqual(unitsMod.formatEvEff(gentle.evKmPerKwh, { evEffUnit: 'wh_mi' }, gentle.isEvRegen).value, '32');
+
+        // 4. Heavy low-speed acceleration hits lower mi/kWh and upper kWh/100km & Wh/mi bounds cleanly
+        const hard = eff.update({ speedKmh: 8, rpm: 0, engineOn: false, hvKw: 50.0 }, 203000);
+        assert.strictEqual(unitsMod.formatEvEff(hard.evKmPerKwh, { evEffUnit: 'mi_kwh' }, hard.isEvRegen).value, '0.1');
+        assert.strictEqual(unitsMod.formatEvEff(hard.evKmPerKwh, { evEffUnit: 'kwh_100km' }, hard.isEvRegen).value, '99.9');
+        assert.strictEqual(unitsMod.formatEvEff(hard.evKmPerKwh, { evEffUnit: 'wh_mi' }, hard.isEvRegen).value, '1999');
+
+        // 5. OverlayRenderer hero readout & Efficiency widget both show 20.0 mi/kWh during max regen
+        const r = new OverlayRenderer({ allowPanel: true });
+        r.render({
+            units: unitsMod.US_PRESET,
+            profile: { vehicleType: 'phev', engineOn: false, mode: 'ev_regen', isEv: true, isCold: false, coldCeilingRpm: null, alert: null },
+            efficiency: regen,
+            telemetry: { speedKmh: 72, rpm: 0, hvKw: -28.0, soc: 70, soc12: 88, stage: 'D', program: 'D', gear: 4 },
+        }, { enabled: true, widgetEfficiency: true, widgetMedia: false }, 204000);
+        assert.strictEqual(r.lastSummary.hero.value, '20.0');
+        assert.strictEqual(r.lastSummary.hero.unit, 'mi/kWh');
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {

@@ -120,9 +120,17 @@ class EfficiencyTracker {
         }
 
         // 1) Raw instantaneous EV efficiency (returns null when stopped so UI displays '--- mi/kWh')
+        // Keep physical km/kWh unclamped up to 999 so unit formatters apply each unit's own BMW scale
+        // (e.g. 0.1..20.0 mi/kWh, 0.0..99.9 kWh/100km, 0..1999 Wh/mi) instead of capping mi/kWh at 11.8!
         let evInstKmPerKwh = null;
+        let isEvRegen = false;
         if (!engineOn && hvKw !== null && speedKmh > 1.5) {
-            evInstKmPerKwh = hvKw > 0.1 ? clamp(speedKmh / hvKw, 0.8, 19.0) : 19.0;
+            if (hvKw <= 0.1) {
+                isEvRegen = true;
+                evInstKmPerKwh = 999.0;
+            } else {
+                evInstKmPerKwh = clamp(speedKmh / hvKw, 0.2, 999.0);
+            }
         }
         const evKmPerKwh = evInstKmPerKwh;
 
@@ -142,6 +150,7 @@ class EfficiencyTracker {
         return {
             evKmPerKwh,
             evInstKmPerKwh,
+            isEvRegen,
             fuelLPer100km,
             fuelInstLPer100km,
             lPerHour,
