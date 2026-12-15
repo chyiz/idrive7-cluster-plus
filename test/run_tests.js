@@ -7627,40 +7627,74 @@ function inBox(x, y, box) {
         assert.strictEqual(r.lastSummary.hero.unit, 'mi/kWh');
     });
 
-    /* 66. Media widget placeholder cover art uses neutral graphite/silver palette (no blue cast) */
-    await test('Media widget placeholder cover art renders neutral graphite/silver tones without blue cast', () => {
+    /* 66. Stock BMW 6x6 equalizer default cover art, drive-mode accent & crisp unblurred album backdrop */
+    await test('Stock BMW 6x6 equalizer default cover art, drive-mode accent & crisp unblurred album backdrop', () => {
         const { OverlayRenderer: PlaceRenderer, RIGHT_WIDGET_BASE: PL_BASE } = require(path.join(APP_DIR, 'overlay_renderer'));
+        const { buildStockDefaultCover, buildStockBackdrop } = require(path.join(APP_DIR, 'image_decode'));
         const { Canvas: PLCanvas } = require(path.join(APP_DIR, 'lib', 'canvas'));
         const pr = new PlaceRenderer({ log: () => {} });
         const checkNeutralPlaceholder = (media, label) => {
             const cv = new PLCanvas(PL_BASE.w, PL_BASE.h);
-            pr._paintRightMedia(cv, media, null, 1244, 88, { lang: 'en', showAlbum: false });
+            pr._paintRightMedia(cv, media, null, 1244, 88, { lang: 'en', showAlbum: false, driveMode: 'comfort' });
             let bluePx = 0;
             let neutralTilePx = 0;
-            let neutralNotePx = 0;
-            // Inspect placeholder tile + surrounding radial glow (x=70..370, y=30..310)
+            let eqLitPx = 0;
+            // Inspect placeholder tile + surrounding wing area (x=70..370, y=30..310)
             for (let y = 30; y <= 310; y++) {
                 for (let x = 70; x <= 370; x++) {
                     const o = (y * cv.w + x) * 4;
                     const rr = cv.d[o], gg = cv.d[o + 1], bb = cv.d[o + 2], aa = cv.d[o + 3];
                     if (aa < 8) continue;
-                    // Reject any saturated blue/cyan pixels (b - r > 22)
                     if ((bb - rr) > 22) bluePx++;
                     if (x >= 134 && x <= 306 && y >= 100 && y <= 272 && aa > 200) {
-                        if (rr >= 20 && rr <= 42 && Math.abs(bb - rr) <= 12) neutralTilePx++;
-                        if (rr >= 135 && gg >= 140 && bb >= 145 && Math.abs(bb - rr) <= 20) neutralNotePx++;
+                        if (rr >= 20 && rr <= 44 && Math.abs(bb - rr) <= 12) neutralTilePx++;
+                        if (rr >= 110 && gg >= 115 && bb >= 120 && Math.abs(bb - rr) <= 22) eqLitPx++;
                     }
                 }
             }
-            assert.strictEqual(bluePx, 0, label + ': placeholder cover art must have zero blue-tinted pixels (got ' + bluePx + ')');
+            assert.strictEqual(bluePx, 0, label + ': comfort placeholder cover art must have zero blue-tinted pixels (got ' + bluePx + ')');
             assert(neutralTilePx >= 15000, label + ': placeholder tile must render dark neutral graphite fill (got ' + neutralTilePx + ')');
-            assert(neutralNotePx >= 1200, label + ': placeholder music note must render crisp neutral silver glyph (got ' + neutralNotePx + ')');
+            assert(eqLitPx >= 1400, label + ': placeholder 6x6 equalizer must render crisp neutral silver bars (got ' + eqLitPx + ')');
         };
         checkNeutralPlaceholder({
             active: true, playing: true, source: 'Bluetooth', title: 'Track Without Art', artist: 'Artist',
             elapsedSec: 30, totalSec: 180, remainSec: 150, frac: 0.167, cover: null,
         }, 'active-no-cover');
         checkNeutralPlaceholder(null, 'standby-no-media');
+
+        // Verify 6x6 equalizer grid centering & drive-mode accents (eco cyan, sport red)
+        const defEco = buildStockDefaultCover('eco', true);
+        const defSport = buildStockDefaultCover('sport', true);
+        assert.strictEqual(defEco.w, 176);
+        assert.strictEqual(defEco.h, 176);
+        assert(defEco.bg && defEco.bgW === 256, 'default cover must also generate matching equalizer wing backdrop');
+        // Hero column 1 at cell (1,1) -> x = 24 + 22 = 46..64, y = 46..64
+        const ecoOff = (54 * 176 + 54) * 4;
+        assert(defEco.d[ecoOff + 2] > defEco.d[ecoOff] + 80, 'eco default cover hero column must be BMW cyan');
+        const sportOff = (54 * 176 + 54) * 4;
+        assert(defSport.d[sportOff] > defSport.d[sportOff + 2] + 80, 'sport default cover hero column must be BMW red');
+        // Equal 24px outer margins around centered 128x128 grid (pixels at x=10 & x=165 must be background graphite)
+        const leftMarginOff = (88 * 176 + 10) * 4;
+        const rightMarginOff = (88 * 176 + 165) * 4;
+        assert(defEco.d[leftMarginOff] < 45 && defEco.d[rightMarginOff] < 45, 'equalizer grid must have symmetric outer margins');
+
+        // Verify crisp unblurred backdrop preserves sharp vertical luminance step (no 3x3 blur smear)
+        const stepW = 256;
+        const stepBg = Buffer.alloc(stepW * stepW * 3);
+        const stepD = Buffer.alloc(176 * 176 * 4, 255);
+        for (let y = 0; y < stepW; y++) {
+            for (let x = 0; x < stepW; x++) {
+                const v = x < 128 ? 20 : 240;
+                const o = (y * stepW + x) * 3;
+                stepBg[o] = v; stepBg[o + 1] = v; stepBg[o + 2] = v;
+            }
+        }
+        const sharpCover = { w: 176, h: 176, d: stepD, bg: stepBg, bgW: stepW, bgH: stepW };
+        const bd = buildStockBackdrop(sharpCover, PL_BASE.w, PL_BASE.h, { ox: 1244, oy: 88, noVignette: true });
+        // Boundary sits at world x=1552 -> local x = 1552 - 1244 = 308, local y = 240 (world y=328, cleanly inside wing)
+        const lOff = (240 * PL_BASE.w + 305) * 4;
+        const rOff = (240 * PL_BASE.w + 311) * 4;
+        assert(bd[rOff] - bd[lOff] >= 120, 'crisp unblurred backdrop must preserve sharp edge transition within 6px (got ' + (bd[rOff] - bd[lOff]) + ')');
     });
 
     /* 67. Per-display modes (clusterSlotMode='off', hudMode='off'), alertsEnabled master switch & strict zero-demand gating */

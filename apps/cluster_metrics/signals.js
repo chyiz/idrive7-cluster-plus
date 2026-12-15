@@ -253,9 +253,9 @@ function driveModeOf(raw) {
     }
     if (typeof v !== 'string') return null;
     const u = v.trim().toUpperCase();
-    if (u.indexOf('SPORT') === 0) return 'sport';
-    if (u.indexOf('ECO') === 0) return 'eco';
-    if (u.indexOf('COMFORT') === 0 || u.indexOf('ADAPTIVE') === 0) return 'comfort';
+    if (u.indexOf('SPORT') >= 0 || u === 'BOOST') return 'sport';
+    if (u.indexOf('ECO') >= 0 || u.indexOf('ELECTRIC') >= 0) return 'eco';
+    if (u.indexOf('COMFORT') >= 0 || u.indexOf('ADAPTIVE') >= 0 || u.indexOf('HYBRID') >= 0 || u.indexOf('BATTERYCONTROL') >= 0) return 'comfort';
     return null;
 }
 

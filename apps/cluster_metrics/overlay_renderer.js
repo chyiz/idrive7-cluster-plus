@@ -41,6 +41,7 @@ const {
 } = require('./hud_nav_renderer');
 const {
     buildStockBackdrop,
+    buildStockDefaultCover,
     getWingGeometry,
     paintWingMaskPreview,
 } = require('./image_decode');
@@ -1692,12 +1693,15 @@ class OverlayRenderer {
                     const titleInfo = (media && media.active && media.title)
                         ? paginateTitle(lRw.cv, media.title, hasAlbumLine ? 390 : 392, titleSizes, titleSizes[titleSizes.length - 1], tElapsed)
                         : null;
-                    const rwKey = 'M|' + lang + '|' + rwRect.x + ',' + rwRect.y + '|wg' + wg.rev + '|a' + (hasAlbumLine ? 1 : 0) + '|' + (media
+                    const hasRealCover = Boolean(media && media.active && media.cover && media.cover.d);
+                    const dmMedia = (t && t.driveMode) || 'comfort';
+                    const rwKey = 'M|' + lang + '|' + rwRect.x + ',' + rwRect.y + '|wg' + wg.rev + '|a' + (hasAlbumLine ? 1 : 0) +
+                        (hasRealCover ? '' : ('|dm' + dmMedia)) + '|' + (media
                         ? [media.active ? 1 : 0, media.playing ? 1 : 0, media.title, media.artist, hasAlbumLine ? (media.album || '') : '',
                             media.coverRev, titleInfo ? titleInfo.page : 0, remKey, totKey].join('|')
                         : 'none');
                     if (rwKey !== this.lastRightWidgetKey || !lRw.prevBuf) {
-                        this._paintRightMedia(lRw.cv, media, titleInfo, rwRect.x, rwRect.y, { showAlbum: hasAlbumLine, lang });
+                        this._paintRightMedia(lRw.cv, media, titleInfo, rwRect.x, rwRect.y, { showAlbum: hasAlbumLine, lang, driveMode: dmMedia });
                         this.lastRightWidgetKey = rwKey;
                     }
                 } else if (rightWidgetPage === 'consumption' || rightWidgetPage === 'efficiency') {
@@ -2602,16 +2606,19 @@ class OverlayRenderer {
             }
             blitCoverArt(cv, coverX, coverY, cover, 4, coverSide);
         } else {
-            paintRadialGlow(cv, fgCx, coverY + Math.round(coverSide / 2), showAlbum ? 128 : 138, COL.tileGlow, hasMedia ? 26 : 18);
-            cv.roundRect(coverX, coverY, coverSide, coverSide, 4, COL.tileBg);
-            cv.strokeRoundRect(coverX, coverY, coverSide, coverSide, 4, 2, COL.tileRim);
-            const k = coverSide / COVER_SIDE;
-            const noteCol = hasMedia ? COL.tileNote : COL.tileNoteIdle;
-            cv.roundRect(Math.round(fgCx - 29 * k), Math.round(coverY + 98 * k), Math.round(26 * k), Math.round(22 * k), Math.round(11 * k), noteCol);
-            cv.roundRect(Math.round(fgCx + 7 * k), Math.round(coverY + 90 * k), Math.round(26 * k), Math.round(22 * k), Math.round(11 * k), noteCol);
-            cv.fillRect(Math.round(fgCx - 8 * k), Math.round(coverY + 52 * k), Math.max(4, Math.round(5 * k)), Math.round(56 * k), noteCol);
-            cv.fillRect(Math.round(fgCx + 28 * k), Math.round(coverY + 46 * k), Math.max(4, Math.round(5 * k)), Math.round(54 * k), noteCol);
-            cv.fillRect(Math.round(fgCx - 8 * k), Math.round(coverY + 46 * k), Math.round(41 * k), Math.max(6, Math.round(8 * k)), noteCol);
+            const defCover = buildStockDefaultCover(o.driveMode, hasMedia);
+            const bgBuf = buildStockBackdrop(defCover, cv.w, cv.h, {
+                ox: typeof ox === 'number' ? ox : 1244,
+                oy: typeof oy === 'number' ? oy : 88,
+                vx: fgCx,
+                vy: showAlbum ? 270 : 274,
+                peakAlpha: hasMedia ? 80 : 62,
+            });
+            if (bgBuf && bgBuf.length === cv.d.length) {
+                bgBuf.copy(cv.d);
+            }
+            blitCoverArt(cv, coverX, coverY, defCover, 2, coverSide);
+            cv.strokeRoundRect(coverX, coverY, coverSide, coverSide, 2, 1.5, [176, 186, 198, 128]);
         }
 
         if (!hasMedia) {
