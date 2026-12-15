@@ -121,9 +121,23 @@ function inBox(x, y, box) {
 
         const usOverride = unitsMod.resolveUnits({ unitSystem: 'us' }, metricDet);
         assert.strictEqual(usOverride.tempUnit, 'F');
+        assert.strictEqual(usOverride.carTempUnit, 'C', 'resolveUnits must preserve iDrive carTempUnit across overrides');
         assert.strictEqual(usOverride.fuelEffUnit, 'mpg_us');
         assert.strictEqual(usOverride.evEffUnit, 'mi_kwh');
         assert.strictEqual(usOverride.pressUnit, 'psi');
+
+        // BMW G30 SOME/IP IDL exact field & enum names (UnitBN2020.unitOfMeasurementMileage + __S__ tokens)
+        const g30IdlUs = unitsMod.decodeCarUnits(
+            { unitOfMeasurementTemperature: 'F', unitOfMeasurementConsumption: 'MPG__US', unitOfMeasurementConsumptionElectric: 'MI__S__KWH' },
+            { unitOfMeasurementMileage: 'MEILEN' }
+        );
+        assert.strictEqual(g30IdlUs.tempUnit, 'F');
+        assert.strictEqual(g30IdlUs.distUnit, 'mi');
+        assert.strictEqual(g30IdlUs.evEffUnit, 'mi_kwh');
+        assert.strictEqual(g30IdlUs.fuelEffUnit, 'mpg_us');
+        const metricOverrideOnUsCar = unitsMod.resolveUnits({ unitSystem: 'metric', tempUnit: 'C' }, g30IdlUs);
+        assert.strictEqual(metricOverrideOnUsCar.tempUnit, 'C');
+        assert.strictEqual(metricOverrideOnUsCar.carTempUnit, 'F', 'Metric override on US iDrive car must keep carTempUnit=F');
 
         assert.strictEqual(unitsMod.formatEvEff(6.11, unitsMod.US_PRESET).value, '3.8');
         assert.strictEqual(unitsMod.formatEvEff(6.11, unitsMod.METRIC_PRESET).value, '16.4');
@@ -6975,6 +6989,18 @@ function inBox(x, y, box) {
 
         r.render(mkModel('ice', unitsMod.US_PRESET, false), { enabled: true }, 1500);
         assert.strictEqual(r.layers.cabin_temp.rect.x, 1712, 'US ICE cabin_temp must sit at x=1712');
+
+        // 5. Cabin temp X follows iDrive's carTempUnit, NOT Cluster+'s overridden tempUnit!
+        assert.strictEqual(resolveCabinTempX({ vehicleType: 'phev', carTempUnit: 'F', tempUnit: 'C', mClusterSafe: false }), 1488,
+            'US iDrive (°F) PHEV with Cluster+ overridden to °C must keep cabin_temp at 1488');
+        assert.strictEqual(resolveCabinTempX({ vehicleType: 'phev', carTempUnit: 'C', tempUnit: 'F', mClusterSafe: false }), 1170,
+            'Metric iDrive (°C) PHEV with Cluster+ overridden to °F must keep cabin_temp at 1170 clear of +17.5°C');
+        const usCarOverriddenToC = unitsMod.resolveUnits({ unitSystem: 'metric', tempUnit: 'C' }, { tempUnit: 'F' });
+        r.render(mkModel('phev', usCarOverriddenToC, false), { enabled: true }, 1600);
+        assert.strictEqual(r.layers.cabin_temp.rect.x, 1488, 'US iDrive PHEV overridden to °C must render cabin_temp at x=1488');
+        const metricCarOverriddenToF = unitsMod.resolveUnits({ unitSystem: 'us', tempUnit: 'F' }, { tempUnit: 'C' });
+        r.render(mkModel('phev', metricCarOverriddenToF, false), { enabled: true }, 1700);
+        assert.strictEqual(r.layers.cabin_temp.rect.x, 1170, 'Metric iDrive PHEV overridden to °F must render cabin_temp at x=1170');
     });
 
     /* 56. Bottom-right cold-start clearance (all corner_right modes stay strictly in lower half py >= 33) */

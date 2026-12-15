@@ -4327,6 +4327,7 @@ class SignalHub {
             tpms: l.tpms || {},
             smeAnswered: this.uds.smeAnswered,
             ipcActive: ipcFresh,
+            carTempUnit: (this.detectedUnits() && this.detectedUnits().tempUnit) || null,
             displayLanguage: l.displayLanguage || null,
             carLocked: Boolean(l.carLocked),
             huOff: Boolean(l.huOff),

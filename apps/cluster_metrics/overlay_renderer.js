@@ -132,7 +132,10 @@ function resolveCabinTempX(opts) {
     const vt = o.vehicleType || 'phev';
     const isBev = vt === 'bev';
     const isPhev = vt === 'phev';
-    const isMetric = o.tempUnit === 'C';
+    // Stock KOMBI4 draws outside temperature (+17.5°C vs +57°F) using iDrive's native
+    // temperature unit, NEVER Cluster+'s unit override. Prefer carTempUnit whenever known.
+    const stockTempUnit = (o.carTempUnit === 'C' || o.carTempUnit === 'F') ? o.carTempUnit : o.tempUnit;
+    const isMetric = stockTempUnit === 'C';
     if (!isPhev && !isBev) return CABIN_TEMP_X_ICE;
     if (isBev || isMetric || o.mClusterSafe) return CABIN_TEMP_X_METRIC_PHEV;
     return CABIN_TEMP_BASE.x;
@@ -1549,6 +1552,7 @@ class OverlayRenderer {
             if (showCabinTemp) {
                 const defaultCabinX = resolveCabinTempX({
                     vehicleType: profile && profile.vehicleType,
+                    carTempUnit: (units && units.carTempUnit) || (t && t.carTempUnit) || null,
                     tempUnit: units && units.tempUnit,
                     mClusterSafe,
                 });
