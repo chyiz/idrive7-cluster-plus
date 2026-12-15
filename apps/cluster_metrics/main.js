@@ -456,7 +456,10 @@ mgu.run({
 
         let mainVisible = true;
         let cidMainShown = typeof ui.isVisible === 'function' ? Boolean(ui.isVisible('MAIN')) : false;
-        let cidMainFocused = typeof ui.hasFocus === 'function' ? Boolean(ui.hasFocus('MAIN')) : true;
+        let cidEmbedVisible = typeof ui.isVisible === 'function' ? Boolean(ui.isVisible('CID_EMBED')) : false;
+        let cidLayerVisible = typeof ui.isVisible === 'function' ? Boolean(ui.isVisible('CID_LAYER')) : false;
+        let cidHostFocused = true;
+        let cidMode = null; // null | 'embed' | 'layer'
         let clusterVisible = false;
         let widgetOrderVisible = false;
         let widgetOrderSelected = -1;
@@ -1411,6 +1414,23 @@ mgu.run({
                     syncBackdropCalUi();
                     tick(Date.now(), true);
                 },
+                hasEmbedHost: Boolean(ui.comp && ui.comp('CID_EMBED')),
+                onModeChange: (mode) => {
+                    cidMode = mode;
+                    const targetState = mode === 'embed' ? 'CID_EMBED'
+                        : (mode === 'layer' && ui.comp && ui.comp('CID_LAYER') ? 'CID_LAYER' : 'MAIN');
+                    if (typeof ui.setEntryState === 'function') {
+                        ui.setEntryState(targetState).catch(() => {});
+                    }
+                    const anySub = clusterVisible || widgetOrderVisible || backdropCalVisible ||
+                        hudVisible || alertsVisible || alertPreviewsVisible || systemVisible || creditsVisible || diagVisible;
+                    if (mode && cidMainShown && !anySub && targetState !== 'MAIN') {
+                        ui.open(targetState);
+                    } else if (!mode && (cidEmbedVisible || cidLayerVisible)) {
+                        ui.open('MAIN');
+                    }
+                    syncCidHostVisibility();
+                },
                 onDiagVisible: (on) => {
                     cidDiagVisible = Boolean(on);
                     syncDiagDemand();
@@ -1427,7 +1447,15 @@ mgu.run({
             if (!cidUi) return;
             const anySub = clusterVisible || widgetOrderVisible || backdropCalVisible ||
                 hudVisible || alertsVisible || alertPreviewsVisible || systemVisible || creditsVisible || diagVisible;
-            cidUi.setHostVisible(Boolean(cidMainShown && cidMainFocused && !anySub));
+            if (cidMode === 'embed') {
+                // Embed mode lives natively inside LT_State_A4A_WelcomeApp (BMW draws popups over it automatically)
+                cidUi.setHostVisible(Boolean(cidEmbedVisible && !anySub));
+            } else if (cidMode === 'layer') {
+                const hostOn = Boolean((cidLayerVisible || cidMainShown) && cidHostFocused && !anySub);
+                cidUi.setHostVisible(hostOn);
+            } else {
+                cidUi.setHostVisible(false);
+            }
         }
 
         if (cidUi) {
@@ -1666,19 +1694,36 @@ mgu.run({
 
         if (typeof ui.onFocus === 'function') {
             ui.onFocus((name, focused) => {
-                if (name === 'MAIN') {
-                    cidMainFocused = Boolean(focused);
+                if (name === 'CID_EMBED' || name === 'CID_LAYER' || name === 'MAIN') {
+                    cidHostFocused = Boolean(focused);
                     syncCidHostVisibility();
                 }
             });
         }
 
         ui.onVisible((name, shown) => {
-            if (name === 'MAIN') {
+            if (name === 'CID_EMBED') {
+                cidEmbedVisible = Boolean(shown);
+                if (shown) {
+                    cidHostFocused = true;
+                    tick(Date.now(), true);
+                }
+            } else if (name === 'CID_LAYER') {
+                cidLayerVisible = Boolean(shown);
+                if (shown) {
+                    cidHostFocused = true;
+                    tick(Date.now(), true);
+                }
+            } else if (name === 'MAIN') {
                 mainVisible = shown;
                 cidMainShown = Boolean(shown);
                 if (shown) {
-                    cidMainFocused = true;
+                    cidHostFocused = true;
+                    if (cidMode === 'embed' && ui.comp && ui.comp('CID_EMBED')) {
+                        ui.open('CID_EMBED');
+                    } else if (cidMode === 'layer' && ui.comp && ui.comp('CID_LAYER')) {
+                        ui.open('CID_LAYER');
+                    }
                     tick(Date.now(), true);
                 }
             } else if (name === 'SYSTEM') {

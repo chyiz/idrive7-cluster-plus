@@ -286,8 +286,11 @@ function headUnit(stageDir, opts) {
         },
         open: (stateName) => rhmi.openState(stateName),
         close: (stateName) => rhmi.closeState(stateName),
+        setEntryState: (stateName) => { hu.entryState = stateName; return Promise.resolve(); },
         isVisible: (stateName) => !!visible[stateName],
+        hasFocus: () => true,
         onVisible: (fn) => visHandlers.push(fn),
+        onFocus: () => {},
     };
 
     // Mock SOME/IP signals hub with hu.feed(iface, field, value)

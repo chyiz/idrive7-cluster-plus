@@ -887,6 +887,40 @@
           "Read-Only UDS & Aux Telemetry"
         ]
       ]
+    },
+    {
+      "name": "CID_EMBED",
+      "kind": "menu",
+      "widget": "LT_State_A4A_WelcomeApp",
+      "parent": false,
+      "title": "Cluster+",
+      "appendVersion": true,
+      "repoLink": false,
+      "items": [
+        [
+          "text",
+          "CID_EMBED_HOST",
+          "",
+          { "2": 0, "3": 0 }
+        ]
+      ]
+    },
+    {
+      "name": "CID_LAYER",
+      "kind": "menu",
+      "widget": "LT_State_Wide",
+      "parent": false,
+      "title": "Cluster+",
+      "appendVersion": true,
+      "repoLink": false,
+      "items": [
+        [
+          "text",
+          "CID_LAYER_HOST",
+          "",
+          { "2": 0, "3": 0 }
+        ]
+      ]
     }
   ],
   "settings": [

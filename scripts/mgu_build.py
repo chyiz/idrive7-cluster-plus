@@ -216,7 +216,9 @@ def build_ui(spec):
         ctype, widget, props = WIDGETS[kind]
         cid = nid()
         p = dict(props)
-        p.update(extra_props or {})
+        if extra_props:
+            for ek, ev in extra_props.items():
+                p[int(ek) if str(ek).isdigit() else ek] = ev
         x = ['            <component id="%d" type="%s"%s>' % (cid, ctype, (' widget="%s"' % widget) if widget else '')]
         for k, v in p.items():
             x.append('                <property id="%s" value="%s"/>' % (k, v))
@@ -312,7 +314,7 @@ def build_ui(spec):
         cid = nid()
         state_ids[scr['name']] = cid
         kind = scr.get('kind', 'list')
-        widget = 'LT_State_Laptimer' if kind == 'canvas' else 'LT_State_Wide' if kind in ('settings', 'menu') else 'LT_State_Regular_ContentHidden'
+        widget = scr.get('widget') or ('LT_State_Laptimer' if kind == 'canvas' else 'LT_State_Wide' if kind in ('settings', 'menu') else 'LT_State_Regular_ContentHidden')
         cont = {'type': 'state', 'name': scr['name'], 'components': {}}
         x = ['    <container id="%d" type="state" widget="%s">' % (cid, widget)]
         if main_id is not None and scr.get('parent', True):

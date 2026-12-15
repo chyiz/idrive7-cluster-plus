@@ -18,12 +18,13 @@ const {
     moveWidgetInOrder,
 } = require('./media_tracker');
 
-const W = 1836;
-const H = 640;
+const W = 1796;
+const H = 632;
 const PIXMAP_ID = 1;
 const RAIL_W = 316;
 const DRAWER_W = 680;
 const CREDITS_W = 980;
+const CLOSED_RESHOW_MS = 700;
 
 const ACCENTS = {
     comfort: { hex: '#c82828', rgb: [200, 40, 40], fill: [200, 40, 40, 40], fillStrong: [200, 40, 40, 62] },
@@ -158,10 +159,13 @@ class CidUi {
         this.actions = opts.actions || {};
         this.appVersion = (this.spec && this.spec.version) || opts.version || '0.0.0';
 
-        this.canvas = new Canvas(W, H);
+        this.w = opts.width || W;
+        this.h = opts.height || H;
+        this.mode = null;           // null | 'embed' | 'layer'
+        this.canvas = new Canvas(this.w, this.h);
         this.gpu = opts.gpu || new MguRenderClient('cluster_metrics', this.log, {
             socket: opts.socket,
-            mode: 'layer',
+            mode: null,
         });
 
         // Navigation & UI state
@@ -191,11 +195,13 @@ class CidUi {
         this.hostVisible = false;
         this.shown = false;
         this.closedByOutsideTouch = false;
+        this._closedReshowTimer = null;
         this.frontAllowed = true;
         this._dirty = true;
         this._pixmapReady = false;
         this._aliveTimer = null;
         this._refreshTimer = null;
+        this._lastTxMs = 0;
         this._started = false;
         this._lastDriveMode = 'comfort';
         this._lastLang = null;
@@ -210,59 +216,126 @@ class CidUi {
         return ACCENTS.comfort;
     }
 
+    _pickMode(info) {
+        if (!this.gpu || !this.gpu.ready || !this.gpu.native || !info) return null;
+        if (!info.pixmap || !(info.touch || info.controller)) return null;
+        const modes = Array.isArray(info.modes) ? info.modes : [];
+        const allowEmbed = this.actions.hasEmbedHost !== false;
+        if (allowEmbed && modes.indexOf('embed') >= 0 && info.embedBox && info.embedBox.w > 0 && info.embedBox.h > 0) {
+            return 'embed';
+        }
+        if (modes.length === 0 || modes.indexOf('layer') >= 0) {
+            return 'layer';
+        }
+        return null;
+    }
+
     _canUseGpu() {
-        const info = this.gpu && this.gpu.info;
-        return Boolean(
-            this.gpu && this.gpu.ready && this.gpu.native && info &&
-            info.pixmap && (info.touch || info.controller) &&
-            (!info.modes || info.modes.length === 0 || info.modes.indexOf('layer') >= 0)
-        );
+        return Boolean(this._pickMode(this.gpu && this.gpu.info));
+    }
+
+    _setMode(nextMode) {
+        if (nextMode === this.mode) return;
+        this.mode = nextMode;
+        if (this.actions.onModeChange) {
+            try { this.actions.onModeChange(nextMode); } catch (e) { /* ignore */ }
+        }
     }
 
     _bindGpuEvents() {
         const gpu = this.gpu;
         if (!gpu || !gpu.on) return;
         gpu.on('ready', (screen, info) => {
-            if (!this._canUseGpu()) {
+            const mode = this._pickMode(info);
+            if (!mode) {
                 if (this.log && this.log.info) this.log.info('cid_ui: mgu-render lacks pixmap/input caps; keeping RHMI fallback');
+                this._setMode(null);
                 return;
             }
-            const box = (info && info.appArea && info.appArea.w > 0 && info.appArea.h > 0)
-                ? info.appArea
-                : { x: 84, y: 80, w: Math.max(1, (screen.w || 1920) - 84), h: Math.max(1, (screen.h || 720) - 80) };
-            const scale = Math.min(box.w / W, box.h / H);
-            const ox = Math.round((box.w - W * scale) / 2);
-            const oy = Math.round((box.h - H * scale) / 2);
-            gpu.mode('layer');
-            gpu.place({ x: box.x, y: box.y, w: box.w, h: box.h, scale, ox, oy });
-            gpu.pixmap(PIXMAP_ID, W, H, 'rgbx', 'linear');
-            gpu.claim([{ x: 0, y: 0, w: W, h: H }]);
-            this._pixmapReady = true;
-            if (this.log && this.log.info) {
-                this.log.info('cid_ui: mgu-render/1 ready appArea=' + box.x + ',' + box.y + ' ' + box.w + 'x' + box.h +
-                    ' touch=' + (info.touch ? 1 : 0) + ' ccu=' + (info.controller ? 1 : 0));
+            const sw = (screen && screen.w) || 1920;
+            const sh = (screen && screen.h) || 720;
+            const maxSide = Math.max(512, (info && info.pixmapSide) || 2048);
+            let placeBox;
+            if (mode === 'embed') {
+                const eb = info.embedBox;
+                placeBox = { x: eb.x, y: eb.y, w: eb.w, h: eb.h };
+            } else {
+                const aa = (info && info.appArea && info.appArea.w > 0 && info.appArea.h > 0)
+                    ? info.appArea
+                    : { x: 108, y: 82, w: Math.max(1, sw - 108), h: Math.max(1, sh - 82) };
+                // Fill all the way to screen right/bottom edges in layer mode so no underlying RHMI scrollbar/edge peeks out
+                const fullW = Math.min(maxSide, Math.max(aa.w, sw - aa.x));
+                const fullH = Math.min(maxSide, Math.max(aa.h, sh - aa.y));
+                placeBox = { x: aa.x, y: aa.y, w: fullW, h: fullH };
             }
+            // Exact 1:1 native canvas size (scale=1, ox=0, oy=0) for zero letterboxing and crisp hairlines
+            let logicalW = placeBox.w;
+            let logicalH = placeBox.h;
+            let scale = 1;
+            if (logicalW > maxSide || logicalH > maxSide) {
+                const down = Math.min(maxSide / logicalW, maxSide / logicalH);
+                logicalW = Math.max(1, Math.round(logicalW * down));
+                logicalH = Math.max(1, Math.round(logicalH * down));
+                scale = placeBox.w / logicalW;
+            }
+            if (logicalW !== this.w || logicalH !== this.h) {
+                this.w = logicalW;
+                this.h = logicalH;
+                this.canvas = new Canvas(this.w, this.h);
+            }
+
+            gpu.mode(mode);
+            gpu.place({ x: placeBox.x, y: placeBox.y, w: placeBox.w, h: placeBox.h, scale, ox: 0, oy: 0 });
+            gpu.pixmap(PIXMAP_ID, this.w, this.h, 'rgbx', 'linear');
+            gpu.claim([{ x: 0, y: 0, w: this.w, h: this.h }]);
+            this._pixmapReady = true;
+
+            // Pre-render and upload the initial frame immediately so opening Cluster+ shows with zero flash
+            this._dirty = false;
+            this.renderToCanvas();
+            gpu.pixels(PIXMAP_ID, [{ x: 0, y: 0, w: this.w, h: this.h }], this.canvas.d);
+            gpu.frameImage(PIXMAP_ID, this.w, this.h);
+            this._lastTxMs = Date.now();
+
+            if (this.log && this.log.info) {
+                this.log.info('cid_ui: mgu-render/1 ready mode=' + mode + ' box=' + placeBox.x + ',' + placeBox.y +
+                    ' ' + placeBox.w + 'x' + placeBox.h + ' canvas=' + this.w + 'x' + this.h +
+                    ' scale=' + scale.toFixed(3) + ' touch=' + (info.touch ? 1 : 0) + ' ccu=' + (info.controller ? 1 : 0));
+            }
+            this._setMode(mode);
             this._syncVisibility();
         });
 
         gpu.on('state', (st) => {
             if (!st) return;
             this.frontAllowed = st.front !== false;
-            if (!this.frontAllowed && this.shown) {
-                this._hideNow();
-            } else if (this.frontAllowed && this.hostVisible && !this.closedByOutsideTouch) {
-                this._syncVisibility();
+            if (this.mode === 'layer') {
+                if (!this.frontAllowed && this.shown) {
+                    this._hideNow();
+                } else if (this.frontAllowed && this.hostVisible && !this.closedByOutsideTouch) {
+                    this._syncVisibility();
+                }
             }
         });
 
         gpu.on('closed', () => {
+            // Layer mode only: user touched outside claims (top bar / back column / edge).
+            // Briefly hide so genuine Back/Home presses close cleanly, then auto-reshow if host state is still open!
             this.closedByOutsideTouch = true;
             this._hideNow();
+            if (this._closedReshowTimer) clearTimeout(this._closedReshowTimer);
+            this._closedReshowTimer = setTimeout(() => {
+                this._closedReshowTimer = null;
+                this.closedByOutsideTouch = false;
+                this._syncVisibility();
+            }, CLOSED_RESHOW_MS);
+            if (this._closedReshowTimer.unref) this._closedReshowTimer.unref();
         });
 
         gpu.on('close', () => {
             this._pixmapReady = false;
             this._hideNow();
+            this._setMode(null);
         });
 
         gpu.on('touch', (phase, x, y) => {
@@ -286,10 +359,12 @@ class CidUi {
 
     stop() {
         this._hideNow();
+        if (this._closedReshowTimer) { clearTimeout(this._closedReshowTimer); this._closedReshowTimer = null; }
         if (this.toastTimer) { clearTimeout(this.toastTimer); this.toastTimer = null; }
         if (this.gpu && typeof this.gpu.close === 'function') {
             this.gpu.close();
         }
+        this._setMode(null);
         this._started = false;
     }
 
@@ -297,6 +372,7 @@ class CidUi {
         on = !!on;
         this.hostVisible = on;
         if (on) {
+            if (this._closedReshowTimer) { clearTimeout(this._closedReshowTimer); this._closedReshowTimer = null; }
             this.closedByOutsideTouch = false;
             this._syncVisibility();
         } else {
@@ -331,7 +407,8 @@ class CidUi {
     }
 
     _syncVisibility() {
-        if (!this.hostVisible || this.closedByOutsideTouch || !this.frontAllowed || !this._canUseGpu() || !this._pixmapReady) {
+        const frontOk = this.mode === 'embed' ? true : this.frontAllowed;
+        if (!this.hostVisible || this.closedByOutsideTouch || !frontOk || !this.mode || !this._pixmapReady) {
             this._hideNow();
             return;
         }
@@ -339,13 +416,15 @@ class CidUi {
         this.shown = true;
         this._dirty = true;
         this.flush();
-        if (!wasShown) {
+        if (!wasShown || !this.gpu.visible) {
+            this.gpu.claim([{ x: 0, y: 0, w: this.w, h: this.h }]);
             this.gpu.show(true);
             if (this.gpu.info && this.gpu.info.controller) {
                 this.gpu.grab(true);
             }
+            this._lastTxMs = Date.now();
             this._startTimers();
-            if (this.actions.onCidVisibility) this.actions.onCidVisibility(true, this.view === 'diag');
+            if (!wasShown && this.actions.onCidVisibility) this.actions.onCidVisibility(true, this.view === 'diag');
         }
     }
 
@@ -359,6 +438,7 @@ class CidUi {
             if (this.actions.setCalActive) this.actions.setCalActive(false);
         }
         if (this.gpu && this.gpu.ready && this.gpu.native) {
+            this.gpu.claim([]);
             this.gpu.grab(false);
             this.gpu.show(false);
         }
@@ -369,10 +449,13 @@ class CidUi {
 
     _startTimers() {
         this._stopTimers();
-        // Keepalive every 1s so mgu-render never treats the layer as hung (3s watchdog)
+        // Keepalive every 1s so mgu-render never triggers its 3s silence watchdog
         this._aliveTimer = setInterval(() => {
             if (!this.shown || !this.gpu || !this.gpu.ready) return;
-            if (!this.gpu.grabbing) this.gpu.alive();
+            if (Date.now() - this._lastTxMs >= 900) {
+                this.gpu.alive();
+                this._lastTxMs = Date.now();
+            }
         }, 1000);
         if (this._aliveTimer.unref) this._aliveTimer.unref();
 
@@ -393,6 +476,15 @@ class CidUi {
         if (this._refreshTimer) { clearInterval(this._refreshTimer); this._refreshTimer = null; }
     }
 
+    _ackInput() {
+        // Send a 1x1 X_PIXELS ping (28 bytes) when an input did not trigger a redraw so mgu-render's
+        // 4-input unanswered safety watchdog never treats a no-op tap or boundary scroll as hung!
+        if (this.shown && this.gpu && this.gpu.ready && this.gpu.native && this._pixmapReady) {
+            this.gpu.pixels(PIXMAP_ID, [{ x: 0, y: 0, w: 1, h: 1 }], this.canvas.d);
+            this._lastTxMs = Date.now();
+        }
+    }
+
     requestRedraw() {
         this._dirty = true;
         if (this.shown) this.flush();
@@ -403,8 +495,9 @@ class CidUi {
         this._dirty = false;
         this.renderToCanvas();
         if (this.shown && this.gpu && this.gpu.ready && this.gpu.native && this._pixmapReady) {
-            this.gpu.pixels(PIXMAP_ID, [{ x: 0, y: 0, w: W, h: H }], this.canvas.d);
-            this.gpu.frameImage(PIXMAP_ID, W, H);
+            this.gpu.pixels(PIXMAP_ID, [{ x: 0, y: 0, w: this.w, h: this.h }], this.canvas.d);
+            this.gpu.frameImage(PIXMAP_ID, this.w, this.h);
+            this._lastTxMs = Date.now();
             return true;
         }
         return false;
@@ -585,9 +678,11 @@ class CidUi {
         if (phase === 'up') {
             const t = this._touch;
             this._touch = null;
-            if (!t) return;
-            if (t.sliderHit || t.dragged) return;
-            this._activateAt(x, y);
+            const prevTx = this._lastTxMs;
+            if (t && !t.sliderHit && !t.dragged) {
+                this._activateAt(x, y);
+            }
+            if (this._lastTxMs === prevTx) this._ackInput();
             return;
         }
         if (phase === 'cancel') {
@@ -596,8 +691,8 @@ class CidUi {
     }
 
     _findScrollTarget(x, y) {
-        if (this.picker && x >= W - DRAWER_W && y >= 86) return 'drawer';
-        if (this.creditsOpen && x >= W - CREDITS_W && y >= 86) return 'drawer';
+        if (this.picker && x >= this.w - DRAWER_W && y >= 86) return 'drawer';
+        if (this.creditsOpen && x >= this.w - CREDITS_W && y >= 86) return 'drawer';
         if (!this.picker && !this.creditsOpen && this.scrollBox && pointInRect(x, y, this.scrollBox)) {
             return this.scrollBox.target;
         }
@@ -700,7 +795,9 @@ class CidUi {
         }
         st.tilt = tilt;
 
+        const prevTx = this._lastTxMs;
         if (changed) this.requestRedraw();
+        if (this._lastTxMs === prevTx) this._ackInput();
     }
 
     _focusableHits() {
@@ -1000,7 +1097,7 @@ class CidUi {
         c.clearClip();
 
         // Deep neutral obsidian background
-        c.fillGradV(0, 0, W, H, COL.bgTop, COL.bgBot);
+        c.fillGradV(0, 0, this.w, this.h, COL.bgTop, COL.bgBot);
 
         if (this.view === null) {
             this._renderHomeHub(c, model, lang, accent, s, modes);
@@ -1029,8 +1126,8 @@ class CidUi {
         // Brief toast banner (bottom-right)
         if (this.toastText) {
             const tw = Math.min(720, Math.ceil(c.textWidth(this.toastText, 20, { font: 'label' })) + 48);
-            const tx = W - 36 - tw;
-            const ty = H - 72;
+            const tx = this.w - 36 - tw;
+            const ty = this.h - 72;
             c.fillRect(tx, ty, tw, 48, '#14171c');
             c.strokeRect(tx, ty, tw, 48, 1, COL.borderBright);
             c.fillRect(tx, ty, 4, 48, accent.hex);
@@ -1082,8 +1179,10 @@ class CidUi {
                     fmtTempThresh(s.gearboxWarnC != null ? s.gearboxWarnC : 105, units)))
             : tr(lang, 'cid.home.alOffSub', 'All alerts paused · {0} monitor preferences saved', savedAlertCount);
 
-        // Top Row: 3 uniform BMW panels (36 + 572 + 24 + 572 + 24 + 572 + 36 = 1836)
-        const cardW = 572, cardH = 392, topY = 26, gap = 24;
+        // Top Row: 3 uniform BMW panels filling exact native width & height
+        const padX = 32, topY = 24, gap = 22, botH = 166;
+        const cardW = Math.floor((this.w - padX * 2 - gap * 2) / 3);
+        const cardH = this.h - topY - gap - botH - 24;
         const cards = [
             {
                 id: 'cluster',
@@ -1137,7 +1236,7 @@ class CidUi {
 
         for (let i = 0; i < cards.length; i++) {
             const card = cards[i];
-            const x = 36 + i * (cardW + gap);
+            const x = padX + i * (cardW + gap);
             c.fillGradV(x, topY, cardW, cardH, COL.panelTop, COL.panelBot);
             c.strokeRect(x, topY, cardW, cardH, 1, COL.border);
             c.fillRect(x, topY, cardW, 3, card.isOn ? accent.hex : [255, 255, 255, 22]);
@@ -1165,11 +1264,12 @@ class CidUi {
             this._drawChevronRight(c, x + cardW - 34, topY + cardH - 35, card.isOn ? COL.textSec : COL.textDim);
         }
 
-        // Bottom Row: 2 wide BMW utility panels (36 + 870 + 24 + 870 + 36 = 1836)
-        const botY = 440, botH = 172, botW = 870;
+        // Bottom Row: 2 wide BMW utility panels
+        const botY = topY + cardH + gap;
+        const botW = Math.floor((this.w - padX * 2 - gap) / 2);
 
         // Left: Units, Language & Vehicle
-        const sx = 36;
+        const sx = padX;
         c.fillGradV(sx, botY, botW, botH, COL.panelTop, COL.panelBot);
         c.strokeRect(sx, botY, botW, botH, 1, COL.border);
         this._drawIcon(c, 'system', sx + 48, botY + 86, [255, 255, 255, 195]);
@@ -1207,9 +1307,9 @@ class CidUi {
     // ==================== LEVEL 2: DETAIL SHELL + LEFT BMW RAIL ====================
 
     _renderDetailShell(c, model, lang, accent, s, modes) {
-        // Left navigation rail (316 px)
-        c.fillRect(0, 0, RAIL_W, H, COL.railBg);
-        c.fillRect(RAIL_W - 1, 0, 1, H, [255, 255, 255, 42]);
+        // Left navigation rail
+        c.fillRect(0, 0, RAIL_W, this.h, COL.railBg);
+        c.fillRect(RAIL_W - 1, 0, 1, this.h, [255, 255, 255, 42]);
 
         // ‹ Home row
         const homeH = 68;
@@ -1274,9 +1374,9 @@ class CidUi {
         }
 
         // Right detail workspace
-        c.fillRect(RAIL_W, 0, W - RAIL_W, H, COL.detailBg);
+        c.fillRect(RAIL_W, 0, this.w - RAIL_W, this.h, COL.detailBg);
         const rx = RAIL_W + 34;
-        const rw = W - RAIL_W - 68; // 1452 px
+        const rw = this.w - RAIL_W - 68;
 
         if (this.view === 'cluster') this._renderClusterDetail(c, rx, rw, model, lang, accent, s, modes);
         else if (this.view === 'hud') this._renderHudDetail(c, rx, rw, model, lang, accent, s, modes);
@@ -1354,7 +1454,7 @@ class CidUi {
         c.fillRect(x, 82, w, 1, COL.hairlineStrong);
 
         const bodyY = 92;
-        const bodyH = H - bodyY - 14;
+        const bodyH = this.h - bodyY - 14;
 
         if (modes.clusterMode === 'off') {
             this._renderPausedPane(
@@ -1697,7 +1797,7 @@ class CidUi {
         c.fillRect(x, 82, w, 1, COL.hairlineStrong);
 
         const bodyY = 92;
-        const bodyH = H - bodyY - 14;
+        const bodyH = this.h - bodyY - 14;
         if (!modes.wantHud) {
             this._renderPausedPane(
                 c, x, bodyY, w, bodyH,
@@ -1774,7 +1874,7 @@ class CidUi {
         c.fillRect(x, 82, w, 1, COL.hairlineStrong);
 
         const bodyY = 92;
-        const bodyH = H - bodyY - 14;
+        const bodyH = this.h - bodyY - 14;
         if (!modes.alertsEnabled) {
             const cnt = [
                 s.alertTires !== false, s.alertThermals !== false,
@@ -1878,7 +1978,7 @@ class CidUi {
 
     _renderSystemDetail(c, x, w, model, lang, accent, s) {
         const bodyY = 18;
-        const bodyH = H - bodyY - 14;
+        const bodyH = this.h - bodyY - 14;
         const clip = this._beginDetailScroll(c, x, bodyY, w, bodyH);
         const colGap = 40;
         const colW = Math.floor((w - colGap) / 2);
@@ -2002,7 +2102,7 @@ class CidUi {
 
         // Scrollable 2-column grouped diagnostic rows
         const bodyY = 90;
-        const bodyH = H - bodyY - 14;
+        const bodyH = this.h - bodyY - 14;
         const clip = this._beginDetailScroll(c, x, bodyY, w, bodyH);
         const groups = this.getDiagGroups(model, lang) || [];
         const colGap = 36;
@@ -2034,16 +2134,16 @@ class CidUi {
 
     _renderPickerDrawer(c, lang, accent) {
         const pk = this.picker;
-        const dx = W - DRAWER_W;
+        const dx = this.w - DRAWER_W;
         const curVal = this.settings ? this.settings.get(pk.key) : null;
 
         // Dim scrim covering left side — tapping outside closes drawer
-        c.fillRect(0, 0, dx, H, COL.scrim);
-        this._addHit(0, 0, dx, H, () => this.closeOverlay(), { focusable: false, overlay: true });
+        c.fillRect(0, 0, dx, this.h, COL.scrim);
+        this._addHit(0, 0, dx, this.h, () => this.closeOverlay(), { focusable: false, overlay: true });
 
         // Drawer body
-        c.fillGradV(dx, 0, DRAWER_W, H, COL.drawerTop, COL.drawerBot);
-        c.fillRect(dx, 0, 1, H, COL.borderBright);
+        c.fillGradV(dx, 0, DRAWER_W, this.h, COL.drawerTop, COL.drawerBot);
+        c.fillRect(dx, 0, 1, this.h, COL.borderBright);
 
         // Header
         c.fillRect(dx + 1, 0, DRAWER_W - 1, 86, [0, 0, 0, 95]);
@@ -2052,7 +2152,7 @@ class CidUi {
         c.textClipped(pk.title, dx + 28, 64, 24, '#ffffff', DRAWER_W - 160, { font: 'label' });
 
         // Close button
-        const closeW = 104, closeX = W - closeW - 24;
+        const closeW = 104, closeX = this.w - closeW - 24;
         c.fillRect(closeX, 22, closeW, 42, COL.btnBg);
         c.strokeRect(closeX, 22, closeW, 42, 1, COL.btnBorder);
         c.textClipped(tr(lang, 'cid.act.close', 'Close'), closeX + closeW / 2, 50, 18, COL.textPri, closeW - 14, { font: 'label', align: 'center' });
@@ -2060,7 +2160,7 @@ class CidUi {
 
         // Scrollable option rows
         const listY = 88;
-        const listH = H - listY;
+        const listH = this.h - listY;
         const clip = { x: dx + 1, y: listY, w: DRAWER_W - 1, h: listH };
         c.setClip(clip.x, clip.y, clip.w, clip.h);
 
@@ -2076,7 +2176,7 @@ class CidUi {
                 c.fillRect(dx + 1, y, 4, rowH - 1, accent.hex);
             }
             c.textClipped(label, dx + 30, y + 45, 21, sel ? '#ffffff' : [255, 255, 255, 210], DRAWER_W - 96, { font: sel ? 'bold' : 'label' });
-            this._drawRadio(c, W - 40, y + Math.round(rowH / 2), sel, accent);
+            this._drawRadio(c, this.w - 40, y + Math.round(rowH / 2), sel, accent);
             c.fillRect(dx + 1, y + rowH - 1, DRAWER_W - 1, 1, COL.hairline);
             this._addHit(dx + 1, y, DRAWER_W - 1, rowH, () => {
                 this._setSetting(pk.key, val);
@@ -2092,23 +2192,23 @@ class CidUi {
         if (this.drawerMaxScroll > 0) {
             const barH = Math.max(40, Math.round((listH / totalH) * listH));
             const barY = listY + Math.round((this.drawerScroll / this.drawerMaxScroll) * (listH - barH));
-            c.fillRect(W - 8, listY + 4, 4, listH - 8, [255, 255, 255, 16]);
-            c.fillRect(W - 8, barY, 4, barH, [255, 255, 255, 85]);
+            c.fillRect(this.w - 8, listY + 4, 4, listH - 8, [255, 255, 255, 16]);
+            c.fillRect(this.w - 8, barY, 4, barH, [255, 255, 255, 85]);
         }
     }
 
     // ==================== OPEN-SOURCE CREDITS POPUP DRAWER ====================
 
     _renderCreditsDrawer(c, lang, accent) {
-        const dx = W - CREDITS_W;
+        const dx = this.w - CREDITS_W;
 
         // Dim scrim on left — tap outside to close
-        c.fillRect(0, 0, dx, H, COL.scrim);
-        this._addHit(0, 0, dx, H, () => this.closeOverlay(), { focusable: false, overlay: true });
+        c.fillRect(0, 0, dx, this.h, COL.scrim);
+        this._addHit(0, 0, dx, this.h, () => this.closeOverlay(), { focusable: false, overlay: true });
 
         // Drawer body
-        c.fillGradV(dx, 0, CREDITS_W, H, COL.drawerTop, COL.drawerBot);
-        c.fillRect(dx, 0, 1, H, COL.borderBright);
+        c.fillGradV(dx, 0, CREDITS_W, this.h, COL.drawerTop, COL.drawerBot);
+        c.fillRect(dx, 0, 1, this.h, COL.borderBright);
 
         // Header
         c.fillRect(dx + 1, 0, CREDITS_W - 1, 86, [0, 0, 0, 95]);
@@ -2117,7 +2217,7 @@ class CidUi {
         c.textClipped(trRhmi(lang, 'Open-Source Credits'), dx + 32, 64, 26, '#ffffff', CREDITS_W - 180, { font: 'label' });
 
         // Close button
-        const closeW = 108, closeX = W - closeW - 28;
+        const closeW = 108, closeX = this.w - closeW - 28;
         c.fillRect(closeX, 22, closeW, 42, COL.btnBg);
         c.strokeRect(closeX, 22, closeW, 42, 1, COL.btnBorder);
         c.textClipped(tr(lang, 'cid.act.close', 'Close'), closeX + closeW / 2, 50, 18, COL.textPri, closeW - 14, { font: 'label', align: 'center' });
@@ -2125,7 +2225,7 @@ class CidUi {
 
         // Scrollable attributions list
         const listY = 90;
-        const listH = H - listY;
+        const listH = this.h - listY;
         const clip = { x: dx + 1, y: listY, w: CREDITS_W - 1, h: listH };
         c.setClip(clip.x, clip.y, clip.w, clip.h);
 
@@ -2135,7 +2235,7 @@ class CidUi {
             const item = OPEN_SOURCE_CREDITS[i];
             const badgeTxt = item.license;
             const badgeW = Math.ceil(c.textWidth(badgeTxt, 15, { font: 'bold' })) + 24;
-            const badgeX = W - 32 - badgeW;
+            const badgeX = this.w - 32 - badgeW;
             c.fillRect(badgeX, y + 22, badgeW, 30, [255, 255, 255, 16]);
             c.strokeRect(badgeX, y + 22, badgeW, 30, 1, [255, 255, 255, 48]);
             c.text(badgeTxt, badgeX + badgeW / 2, y + 43, 15, COL.textPri, { font: 'bold', align: 'center' });

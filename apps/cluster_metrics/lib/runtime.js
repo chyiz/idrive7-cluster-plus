@@ -651,27 +651,52 @@ async function runInner(impl, SPEC, DATA_DIR, OnlineApp, log, setSafeBoot, setCt
     } catch (e) { log.warn('no rhmiData/application.json: ' + e); }
 
     const mainState = ui.comp(mainName);
+    let entryStateName = mainName;
+    let entryState = mainState;
     const mapped = {};
-    entryUuids.forEach((uuid) => {
-        mapped[uuid] = ui.rhmi.mapEntryState(uuid, mainState)
-            .then(() => { mapped[uuid] = true; log.info('mapped entry ' + uuid + ' -> ' + mainName + ' (' + upMs() + ' ms)'); })
-            .catch((e) => { mapped[uuid] = false; log.error('map entry state', e); });
-    });
+    const mapAllEntryUuids = () => {
+        entryUuids.forEach((uuid) => {
+            const st = entryState;
+            const stName = entryStateName;
+            if (!st) return;
+            mapped[uuid] = ui.rhmi.mapEntryState(uuid, st)
+                .then(() => { mapped[uuid] = stName; log.info('mapped entry ' + uuid + ' -> ' + stName + ' (' + upMs() + ' ms)'); })
+                .catch((e) => { mapped[uuid] = false; log.error('map entry state', e); });
+        });
+    };
+    mapAllEntryUuids();
+
+    ui.setEntryState = (stateName) => {
+        const next = ui.comp(stateName);
+        if (!next || stateName === entryStateName) return Promise.resolve();
+        entryStateName = stateName;
+        entryState = next;
+        const tasks = entryUuids.map((uuid) => {
+            const p = ui.rhmi.mapEntryState(uuid, next)
+                .then(() => { mapped[uuid] = stateName; log.info('remapped entry ' + uuid + ' -> ' + stateName); })
+                .catch((e) => { mapped[uuid] = false; log.error('remap entry state ' + stateName, e); });
+            mapped[uuid] = p;
+            return p;
+        });
+        return Promise.all(tasks);
+    };
 
     let opening = null;
     const openEntry = (uuid, tries) => {
         if (opening) return opening;
         let again = false;
+        const targetName = entryStateName;
+        const targetState = entryState;
         const m = mapped[uuid];
-        const mapStep = m === true
+        const mapStep = m === targetName
             ? Promise.resolve()
             : m && m.then
-                ? m.then(() => (mapped[uuid] === true ? null : ui.rhmi.mapEntryState(uuid, mainState).then(() => { mapped[uuid] = true; })))
-                : ui.rhmi.mapEntryState(uuid, mainState).then(() => { mapped[uuid] = true; });
+                ? m.then(() => (mapped[uuid] === targetName ? null : ui.rhmi.mapEntryState(uuid, targetState).then(() => { mapped[uuid] = targetName; })))
+                : ui.rhmi.mapEntryState(uuid, targetState).then(() => { mapped[uuid] = targetName; });
         opening = mapStep
-            .then(() => (mainState && mainState.updateResources ? mainState.updateResources().catch(() => {}) : null))
+            .then(() => (targetState && targetState.updateResources ? targetState.updateResources().catch(() => {}) : null))
             .then(() => ui.rhmi.openEntryState(uuid))
-            .then(() => ui._setVisible(mainName, true))
+            .then(() => ui._setVisible(targetName, true))
             .catch((e) => {
                 if ((tries || 1) > 1 && /INVALID/.test(String((e && e.message) || e) + ' ' + JSON.stringify(e || {}))) {
                     again = true;

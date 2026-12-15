@@ -828,12 +828,13 @@ function inBox(x, y, box) {
         // Verify built uiDescription.json uses BMW's native full-width LT_State_Wide and section headers across all 10 screens
         const uiXml = fs.readFileSync(path.join(ROOT, 'dist', 'cluster_metrics', 'rhmiData', 'uiDescription', 'application.xml'), 'utf8');
         const wideMatches = uiXml.match(/widget="LT_State_Wide"/g) || [];
-        assert(wideMatches.length >= 10, 'All 10 native BMW screens must use LT_State_Wide, got ' + wideMatches.length);
+        assert(wideMatches.length >= 11, 'All native BMW list screens + CID_LAYER must use LT_State_Wide, got ' + wideMatches.length);
+        assert(uiXml.indexOf('widget="LT_State_A4A_WelcomeApp"') >= 0, 'CID_EMBED host state must use LT_State_A4A_WelcomeApp');
         assert(uiXml.indexOf('widget="LT_CheckBox_1Row"') >= 0, 'Screens must include native BMW checkbox switches');
         assert(uiXml.indexOf('widget="LT_Label_Header_1Row"') >= 0, 'Screens must include native BMW section headers');
         const uiDesc = JSON.parse(fs.readFileSync(path.join(ROOT, 'dist', 'cluster_metrics', 'rhmiData', 'uiDescription', 'uiDescription.json'), 'utf8'));
         const contNames = Object.values(uiDesc.containers || {}).map((c) => c.name);
-        ['MAIN', 'CLUSTER', 'HUD', 'ALERTS', 'ALERT_PREVIEWS', 'SYSTEM', 'CREDITS', 'DIAG', 'WIDGET_ORDER', 'BACKDROP_CAL'].forEach((n) => {
+        ['MAIN', 'CLUSTER', 'HUD', 'ALERTS', 'ALERT_PREVIEWS', 'SYSTEM', 'CREDITS', 'DIAG', 'WIDGET_ORDER', 'BACKDROP_CAL', 'CID_EMBED', 'CID_LAYER'].forEach((n) => {
             assert(contNames.includes(n), 'uiDescription must include container ' + n);
         });
         const clusterCont = Object.values(uiDesc.containers).find((c) => c.name === 'CLUSTER');
@@ -7799,13 +7800,13 @@ function inBox(x, y, box) {
                     hdr = null;
                     received.push({ type, len, p: len <= 256 ? p : p.slice(0, 64) });
                     if (type === M.HELLO) {
-                        // Send X_READY (52 bytes) then READY (16 bytes)
+                        // Send X_READY (52 bytes) offering layer-only mode with real iDrive 7 appArea (108,82,1790,638)
                         const xr = Buffer.alloc(52);
                         xr.writeUInt32LE(1, 0); // version
                         xr.writeUInt32LE(1, 4); // modes: layer
                         xr.writeUInt32LE(CAPS.touch | CAPS.controller | CAPS.pixmap, 8);
-                        xr.writeInt32LE(84, 28); xr.writeInt32LE(80, 32);
-                        xr.writeInt32LE(1836, 36); xr.writeInt32LE(640, 40);
+                        xr.writeInt32LE(108, 28); xr.writeInt32LE(82, 32);
+                        xr.writeInt32LE(1790, 36); xr.writeInt32LE(638, 40);
                         xr.writeUInt32LE(2048, 44);
                         xr.writeUInt32LE(60000, 48);
                         sendMsg(c, X.READY, xr);
@@ -7826,6 +7827,7 @@ function inBox(x, y, box) {
         const settings = new Settings(spec.settings, null, { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} }, { memoryOnly: true });
         let diagState = false;
         let calActive = false;
+        let lastMode = null;
         const cid = new CidUi({
             settings,
             spec,
@@ -7839,6 +7841,8 @@ function inBox(x, y, box) {
             getLang: () => 'en',
             getDiagGroups: () => [{ title: 'System & Display', rows: [{ title: 'Renderer', detail: 'Connected' }] }],
             actions: {
+                hasEmbedHost: true,
+                onModeChange: (m) => { lastMode = m; },
                 onDiagVisible: (on) => { diagState = on; },
                 setCalActive: (on) => { calActive = on; },
             },
@@ -7869,43 +7873,59 @@ function inBox(x, y, box) {
 
         try {
             cid.start();
-            await wait(80);
+            await wait(120);
             assert(received.some((m) => m.type === M.HELLO && m.p.toString('utf8').includes('proto=mgu-render/1')), 'Must send mgu-render/1 HELLO');
-            assert(received.some((m) => m.type === X.MODE && m.p.readUInt32LE(0) === 1), 'Must select layer mode');
-            assert(received.some((m) => m.type === M.PLACE && m.p.readInt32LE(0) === 84 && m.p.readInt32LE(4) === 80), 'Must place into appArea');
+            assert(received.some((m) => m.type === X.MODE && m.p.readUInt32LE(0) === 1), 'Must select layer mode when embed not offered');
+            assert.strictEqual(lastMode, 'layer', 'onModeChange must report layer mode');
+            // Must expand layer mode width edge-to-edge (1920 - 108 = 1812) at exact scale=1, ox=0, oy=0 (no white/blue edge bars!)
+            const placeMsg = received.find((m) => m.type === M.PLACE);
+            assert(placeMsg, 'Must send PLACE');
+            assert.strictEqual(placeMsg.p.readInt32LE(0), 108);
+            assert.strictEqual(placeMsg.p.readInt32LE(4), 82);
+            assert.strictEqual(placeMsg.p.readInt32LE(8), 1812, 'Layer mode must cover right edge (1920-108=1812) so no white RHMI scrollbar peeks out');
+            assert.strictEqual(placeMsg.p.readInt32LE(12), 638, 'Layer mode must cover full height (720-82=638) so no bottom blue bar peeks out');
+            assert.strictEqual(placeMsg.p.readFloatLE(16), 1, 'Must render at exact 1:1 native scale (no letterbox)');
+            assert.strictEqual(placeMsg.p.readFloatLE(20), 0, 'ox must be 0');
+            assert.strictEqual(placeMsg.p.readFloatLE(24), 0, 'oy must be 0');
             assert(received.some((m) => m.type === X.PIXMAP), 'Must declare RGBX pixmap');
             assert(received.some((m) => m.type === M.CLAIM), 'Must claim logical touch area');
+            // Pre-warm: pixels + frame already uploaded before SHOW(1) so opening Cluster+ has 0ms flash!
+            assert(received.some((m) => m.type === X.PIXELS), 'Must pre-upload initial canvas before SHOW(1)');
+            assert(received.some((m) => m.type === M.FRAME), 'Must pre-send initial OP_IMAGE FRAME before SHOW(1)');
             // Autostart safety: hostVisible starts false -> must NOT show or grab controller!
-            assert.strictEqual(cid.isActive(), false, 'CID UI must stay hidden while MAIN is not visible');
+            assert.strictEqual(cid.isActive(), false, 'CID UI must stay hidden while host is not visible');
             assert(!received.some((m) => m.type === M.SHOW && m.p.readUInt32LE(0) === 1), 'Must NOT show before setHostVisible(true)');
 
             // Show CID UI (user opens Cluster+ in BMW Apps)
             cid.setHostVisible(true);
             await wait(120);
             assert.strictEqual(cid.isActive(), true, 'CID UI must activate on setHostVisible(true)');
-            assert(received.some((m) => m.type === X.PIXELS), 'Must upload canvas pixels via X_PIXELS');
-            assert(received.some((m) => m.type === M.FRAME), 'Must send OP_IMAGE FRAME');
             assert(received.some((m) => m.type === M.SHOW && m.p.readUInt32LE(0) === 1), 'Must send SHOW(1)');
             assert(received.some((m) => m.type === X.GRAB && m.p.readUInt32LE(0) === 1), 'Must grab iDrive controller when info.controller=true');
+
+            // No-op tap on blank top margin must still send a 1x1 X_PIXELS ACK (28 bytes) so mgu-render 4-input watchdog never hides UI!
+            const pixBeforeAck = received.filter((m) => m.type === X.PIXELS).length;
+            await tap(10, 10);
+            const ackMsgs = received.filter((m) => m.type === X.PIXELS).slice(pixBeforeAck);
+            assert(ackMsgs.length >= 1 && ackMsgs[ackMsgs.length - 1].len === 28,
+                'No-op tap must emit 28-byte 1x1 X_PIXELS ACK to keep mgu-render deaf watchdog reset');
 
             // Verify zero blue tint in neutral obsidian background (top-left margin pixel)
             const bgR = cid.canvas.d[0], bgG = cid.canvas.d[1], bgB = cid.canvas.d[2];
             assert(bgB - bgR <= 4 && bgR < 24 && bgG < 24 && bgB < 28,
                 'Background must stay neutral obsidian charcoal without blue cast, got rgb(' + bgR + ',' + bgG + ',' + bgB + ')');
 
-            // Inline Home Hub touch: tap Cluster "Map Only" segment (middle of card 1 bar: x=36+28+516/2 = 322, y=26+92+28 = 146)
-            await tap(322, 146);
+            // Inline Home Hub touch: tap Cluster "Map Only" segment (card 1 bar)
+            await tap(315, 144);
             assert.strictEqual(settings.get('clusterSlotMode'), 'map_only', 'Inline Home Hub touch must set clusterSlotMode=map_only');
-            // Tap Cluster "Full" segment (x=140, y=146)
-            await tap(140, 146);
+            await tap(140, 144);
             assert.strictEqual(settings.get('clusterSlotMode'), 'panel_only', 'Inline Home Hub touch must restore panel_only');
-            // Tap Alerts "Off" segment on card 3 (x=1228+28+380 = 1636, y=146)
-            await tap(1636, 146);
+            await tap(1610, 144);
             assert.strictEqual(settings.get('alertsEnabled'), false, 'Inline Home Hub Alerts Off must set alertsEnabled=false');
-            await tap(1380, 146);
+            await tap(1370, 144);
             assert.strictEqual(settings.get('alertsEnabled'), true, 'Inline Home Hub Alerts On must restore alertsEnabled=true');
 
-            // Tap Units, Language & Vehicle bottom card (x=300, y=520) -> opens Detail View 'system'
+            // Tap Units, Language & Vehicle bottom card -> opens Detail View 'system'
             await tap(300, 520);
             assert.strictEqual(cid.view, 'system', 'Bottom-left card must open Units & System view');
 
@@ -7922,7 +7942,7 @@ function inBox(x, y, box) {
             cid.openPicker('hudLine1', 'HUD Line 1 (top)');
             assert(cid.picker && cid.picker.opts.length >= 8 && cid.picker.opts[0][1] === 'Efficiency + Gear',
                 'Cascading picker must populate localized choice labels from app.json array options');
-            await tap(W - 300, 88 + 74 + 35); // 2nd option ('efficiency')
+            await tap(cid.w - 300, 88 + 74 + 35); // 2nd option ('efficiency')
             assert.strictEqual(settings.get('hudLine1'), 'efficiency', 'Tapping drawer option must persist setting');
             assert.strictEqual(cid.picker, null, 'Picking option must dismiss drawer');
 
@@ -7948,11 +7968,35 @@ function inBox(x, y, box) {
             sendCcu(101, 0, 0); await wait(10);
             assert.strictEqual(cid.view, null, 'CCU tilt West from detail view must return to Home Hub');
 
-            // Verify server CLOSED event hides layer & releases controller grab immediately
+            // Verify server CLOSED event temporarily hides layer & auto-reshows after 700ms if host is still open!
             sendMsg(serverConn, E.CLOSED, Buffer.alloc(0));
             await wait(30);
-            assert.strictEqual(cid.isActive(), false, 'CLOSED from mgu-render must immediately deactivate CID UI');
+            assert.strictEqual(cid.isActive(), false, 'CLOSED from mgu-render must immediately hide CID UI');
             assert.strictEqual(cid.gpu.grabbing, false, 'CLOSED must release controller grab');
+            await wait(760);
+            assert.strictEqual(cid.isActive(), true, 'If host state stays visible, CID UI must auto-reshow after CLOSED_RESHOW_MS');
+
+            // Verify embed mode selection when server offers embed (modes = layer|embed, embedBox = 104,88,1796,632)
+            const xrEmb = Buffer.alloc(52);
+            xrEmb.writeUInt32LE(1, 0);
+            xrEmb.writeUInt32LE(3, 4); // layer | embed
+            xrEmb.writeUInt32LE(CAPS.touch | CAPS.pixmap, 8);
+            xrEmb.writeInt32LE(104, 12); xrEmb.writeInt32LE(88, 16);
+            xrEmb.writeInt32LE(1796, 20); xrEmb.writeInt32LE(632, 24);
+            xrEmb.writeInt32LE(108, 28); xrEmb.writeInt32LE(82, 32);
+            xrEmb.writeInt32LE(1790, 36); xrEmb.writeInt32LE(638, 40);
+            xrEmb.writeUInt32LE(2048, 44);
+            xrEmb.writeUInt32LE(60000, 48);
+            const rdEmb = Buffer.alloc(16);
+            rdEmb.writeUInt32LE(4, 0); rdEmb.writeUInt32LE(1920, 4); rdEmb.writeUInt32LE(720, 8); rdEmb.writeUInt32LE(1, 12);
+            sendMsg(serverConn, X.READY, xrEmb);
+            sendMsg(serverConn, E.READY, rdEmb);
+            await wait(120);
+            assert.strictEqual(cid.mode, 'embed', 'CID UI must prefer native embed mode when offered');
+            assert.strictEqual(lastMode, 'embed', 'onModeChange must report embed mode');
+            assert.strictEqual(cid.w, 1796);
+            assert.strictEqual(cid.h, 632);
+            assert(received.some((m) => m.type === X.MODE && m.p.readUInt32LE(0) === 2), 'Must send X_MODE(2) for embed');
         } finally {
             cid.stop();
             await new Promise((resolve) => server.close(resolve));
