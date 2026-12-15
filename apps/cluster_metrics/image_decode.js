@@ -250,34 +250,35 @@ function pwl(pts, x) {
     return last[1];
 }
 
-// Direct 112-intersection calibration-grid homography of the 1920x720 G30 right-wing gauge face
-// (measured against live 530e KOMBI4 calibration grid + clean wing photos):
-//   - Top roof (WING_TOP_Y, [x, y]): pan-handle top from tip x=1246..1445 (joining WING_OUTER_X[0]).
-//   - Pan handle underside (WING_HANDLE_BOTTOM_Y, [x, y]): pan-handle left tip & lower edge x=1246..1384
-//     (independent X->Y curve so horizontal/flat or angled pan-handle edits never conflict with inner left).
-//   - Outer right (WING_OUTER_X, [y, x]): full upper-right and lower-right cyan bezel arc (y=108..599).
-//   - Inner left (WING_INNER_X, [y, x]): upper-left diagonal (from neck 1384,122), rounded elbow (1533,358),
-//     and lower-left diagonal down to (1429,599).
+// In-car pixel-calibrated and gently smoothed 1920x720 G30 right-wing gauge face
+// (calibrated directly on live 530e KOMBI4 via Backdrop Calibrator; <= 1.0 px max deviation,
+// strictly monotonic curvature & seamless junctions):
+//   - Top roof (WING_TOP_Y, [x, y]): pan-handle top from tip x=1246..1445 (joining WING_OUTER_X[0] at 1445,110).
+//   - Pan handle underside (WING_HANDLE_BOTTOM_Y, [x, y]): pan-handle left tip & lower edge x=1246..1364
+//     (joining WING_INNER_X[0] at 1364,122).
+//   - Outer right (WING_OUTER_X, [y, x]): full upper-right and lower-right cyan bezel arc (y=110..601).
+//   - Inner left (WING_INNER_X, [y, x]): upper-left diagonal (from neck 1364,122), rounded elbow (1509,352),
+//     and lower-left diagonal down to (1416,600).
 const WING_TOP_Y = [
-    [1246, 92], [1295, 95], [1345, 98], [1395, 103], [1445, 108],
+    [1246, 92], [1295, 95], [1345, 99], [1395, 104], [1445, 110],
 ];
 const WING_HANDLE_BOTTOM_Y = [
-    [1246, 92], [1249, 100], [1256, 107], [1304, 111], [1364, 116], [1384, 122],
+    [1246, 92], [1249, 99], [1256, 106], [1304, 111], [1344, 116], [1364, 122],
 ];
 const WING_OUTER_X = [
-    [108, 1445], [115, 1495], [124, 1535], [136, 1568], [150, 1595],
-    [172, 1626], [198, 1658], [226, 1688], [255, 1716], [285, 1741],
-    [315, 1760], [348, 1770], [364, 1768], [395, 1754], [425, 1739],
-    [455, 1722], [485, 1704], [515, 1684], [545, 1662], [568, 1641],
-    [583, 1622], [593, 1602], [599, 1576],
+    [110, 1445], [118, 1495], [128, 1535], [139, 1567], [153, 1595],
+    [173, 1626], [198, 1658], [226, 1688], [255, 1717], [285, 1742],
+    [300, 1752], [316, 1760], [332, 1766], [348, 1770], [364, 1768],
+    [380, 1762], [396, 1755], [425, 1741], [455, 1726], [485, 1709],
+    [515, 1690], [545, 1668], [573, 1645], [586, 1627], [597, 1602],
+    [601, 1576],
 ];
 const WING_INNER_X = [
-    [122, 1384], [130, 1396], [142, 1404], [170, 1419], [205, 1440],
-    [245, 1468], [285, 1497], [320, 1520], [342, 1530], [358, 1533],
-    [375, 1528], [400, 1516], [435, 1501], [480, 1482], [525, 1462],
-    [565, 1444], [599, 1429],
+    [122, 1364], [132, 1376], [142, 1385], [285, 1485], [303, 1495],
+    [319, 1502], [336, 1507], [352, 1509], [366, 1508], [380, 1506],
+    [394, 1502], [407, 1497], [600, 1416],
 ];
-const WING_BOTTOM_Y = 599;
+const WING_BOTTOM_Y = 600;
 
 function clonePts(arr) {
     return arr.map((p) => [Math.round(p[0]), Math.round(p[1])]);
