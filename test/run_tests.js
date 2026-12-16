@@ -8729,6 +8729,120 @@ function inBox(x, y, box) {
         assert.strictEqual(activePreviewKeys.length, 0, 'Clear Active Preview must clear all active previews');
     });
 
+    await test('72. Stock BMW iDrive slider rotary edit mode & clickable Diagnostics detail popup', () => {
+        const { CidUi } = require(path.join(APP_DIR, 'cid_ui'));
+        const appSpec = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'app.json'), 'utf8'));
+        const vals = {};
+        appSpec.settings.forEach((x) => { vals[x.key] = x.default; });
+        vals.gearDigitWarnAck = true;
+        const settings = {
+            values: vals,
+            get: (k) => vals[k],
+            set: (k, v) => { vals[k] = v; },
+            item: (k) => appSpec.settings.find((x) => x.key === k),
+        };
+        const longDetail = 'file:ok(24KB)|hmi=2/22|MediaPlayer:active|BT_AVRCP:connected|CarPlay:idle|path=/var/opt/cluster_metrics/cover_cache/track_99182.png';
+        const cid = new CidUi({
+            settings, spec: appSpec,
+            getLang: () => 'en',
+            getModel: () => ({
+                telemetry: { driveMode: 'comfort' },
+                units: unitsMod.US_PRESET,
+                profile: { vehicleType: 'phev', alerts: [] },
+            }),
+            getDiagGroups: () => [{
+                title: 'Media & Cover Art',
+                rows: [
+                    { title: 'Cover Art Pipeline Telemetry & Cache Path', detail: longDetail },
+                    { title: 'Active Source', detail: 'Bluetooth Audio (AVRCP)' },
+                ],
+            }],
+        });
+
+        // 1. Slider CCU rotary interaction on HUD view (hudNudgeX: -40..40 step 10, hudNudgeY: -40..40 step 10)
+        cid.openView('hud');
+        cid.renderToSurface(cid._rec);
+        const focusables = cid._focusableHits();
+        const hudXIdx = focusables.findIndex((h) => h.sliderRow && h.sliderRow.key === 'hudNudgeX');
+        const hudYIdx = focusables.findIndex((h) => h.sliderRow && h.sliderRow.key === 'hudNudgeY');
+        assert(hudXIdx >= 0 && hudYIdx >= 0, 'Both HUD sliders must appear as single focusable rows');
+        assert.strictEqual(hudYIdx, hudXIdx + 1, 'No separate focusable +/- buttons between consecutive slider rows');
+
+        // Focus hudNudgeX via CCU, initialize knob baseline, press to enter slider edit mode
+        cid.ccuActive = true;
+        cid.focusIdx = hudXIdx;
+        cid.handleCcu({ knob: 100, press: 0, tilt: 0 });
+        cid.handleCcu({ knob: 100, press: 1, tilt: 0 });
+        cid.handleCcu({ knob: 100, press: 0, tilt: 0 });
+        assert(cid.editingSlider && cid.editingSlider.key === 'hudNudgeX', 'Pressing CCU on focused slider row must enter slider edit mode');
+
+        // Rotate knob +2 clicks -> hudNudgeX jumps 0 -> +20 without moving focusIdx
+        cid.handleCcu({ knob: 102, press: 0, tilt: 0 });
+        assert.strictEqual(vals.hudNudgeX, 20, 'Rotating knob +2 in edit mode must step hudNudgeX to +20');
+        assert.strictEqual(cid.focusIdx, hudXIdx, 'Focus must stay on slider row while rotating in edit mode');
+
+        // Rotate knob -1 click -> hudNudgeX drops +20 -> +10
+        cid.handleCcu({ knob: 101, press: 0, tilt: 0 });
+        assert.strictEqual(vals.hudNudgeX, 10, 'Rotating knob -1 in edit mode must step hudNudgeX to +10');
+
+        // Press knob again -> exits slider edit mode, next rotation advances focus to hudNudgeY!
+        cid.handleCcu({ knob: 101, press: 1, tilt: 0 });
+        cid.handleCcu({ knob: 101, press: 0, tilt: 0 });
+        assert.strictEqual(cid.editingSlider, null, 'Second press must exit slider edit mode');
+        cid.handleCcu({ knob: 102, press: 0, tilt: 0 });
+        assert.strictEqual(cid.focusIdx, hudYIdx, 'Rotating knob after exiting edit mode must cycle to next UI item (hudNudgeY)');
+
+        // Tilt West also exits edit mode without leaving view
+        cid.handleCcu({ knob: 102, press: 1, tilt: 0 });
+        cid.handleCcu({ knob: 102, press: 0, tilt: 0 });
+        assert(cid.editingSlider && cid.editingSlider.key === 'hudNudgeY');
+        cid.handleCcu({ knob: 102, press: 0, tilt: 10 });
+        cid.handleCcu({ knob: 102, press: 0, tilt: 0 });
+        assert.strictEqual(cid.editingSlider, null, 'Tilt West must exit slider edit mode');
+        assert.strictEqual(cid.view, 'hud', 'Tilt West from slider edit mode must keep current view open');
+
+        // 2. 1px gearDigitX slider also steps by 1px per knob click & responds to touch track drag
+        cid.openView('cluster');
+        cid.setClusterSub('style');
+        cid.renderToSurface(cid._rec);
+        const stFocus = cid._focusableHits();
+        const gdIdx = stFocus.findIndex((h) => h.sliderRow && h.sliderRow.key === 'gearDigitX');
+        assert(gdIdx >= 0, 'Unlocked gearDigitX must be a single focusable slider row');
+        cid.ccuActive = true;
+        cid.focusIdx = gdIdx;
+        cid.handleCcu({ knob: 102, press: 1, tilt: 0 });
+        cid.handleCcu({ knob: 102, press: 0, tilt: 0 });
+        cid.handleCcu({ knob: 101, press: 0, tilt: 0 });
+        assert.strictEqual(vals.gearDigitX, 1460, '1px gearDigitX slider must step by 1px per CCU rotation click');
+        // Touch drag on track exits edit mode and updates value directly
+        const trackHit = cid.hits.find((h) => h.slider && h.slider.key === 'gearDigitX');
+        assert(trackHit, 'Touch drag hit must exist on slider track');
+        cid.handleTouch('down', trackHit.slider.trackX, trackHit.y + 10);
+        cid.handleTouch('up', trackHit.slider.trackX, trackHit.y + 10);
+        assert.strictEqual(cid.editingSlider, null, 'Touch interaction must clear CCU slider edit mode');
+        assert.strictEqual(vals.gearDigitX, 1429, 'Touch tap on left edge of gearDigitX track must set min (1429)');
+
+        // 3. Diagnostics rows are clickable/focusable and open full-entry detail popup
+        cid.openView('diag');
+        cid.renderToSurface(cid._rec);
+        const diagRowHits = cid.hits.filter((h) => !h.rail && h.x >= 360 && h.y >= 120);
+        assert(diagRowHits.length >= 2, 'Diagnostics rows must be clickable & focusable');
+        diagRowHits[0].action();
+        assert(cid.diagModal, 'Clicking a diagnostics row must open diagModal');
+        assert.strictEqual(cid.diagModal.group, 'Media & Cover Art');
+        assert.strictEqual(cid.diagModal.title, 'Cover Art Pipeline Telemetry & Cache Path');
+        assert.strictEqual(cid.diagModal.detail, longDetail, 'diagModal must preserve full untruncated detail text');
+        // Render modal to canvas cleanly and dismiss via CCU Press on default-focused Close button
+        cid.renderToCanvas();
+        const modalFocus = cid._focusableHits();
+        assert.strictEqual(modalFocus.length, 1, 'diagModal must trap CCU focus onto Close button');
+        cid.ccuActive = true;
+        cid.focusIdx = cid._defaultFocusIndex(modalFocus);
+        cid.handleCcu({ knob: 101, press: 1, tilt: 0 });
+        cid.handleCcu({ knob: 101, press: 0, tilt: 0 });
+        assert.strictEqual(cid.diagModal, null, 'Pressing Close must dismiss diagModal');
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {

@@ -179,6 +179,8 @@ class CidUi {
         this.picker = null;          // { key, title, opts: [[val, label], ...] }
         this.creditsOpen = false;
         this.confirmModal = null;    // { title, body, dontShowLabel, dontShowAgain, confirmLabel, onConfirm }
+        this.diagModal = null;       // { group, title, detail }
+        this.editingSlider = null;   // { key, min, max, step } while CCU rotary edit mode is active
         this._gearWarnSessionAck = false;
         this.toastText = null;
         this.toastTimer = null;
@@ -457,6 +459,7 @@ class CidUi {
         this._touch = null;
         this.hits = [];
         this.focusIdx = -1;
+        this.editingSlider = null;
         this._stopTimers();
         if (this._rec) this._rec.release();
         if (this.clusterSub === 'cal') {
@@ -589,6 +592,8 @@ class CidUi {
         this.picker = null;
         this.creditsOpen = false;
         this.confirmModal = null;
+        this.diagModal = null;
+        this.editingSlider = null;
         this.detailScroll = 0;
         this.focusIdx = -1;
         const nowDiag = this.view === 'diag';
@@ -605,6 +610,7 @@ class CidUi {
     setClusterSub(sub) {
         const wasCal = this.clusterSub === 'cal';
         this.clusterSub = sub;
+        this.editingSlider = null;
         this.detailScroll = 0;
         this.focusIdx = -1;
         if (wasCal !== (sub === 'cal') && this.actions.setCalActive) {
@@ -615,6 +621,7 @@ class CidUi {
 
     setAlertsSub(sub) {
         this.alertsSub = sub;
+        this.editingSlider = null;
         this.detailScroll = 0;
         this.focusIdx = -1;
         this.requestRedraw();
@@ -626,6 +633,8 @@ class CidUi {
         this.picker = { key, title, opts, desc: desc || '' };
         this.creditsOpen = false;
         this.confirmModal = null;
+        this.diagModal = null;
+        this.editingSlider = null;
         this.drawerScroll = 0;
         this.focusIdx = -1;
         this.requestRedraw();
@@ -639,6 +648,8 @@ class CidUi {
         const lang = langArg || this.getLang();
         this.picker = null;
         this.creditsOpen = false;
+        this.diagModal = null;
+        this.editingSlider = null;
         this.confirmModal = {
             title: tr(lang, 'cid.warn.gearTitle', 'Gear Position Notice'),
             body: tr(
@@ -665,7 +676,41 @@ class CidUi {
         this.requestRedraw();
     }
 
+    openDiagDetail(group, title, detail) {
+        this.picker = null;
+        this.creditsOpen = false;
+        this.confirmModal = null;
+        this.editingSlider = null;
+        this.diagModal = {
+            group: String(group || ''),
+            title: String(title || ''),
+            detail: String(detail == null ? '--' : detail),
+        };
+        this.focusIdx = -1;
+        this.requestRedraw();
+    }
+
+    _toggleSliderEdit(key, min, max, step) {
+        if (this.editingSlider && this.editingSlider.key === key) {
+            this.editingSlider = null;
+        } else {
+            this.editingSlider = { key, min, max, step };
+        }
+        this.requestRedraw();
+    }
+
     closeOverlay() {
+        if (this.editingSlider) {
+            this.editingSlider = null;
+            this.requestRedraw();
+            return true;
+        }
+        if (this.diagModal) {
+            this.diagModal = null;
+            this.focusIdx = -1;
+            this.requestRedraw();
+            return true;
+        }
         if (this.confirmModal) {
             this.confirmModal = null;
             this.focusIdx = -1;
@@ -693,6 +738,8 @@ class CidUi {
         this.creditsOpen = true;
         this.picker = null;
         this.confirmModal = null;
+        this.diagModal = null;
+        this.editingSlider = null;
         this.drawerScroll = 0;
         this.focusIdx = -1;
         this.requestRedraw();
@@ -742,6 +789,10 @@ class CidUi {
     handleTouch(phase, x, y) {
         this.ccuActive = false;
         if (phase === 'down') {
+            if (this.editingSlider) {
+                this.editingSlider = null;
+                this.requestRedraw(false);
+            }
             this._touch = {
                 startX: x,
                 startY: y,
@@ -807,7 +858,7 @@ class CidUi {
     }
 
     _findScrollTarget(x, y) {
-        if (this.confirmModal) return null;
+        if (this.confirmModal || this.diagModal) return null;
         if (this.picker && x >= this.w - DRAWER_W && y >= 86) return 'drawer';
         if (this.creditsOpen && x >= this.w - CREDITS_W && y >= 86) return 'drawer';
         if (!this.picker && !this.creditsOpen && this.scrollBox && pointInRect(x, y, this.scrollBox)) {
@@ -863,16 +914,23 @@ class CidUi {
                 let diff = (ev.knob - st.knob) & 0xffff;
                 if (diff > 0x7fff) diff -= 0x10000;
                 st.knob = ev.knob;
-                if (diff !== 0 && focusables.length > 0) {
+                if (diff !== 0) {
                     this.ccuActive = true;
-                    const step = diff > 0 ? 1 : -1;
-                    if (this.focusIdx < 0) {
-                        this.focusIdx = this._defaultFocusIndex(focusables);
-                    } else {
-                        this.focusIdx = (this.focusIdx + step + focusables.length) % focusables.length;
+                    if (this.editingSlider) {
+                        // Stock BMW OS7 rotary slider mode: turning the knob adjusts the slider value directly!
+                        const es = this.editingSlider;
+                        this._stepSetting(es.key, diff * es.step, es.min, es.max);
+                        changed = false; // _stepSetting already calls requestRedraw()
+                    } else if (focusables.length > 0) {
+                        const step = diff > 0 ? 1 : -1;
+                        if (this.focusIdx < 0) {
+                            this.focusIdx = this._defaultFocusIndex(focusables);
+                        } else {
+                            this.focusIdx = (this.focusIdx + step + focusables.length) % focusables.length;
+                        }
+                        this._ensureFocusedVisible(focusables[this.focusIdx]);
+                        changed = true;
                     }
-                    this._ensureFocusedVisible(focusables[this.focusIdx]);
-                    changed = true;
                 }
             }
         }
@@ -881,7 +939,11 @@ class CidUi {
         const pressed = ev.press === 1 || ev.press === 2;
         if (pressed && !st.press) {
             this.ccuActive = true;
-            if (this.focusIdx >= 0 && this.focusIdx < focusables.length) {
+            if (this.editingSlider) {
+                // Second click exits slider edit mode and returns knob to UI item navigation
+                this.editingSlider = null;
+                changed = true;
+            } else if (this.focusIdx >= 0 && this.focusIdx < focusables.length) {
                 const target = focusables[this.focusIdx];
                 if (target && typeof target.action === 'function') target.action();
                 changed = false; // action already triggers redraw
@@ -897,7 +959,7 @@ class CidUi {
         if (tilt !== 0 && st.tilt === 0) {
             this.ccuActive = true;
             if (tilt === 10 || tilt === 11) {
-                // West -> Back one level
+                // West -> Exit slider edit mode, close overlay, or go back one level
                 if (this.closeOverlay()) {
                     changed = false;
                 } else if (this.view === 'cluster' && this.clusterSub === 'cal') {
@@ -907,9 +969,9 @@ class CidUi {
                     this.goHome();
                     changed = false;
                 }
-            } else if ((tilt === 4 || tilt === 5) && this.focusIdx >= 0 && this.focusIdx < focusables.length) {
+            } else if ((tilt === 4 || tilt === 5) && !this.editingSlider && this.focusIdx >= 0 && this.focusIdx < focusables.length) {
                 const target = focusables[this.focusIdx];
-                if (target && target.rail && this.view !== null && !this.picker && !this.creditsOpen) {
+                if (target && target.rail && this.view !== null && !this.picker && !this.creditsOpen && !this.confirmModal && !this.diagModal) {
                     const contentIdx = this._firstContentFocusIndex(focusables);
                     if (contentIdx >= 0) {
                         this.focusIdx = contentIdx;
@@ -938,12 +1000,12 @@ class CidUi {
 
     _defaultFocusIndex(focusables) {
         if (!focusables || !focusables.length) return -1;
-        if (this.picker) {
-            // Focus the currently selected choice row (skipping Close button when choices exist)
+        if (this.picker || this.confirmModal || this.diagModal) {
+            // Focus the currently selected choice row or primary action button
             for (let i = 0; i < focusables.length; i++) {
                 if (focusables[i].selected) return i;
             }
-            return focusables.length > 1 ? 1 : 0;
+            return (this.picker && focusables.length > 1) ? 1 : 0;
         }
         if (this.creditsOpen) return 0;
         if (this.view !== null) {
@@ -954,7 +1016,7 @@ class CidUi {
     }
 
     _focusableHits() {
-        const overlay = Boolean(this.picker || this.creditsOpen || this.confirmModal);
+        const overlay = Boolean(this.picker || this.creditsOpen || this.confirmModal || this.diagModal);
         const out = [];
         for (let i = 0; i < this.hits.length; i++) {
             const h = this.hits[i];
@@ -995,6 +1057,7 @@ class CidUi {
             selected: Boolean(opts.selected),
             clip: opts.clip || null,
             slider: opts.slider || null,
+            sliderRow: opts.sliderRow || null,
         });
     }
 
@@ -1168,48 +1231,85 @@ class CidUi {
         const val = isFinite(raw) ? clamp(raw, min, max) : min;
         const frac = (val - min) / Math.max(1, max - min);
         const centered = min < 0 && max > 0;
+        const isEditing = Boolean(this.editingSlider && this.editingSlider.key === key);
 
-        c.textClipped(label, x + 14, y + 30, 23, COL.textPri, w - 165, { font: 'label' });
-        c.textClipped(valText, x + w - 14, y + 30, 23, COL.textPri, 145, { font: 'bold', align: 'right' });
+        // Active BMW OS7 rotary slider-edit row highlight
+        if (isEditing) {
+            c.fillRect(x, y, w, rowH - 1, accent.fill);
+            c.fillRect(x, y, 4, rowH - 1, accent.hex);
+        }
 
-        const btnW = 46, btnH = 38, by = y + 42;
-        const minusX = x + 14;
-        const plusX = x + w - 14 - btnW;
-        // Minus button
-        c.fillRect(minusX, by, btnW, btnH, COL.btnBg);
-        c.strokeRect(minusX, by, btnW, btnH, 1, COL.btnBorder);
-        c.fillRect(minusX + 15, by + 18, 16, 2, '#ffffff');
-        this._addHit(minusX, by, btnW, btnH, () => this._stepSetting(key, -step, min, max), { clip });
+        // Top row: label on left, live value (flanked by subtle rotary chevrons while editing) on right
+        c.textClipped(label, x + 14, y + 31, 23, isEditing ? '#ffffff' : COL.textPri, w - 196, { font: isEditing ? 'bold' : 'label' });
+        const valRightX = isEditing ? (x + w - 28) : (x + w - 14);
+        c.textClipped(valText, valRightX, y + 31, 23, isEditing ? '#ffffff' : COL.textPri, 150, { font: 'bold', align: 'right' });
+        if (isEditing) {
+            const vw = Math.min(150, Math.ceil(c.textWidth(valText, 23, { font: 'bold' })));
+            const ay = y + 23;
+            // Mini left/right arrows signaling knob rotation adjusts value
+            const lx = valRightX - vw - 12;
+            c.line(lx + 4, ay - 5, lx - 2, ay, 2.0, accent.hex);
+            c.line(lx - 2, ay, lx + 4, ay + 5, 2.0, accent.hex);
+            const rx = valRightX + 12;
+            c.line(rx - 4, ay - 5, rx + 2, ay, 2.0, accent.hex);
+            c.line(rx + 2, ay, rx - 4, ay + 5, 2.0, accent.hex);
+        }
 
-        // Plus button
-        c.fillRect(plusX, by, btnW, btnH, COL.btnBg);
-        c.strokeRect(plusX, by, btnW, btnH, 1, COL.btnBorder);
-        c.fillRect(plusX + 15, by + 18, 16, 2, '#ffffff');
-        c.fillRect(plusX + 22, by + 11, 2, 16, '#ffffff');
-        this._addHit(plusX, by, btnW, btnH, () => this._stepSetting(key, step, min, max), { clip });
+        // Stock BMW OS7 recessed horizontal bar slider with subtle - / + end symbols
+        const barHitY = y + 44;
+        const barHitH = 40;
+        const cy = y + 64;
+        const symCol = isEditing ? [255, 255, 255, 215] : [255, 255, 255, 128];
 
-        // Track
-        const trackX = minusX + btnW + 18;
-        const trackW = plusX - 18 - trackX;
-        const trackY = by + 16;
-        c.fillRect(trackX, trackY, trackW, 6, [255, 255, 255, 38]);
+        // Subtle minus symbol (touchable 1-step down; never focused individually by CCU!)
+        const minusCx = x + 26;
+        c.fillRect(minusCx - 6, cy - 1, 12, 2, symCol);
+
+        // Subtle plus symbol (touchable 1-step up; never focused individually by CCU!)
+        const plusCx = x + w - 26;
+        c.fillRect(plusCx - 6, cy - 1, 12, 2, symCol);
+        c.fillRect(plusCx - 1, cy - 6, 2, 12, symCol);
+
+        // Horizontal bar trough
+        const trackX = x + 52;
+        const trackW = w - 104;
+        const trackH = 10;
+        const trackY = cy - Math.round(trackH / 2);
+        c.fillRect(trackX, trackY, trackW, trackH, [0, 0, 0, 155]);
+        c.strokeRect(trackX, trackY, trackW, trackH, 1, isEditing ? [255, 255, 255, 118] : [255, 255, 255, 62]);
+
+        const fillCol = isEditing ? accent.hex : [255, 255, 255, 205];
+        const thumbCx = trackX + Math.round(frac * trackW);
         if (centered) {
             const midX = trackX + Math.round(trackW / 2);
-            const thumbX = trackX + Math.round(frac * trackW);
-            const fx0 = Math.min(midX, thumbX);
-            const fw = Math.abs(thumbX - midX);
-            if (fw > 0) c.fillRect(fx0, trackY, fw, 6, accent.hex);
-            c.fillRect(midX - 1, by + 8, 2, 22, [255, 255, 255, 115]);
+            const fx0 = Math.min(midX, thumbCx);
+            const fw = Math.abs(thumbCx - midX);
+            if (fw > 0) c.fillRect(fx0, trackY + 1, fw, trackH - 2, fillCol);
+            c.fillRect(midX - 1, cy - 11, 2, 22, [255, 255, 255, 130]);
         } else {
-            const fw = Math.round(frac * trackW);
-            if (fw > 0) c.fillRect(trackX, trackY, fw, 6, accent.hex);
+            const fw = Math.max(0, Math.min(trackW - 2, Math.round(frac * (trackW - 2))));
+            if (fw > 0) c.fillRect(trackX + 1, trackY + 1, fw, trackH - 2, fillCol);
         }
-        const thumbCx = trackX + Math.round(frac * trackW);
-        c.circle(thumbCx, trackY + 3, 10, '#090a0d');
-        c.circle(thumbCx, trackY + 3, 8, '#ffffff');
 
-        // Direct touch drag on track
-        this._addHit(trackX - 8, by, trackW + 16, btnH, () => {}, {
+        // Crisp stock BMW OS7 vertical bar indicator thumb
+        c.fillRect(thumbCx - 5, cy - 13, 10, 26, '#080a0e');
+        c.fillRect(thumbCx - 3, cy - 11, 6, 22, '#ffffff');
+        if (isEditing) {
+            c.strokeRect(thumbCx - 4, cy - 12, 8, 24, 1.5, accent.hex);
+        }
+
+        // Hit #1 (focusable): entire slider row — CCU focuses the slider as a single unit!
+        // Pressing CCU enters/exits rotary edit mode; touch taps fall through to the touch-only hits below.
+        this._addHit(x, y, w, rowH, () => {
+            if (this.ccuActive) this._toggleSliderEdit(key, min, max, step);
+        }, { clip, focusable: true, sliderRow: { key, min, max, step } });
+
+        // Hit #2 & #3 (touch-only): subtle - / + end nudges
+        this._addHit(x + 8, barHitY, 40, barHitH, () => this._stepSetting(key, -step, min, max), { clip, focusable: false });
+        this._addHit(x + w - 48, barHitY, 40, barHitH, () => this._stepSetting(key, step, min, max), { clip, focusable: false });
+
+        // Hit #4 (touch-only): direct touch tap & drag across the full bar
+        this._addHit(trackX - 4, barHitY, trackW + 8, barHitH, () => {}, {
             clip,
             focusable: false,
             slider: { key, min, max, step, trackX, trackW },
@@ -1266,8 +1366,10 @@ class CidUi {
             this._renderDetailShell(c, model, lang, accent, s, modes);
         }
 
-        // Right-side cascading choice drawer, Credits drawer, or confirmation modal
-        if (this.confirmModal) {
+        // Right-side cascading choice drawer, Credits drawer, or centered modal
+        if (this.diagModal) {
+            this._renderDiagModal(c, lang, accent);
+        } else if (this.confirmModal) {
             this._renderConfirmModal(c, lang, accent);
         } else if (this.picker) {
             this._renderPickerDrawer(c, lang, accent);
@@ -1283,8 +1385,9 @@ class CidUi {
             }
             if (this.focusIdx >= 0 && this.focusIdx < focusables.length) {
                 const fh = focusables[this.focusIdx];
+                const isEditingFocused = Boolean(this.editingSlider && fh.sliderRow && fh.sliderRow.key === this.editingSlider.key);
                 if (fh.clip) c.setClip(fh.clip.x, fh.clip.y, fh.clip.w, fh.clip.h);
-                c.strokeRect(fh.x + 1, fh.y + 1, fh.w - 2, fh.h - 2, 2, COL.focusRing);
+                c.strokeRect(fh.x + 1, fh.y + 1, fh.w - 2, fh.h - 2, isEditingFocused ? 3 : 2, isEditingFocused ? accent.hex : COL.focusRing);
                 c.clearClip();
             }
         }
@@ -2466,9 +2569,17 @@ class CidUi {
                 const rIdx = Math.floor(i / 2);
                 const rx = col === 0 ? x : col2X;
                 const ry = y + rIdx * rowH;
-                c.textClipped(rows[i].title || '', rx + 12, ry + 32, 19, COL.textMute, colW - 24, { font: 'label' });
-                c.textClipped(rows[i].detail || '--', rx + 12, ry + 63, 20, COL.textPri, colW - 24, { font: 'label' });
+                const rGroup = grp.title || '';
+                const rTitle = rows[i].title || '';
+                const rDetail = rows[i].detail || '--';
+                if (this.diagModal && this.diagModal.group === rGroup && this.diagModal.title === rTitle) {
+                    this.diagModal.detail = rDetail;
+                }
+                c.textClipped(rTitle, rx + 12, ry + 32, 19, COL.textMute, colW - 42, { font: 'label' });
+                c.textClipped(rDetail, rx + 12, ry + 63, 20, COL.textPri, colW - 42, { font: 'label' });
+                this._drawChevronRight(c, rx + colW - 18, ry + Math.round(rowH / 2), [255, 255, 255, 68]);
                 c.fillRect(rx, ry + rowH - 1, colW, 1, COL.hairline);
+                this._addHit(rx, ry, colW, rowH, () => this.openDiagDetail(rGroup, rTitle, rDetail), { clip });
             }
             y += Math.ceil(rows.length / 2) * rowH + 8;
         }
@@ -2700,6 +2811,75 @@ class CidUi {
             if (typeof cb === 'function') cb(persist);
             this.requestRedraw();
         }, { overlay: true, selected: true });
+    }
+
+    // ==================== DIAGNOSTICS FULL-ENTRY DETAIL POPUP ====================
+
+    _renderDiagModal(c, lang, accent) {
+        const m = this.diagModal;
+        if (!m) return;
+        // Full-screen dim scrim — tap outside to close
+        c.fillRect(0, 0, this.w, this.h, [0, 0, 0, 200]);
+        this._addHit(0, 0, this.w, this.h, () => this.closeOverlay(), { focusable: false, overlay: true });
+
+        const mw = Math.min(1120, this.w - 140);
+        const titleLines = c.wrapText(m.title || '', 26, mw - 76, { font: 'bold' }, 3);
+        const rawDetail = String(m.detail == null ? '--' : m.detail);
+        const detailParas = rawDetail.split('\n');
+        const detailLines = [];
+        for (let p = 0; p < detailParas.length; p++) {
+            const ls = c.wrapText(detailParas[p], 23, mw - 116, { font: 'label' }, 8);
+            for (let k = 0; k < ls.length && detailLines.length < 8; k++) {
+                detailLines.push(ls[k]);
+            }
+        }
+        if (!detailLines.length) detailLines.push('--');
+
+        const headH = 54 + titleLines.length * 34;
+        const boxH = Math.max(82, detailLines.length * 34 + 34);
+        const mh = Math.min(this.h - 60, headH + 22 + boxH + 88);
+        const mx = Math.round((this.w - mw) / 2);
+        const my = Math.round((this.h - mh) / 2);
+
+        // Absorb taps inside modal card so they don't hit outer scrim
+        this._addHit(mx, my, mw, mh, () => {}, { focusable: false, overlay: true });
+
+        c.fillGradV(mx, my, mw, mh, COL.drawerTop, COL.drawerBot);
+        c.strokeRect(mx, my, mw, mh, 1, COL.borderBright);
+        c.fillRect(mx, my, mw, 4, accent.hex);
+
+        // Group micro-header + untruncated wrapped title
+        if (m.group) {
+            c.textClipped(String(m.group).toUpperCase(), mx + 36, my + 38, 17, COL.textMute, mw - 72, { font: 'bold' });
+        }
+        for (let i = 0; i < titleLines.length; i++) {
+            c.text(titleLines[i], mx + 36, my + 74 + i * 34, 26, '#ffffff', { font: 'bold' });
+        }
+        const divY = my + headH + 6;
+        c.fillRect(mx + 32, divY, mw - 64, 1, COL.hairlineStrong);
+
+        // Full untruncated detail box
+        const boxX = mx + 36;
+        const boxY = divY + 18;
+        const boxW = mw - 72;
+        const availBoxH = Math.max(72, (my + mh - 86) - boxY);
+        c.fillRect(boxX, boxY, boxW, availBoxH, [0, 0, 0, 105]);
+        c.strokeRect(boxX, boxY, boxW, availBoxH, 1, [255, 255, 255, 36]);
+        for (let i = 0; i < detailLines.length; i++) {
+            const ly = boxY + 40 + i * 34;
+            if (ly > boxY + availBoxH - 10) break;
+            c.text(detailLines[i], boxX + 20, ly, 23, COL.textPri, { font: 'label' });
+        }
+
+        // Bottom Close button
+        const btnW = 200;
+        const btnH = 50;
+        const btnX = mx + mw - 36 - btnW;
+        const btnY = my + mh - 70;
+        c.fillRect(btnX, btnY, btnW, btnH, accent.fill);
+        c.strokeRect(btnX, btnY, btnW, btnH, 1, accent.hex);
+        c.textClipped(tr(lang, 'cid.act.close', 'Close'), btnX + btnW / 2, btnY + 33, 22, '#ffffff', btnW - 16, { font: 'bold', align: 'center' });
+        this._addHit(btnX, btnY, btnW, btnH, () => this.closeOverlay(), { overlay: true, selected: true });
     }
 }
 
