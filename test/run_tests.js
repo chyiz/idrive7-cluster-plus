@@ -8925,6 +8925,100 @@ function inBox(x, y, box) {
         assert.strictEqual(sTo.yieldReason, 'safety_takeover');
     });
 
+    await test('74. Overview CCU focus skips top cards (switch + bottom link only) & 1-line compact HUD headway', () => {
+        const { CidUi } = require(path.join(APP_DIR, 'cid_ui'));
+        const { OverlayRenderer, formatLeadHeadwayParts } = require(path.join(APP_DIR, 'overlay_renderer'));
+        const appSpec = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'app.json'), 'utf8'));
+        const vals = {};
+        appSpec.settings.forEach((x) => { vals[x.key] = x.default; });
+        const settings = {
+            values: vals,
+            get: (k) => vals[k],
+            set: (k, v) => { vals[k] = v; },
+            item: (k) => appSpec.settings.find((x) => x.key === k),
+        };
+        const cid = new CidUi({
+            settings, spec: appSpec,
+            getLang: () => 'en',
+            getModel: () => ({
+                telemetry: { driveMode: 'comfort' },
+                units: unitsMod.US_PRESET,
+                profile: { vehicleType: 'phev', alerts: [] },
+            }),
+        });
+
+        // 1. Overview (Home Hub) CCU focus order: skip top card containers; focus switch + bottom settings link per card + 2 bottom cards
+        cid.goHome();
+        cid.renderToSurface(cid._rec);
+        const fHits = cid._focusableHits();
+        // Card 1: 3 switch segments + 1 footer = 4; Card 2: 2 + 1 = 3; Card 3: 2 + 1 = 3; Bottom row: 2 => 12 total
+        assert.strictEqual(fHits.length, 12, 'Overview must have 12 CCU focus targets (switches + bottom links + 2 utility cards), got ' + fHits.length);
+        // None of the 3 top cards' full-height container (h > 250) may be focusable
+        assert(!fHits.some((h) => h.h > 250), 'Top shelf card containers must NOT be focusable via iDrive CCU');
+        // Card 1 footer link is index 3 (right after Full / Map Only / Off), and clicking it opens 'cluster'
+        assert(fHits[3].h <= 70 && fHits[3].y >= 300, 'Index 3 must be Card 1 bottom settings link');
+        fHits[3].action();
+        assert.strictEqual(cid.view, 'cluster', 'Activating Card 1 bottom settings link must open Cluster view');
+        // Touching the top card header area still opens the view even though card container is non-focusable
+        cid.goHome();
+        cid.renderToSurface(cid._rec);
+        cid.handleTouch('down', 120, 60);
+        cid.handleTouch('up', 120, 60);
+        assert.strictEqual(cid.view, 'cluster', 'Touch tap on top card body must still open Cluster view');
+
+        // 2. HUD Lead-Car Headway compact mode is strictly 1 line (time only; no second line)
+        const lead = { active: true, gapM: 36, headwaySec: 1.8, relSpeedKmh: -10 };
+        const fullParts = formatLeadHeadwayParts(lead, unitsMod.US_PRESET, 'full');
+        const compParts = formatLeadHeadwayParts(lead, unitsMod.US_PRESET, 'compact');
+        assert.strictEqual(fullParts.primaryStr, '1.8s');
+        assert(fullParts.secDistStr.indexOf('ft') > 0 && fullParts.deltaStr.indexOf('mph') > 0, 'Full mode must show distance + closing speed');
+        assert.strictEqual(fullParts.singleLine, false);
+        assert.strictEqual(compParts.primaryStr, '1.8s');
+        assert.strictEqual(compParts.secDistStr, '', 'Compact mode must omit second-line distance');
+        assert.strictEqual(compParts.deltaStr, '', 'Compact mode must omit closing speed');
+        assert.strictEqual(compParts.singleLine, true);
+
+        // Verify _paintHudHeadway compact leaves bottom rows (y >= 34) completely clear vs full drawing Row 2 at y=36
+        const r = new OverlayRenderer({ allowPanel: true, log: { info() {}, warn() {}, error() {} } });
+        const model = {
+            lang: 'en',
+            units: unitsMod.US_PRESET,
+            profile: { vehicleType: 'phev', isEv: true, engineOn: false, mode: 'ev_drive', alerts: [], alertsByPage: {} },
+            efficiency: { evKmPerKwh: 5.5 },
+            telemetry: { speedKmh: 72, rpm: 0, stage: 'D', gear: 4, leadVehicle: lead },
+        };
+        const countBottomRows = (cv) => {
+            let n = 0;
+            for (let py = 33; py < cv.h; py++) {
+                for (let px = 0; px < cv.w; px++) {
+                    if (cv.d[(py * cv.w + px) * 4 + 3] > 60) n++;
+                }
+            }
+            return n;
+        };
+        r.render(model, { clusterSlotMode: 'off', hudMode: 'on', hudHeadway: 'full' }, 1000);
+        const fullBot = countBottomRows(r.layers.hud_headway.cv);
+        assert(fullBot > 40, 'Full headway mode must render Row 2 in bottom rows, got ' + fullBot);
+        r.render(model, { clusterSlotMode: 'off', hudMode: 'on', hudHeadway: 'compact' }, 1250);
+        const compBot = countBottomRows(r.layers.hud_headway.cv);
+        assert.strictEqual(compBot, 0, 'Compact 1-line headway mode must leave bottom rows empty, got ' + compBot);
+
+        // 3. HUD headway preview cards in CID UI have no green ACC car icon inside preview area
+        cid.openView('hud');
+        const hudCv = cid.renderToCanvas();
+        let greenAccPx = 0;
+        // Scan left column preview cards area (x=340..1080, y=320..520) for green ACC car rgb(52,211,153)
+        for (let py = 320; py < Math.min(540, hudCv.h); py++) {
+            for (let px = 340; px < Math.min(1080, hudCv.w); px++) {
+                const o = (py * hudCv.w + px) * 4;
+                if (hudCv.d[o + 1] > 100 && hudCv.d[o + 1] > hudCv.d[o] + 40 && hudCv.d[o + 1] > hudCv.d[o + 2] + 15) {
+                    greenAccPx++;
+                }
+            }
+        }
+        assert.strictEqual(greenAccPx, 0, 'Headway preview cards must not draw green ACC car icon, found ' + greenAccPx + ' green px');
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {

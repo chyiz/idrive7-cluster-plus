@@ -882,7 +882,8 @@ function formatLeadHeadwayParts(lead, units, mode) {
     const primaryCol = hasHw
         ? (lead.headwaySec < 1.0 ? COL.red : (lead.headwaySec < 1.5 ? COL.amber : COL.cyan))
         : (lead.gapM < 3.0 ? COL.amber : COL.cyan);
-    const secDistStr = hasHw ? distStr : '';
+    const isCompact = mode === 'compact';
+    const secDistStr = (!isCompact && hasHw) ? distStr : '';
 
     let deltaStr = '';
     let deltaCol = COL.softBlue;
@@ -894,7 +895,7 @@ function formatLeadHeadwayParts(lead, units, mode) {
             deltaCol = rv <= (isMph ? -10 : -16) ? COL.red : (rv < 0 ? COL.amber : COL.softBlue);
         }
     }
-    return { primaryStr, primaryCol, secDistStr, deltaStr, deltaCol, distStr };
+    return { primaryStr, primaryCol, secDistStr, deltaStr, deltaCol, distStr, singleLine: isCompact || (!secDistStr && !deltaStr) };
 }
 
 class OverlayRenderer {
@@ -4349,25 +4350,28 @@ class OverlayRenderer {
         if (!p) return;
 
         const rx = cv.w - 3;
-        const mainW = drawTextOutline(cv, p.primaryStr, rx, 20, 22, p.primaryCol, { font: 'num', align: 'right' });
+        const single = Boolean(p.singleLine);
+        const yOff = single ? 9 : 0;
+        const mainW = drawTextOutline(cv, p.primaryStr, rx, 20 + yOff, 22, p.primaryCol, { font: 'num', align: 'right' });
 
         // Crisp rear-car outline (hollow rear window + tires) + 2 tapered perspective headway bars
         const icX = Math.max(2, Math.round(rx - mainW - 24));
-        const carRoof = [[icX + 4, 2], [icX + 14, 2], [icX + 17, 7], [icX + 1, 7], [icX + 4, 2]];
+        const carRoof = [[icX + 4, 2 + yOff], [icX + 14, 2 + yOff], [icX + 17, 7 + yOff], [icX + 1, 7 + yOff], [icX + 4, 2 + yOff]];
         cv.polyline(carRoof, 3.0, COL.outline);
-        cv.fillRect(icX, 6, 18, 6, COL.outline);
+        cv.fillRect(icX, 6 + yOff, 18, 6, COL.outline);
         cv.polyline(carRoof, 1.5, p.primaryCol);
-        cv.fillRect(icX + 1, 7, 16, 4, p.primaryCol);
+        cv.fillRect(icX + 1, 7 + yOff, 16, 4, p.primaryCol);
         // Rear window dark cutout + two tire ticks
-        cv.convex([[icX + 5, 3.5], [icX + 13, 3.5], [icX + 14.5, 6.5], [icX + 3.5, 6.5]], COL.outline);
-        cv.fillRect(icX + 1, 11, 3, 2, p.primaryCol);
-        cv.fillRect(icX + 14, 11, 3, 2, p.primaryCol);
+        cv.convex([[icX + 5, 3.5 + yOff], [icX + 13, 3.5 + yOff], [icX + 14.5, 6.5 + yOff], [icX + 3.5, 6.5 + yOff]], COL.outline);
+        cv.fillRect(icX + 1, 11 + yOff, 3, 2, p.primaryCol);
+        cv.fillRect(icX + 14, 11 + yOff, 3, 2, p.primaryCol);
         // Perspective headway range bars below rear bumper
-        cv.fillRect(icX + 2, 14, 14, 3, COL.outline);
-        cv.fillRect(icX + 3, 15, 12, 1.6, p.primaryCol);
-        cv.fillRect(icX, 18, 18, 3, COL.outline);
-        cv.fillRect(icX + 1, 19, 16, 1.6, p.primaryCol);
+        cv.fillRect(icX + 2, 14 + yOff, 14, 3, COL.outline);
+        cv.fillRect(icX + 3, 15 + yOff, 12, 1.6, p.primaryCol);
+        cv.fillRect(icX, 18 + yOff, 18, 3, COL.outline);
+        cv.fillRect(icX + 1, 19 + yOff, 16, 1.6, p.primaryCol);
 
+        if (single) return;
         if (p.deltaStr && p.secDistStr) {
             const dW = drawTextOutline(cv, p.deltaStr, rx, 36, 13, p.deltaCol, { font: 'bold', align: 'right' });
             drawTextOutline(cv, p.secDistStr, rx - dW - 6, 36, 13, COL.softBlue, { font: 'bold', align: 'right' });

@@ -1514,8 +1514,8 @@ class CidUi {
             c.strokeRect(x, topY, cardW, cardH, 1, COL.border);
             c.fillRect(x, topY, cardW, 3, card.isOn ? accent.hex : [255, 255, 255, 22]);
 
-            // Card click target (registered BEFORE segment bar so segment clicks win!)
-            this._addHit(x, topY, cardW, cardH, () => this.openView(card.id));
+            // Touch-only whole-card click target (iDrive rotary skips the card frame and focuses the switch + bottom link!)
+            this._addHit(x, topY, cardW, cardH, () => this.openView(card.id), { focusable: false });
 
             // Header: icon + title + status tag
             this._drawIcon(c, card.icon, x + 42, topY + 50, card.isOn ? '#ffffff' : COL.textMute);
@@ -1531,10 +1531,12 @@ class CidUi {
                 c.text(lines[li], x + 26, topY + 200 + li * 34, 22, COL.textSec, { font: 'label' });
             }
 
-            // Footer separator + label + chevron
-            c.fillRect(x + 26, topY + cardH - 68, cardW - 52, 1, COL.hairline);
+            // Footer separator + label + chevron (focused right after the card's mode switch via iDrive CCU)
+            const footY = topY + cardH - 68;
+            c.fillRect(x + 26, footY, cardW - 52, 1, COL.hairline);
             c.textClipped(card.foot, x + 26, topY + cardH - 26, 23, card.isOn ? [255, 255, 255, 235] : COL.textMute, cardW - 88, { font: 'label' });
             this._drawChevronRight(c, x + cardW - 34, topY + cardH - 35, card.isOn ? COL.textSec : COL.textDim);
+            this._addHit(x + 1, footY, cardW - 2, 67, () => this.openView(card.id), { focusable: true });
         }
 
         // Bottom Row: 2 wide BMW utility panels
@@ -2213,25 +2215,18 @@ class CidUi {
             c.strokeRect(cx0, y, cardW, cardH, sel ? 2 : 1, sel ? accent.hex : COL.border);
             c.fillRect(cx0, y, cardW, 3, sel ? accent.hex : [255, 255, 255, 22]);
 
-            // Dark HUD windshield preview area
+            // Dark HUD windshield preview area (shows only the widget itself)
             const px = cx0 + 8, py = y + 10, pw = cardW - 16, ph = prevH - 12;
+            const boxCx = px + Math.round(pw / 2);
             c.fillRect(px, py, pw, ph, '#06090f');
             c.strokeRect(px, py, pw, ph, 1, [255, 255, 255, 22]);
 
-            // Subtle horizon + muted BMW green ACC car silhouette below (context cue)
-            const accY = py + ph - 22;
-            c.fillRect(px + 12, accY - 7, pw - 24, 1, [255, 255, 255, 16]);
-            const accCx = px + Math.round(pw / 2);
-            const accCol = [52, 211, 153, item.val === 'off' ? 110 : 88];
-            c.fillRect(accCx - 16, accY + 2, 32, 8, accCol);
-            c.polyline([[accCx - 12, accY + 2], [accCx - 8, accY - 4], [accCx + 8, accY - 4], [accCx + 12, accY + 2]], 2, accCol);
-            c.fillRect(accCx - 14, accY + 10, 5, 3, accCol);
-            c.fillRect(accCx + 9, accY + 10, 5, 3, accCol);
-
             if (item.val === 'off') {
-                c.text(tr(lang, 'cid.hud.noBadge', 'No badge'), accCx, py + 44, 18, COL.textDim, { font: 'label', align: 'center' });
+                c.text(tr(lang, 'cid.hud.noBadge', 'No badge'), boxCx, py + Math.round(ph / 2) + 7, 19, COL.textDim, { font: 'label', align: 'center' });
             } else {
-                // Vector miniature of the real HUD headway badge (rear car + perspective bars + 1.8s + dist [+ closing speed])
+                // Vector miniature of the real HUD headway badge:
+                //   Full: 2 lines ([car icon] 1.8s + distance & closing speed)
+                //   Compact: 1 clean line ([car icon] 1.8s only)
                 const cyan = '#38c7ff';
                 const softBlue = '#9ec5eb';
                 const amber = '#ffb347';
@@ -2239,7 +2234,7 @@ class CidUi {
                 const iconW = 25;
                 const row1Tot = iconW + 10 + timeW;
                 const icX = px + Math.round((pw - row1Tot) / 2);
-                const icY = py + 16;
+                const icY = item.val === 'full' ? (py + 22) : (py + Math.round((ph - 28) / 2));
                 // Rear-car silhouette (scaled 1.35x from real HUD)
                 c.polyline([[icX + 5, icY + 2], [icX + 20, icY + 2], [icX + 24, icY + 10], [icX + 1, icY + 10], [icX + 5, icY + 2]], 2, cyan);
                 c.fillRect(icX + 1, icY + 10, 23, 6, cyan);
@@ -2252,17 +2247,15 @@ class CidUi {
                 // Row 1: headway timer '1.8s'
                 c.text('1.8s', icX + iconW + 10, icY + 25, 28, cyan, { font: 'bold' });
 
-                // Row 2: distance (+ amber closing speed in Full mode)
+                // Row 2: distance + amber closing speed (Full mode only)
                 if (item.val === 'full') {
-                    const row2Y = py + 70;
+                    const row2Y = py + 82;
                     const dW = c.textWidth(distTxt, 17, { font: 'bold' });
                     const dlW = c.textWidth(deltaTxt, 17, { font: 'bold' });
                     const tot = dW + 10 + dlW;
                     const sx = px + Math.round((pw - tot) / 2);
                     c.text(distTxt, sx, row2Y, 17, softBlue, { font: 'bold' });
                     c.text(deltaTxt, sx + dW + 10, row2Y, 17, amber, { font: 'bold' });
-                } else {
-                    c.text(distTxt, accCx, py + 70, 17, softBlue, { font: 'bold', align: 'center' });
                 }
             }
 

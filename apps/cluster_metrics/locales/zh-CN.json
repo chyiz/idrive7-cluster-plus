@@ -164,7 +164,7 @@
     "Always keep Cluster+ HUD": "始终保持 Cluster+ HUD",
     "Lead-car headway (HUD)": "前车车距显示 (HUD)",
     "Time + distance + closing speed": "时间 + 距离 + 相对速度",
-    "Time + distance only": "仅时间 + 距离",
+    "Time only (1 line)": "仅时间 (单行)",
     "HUD Line 1 (top)": "HUD 第 1 行 (顶部)",
     "Efficiency + Gear": "瞬时能耗 + 挡位",
     "Efficiency (mi/kWh or MPG)": "瞬时能耗 / 油耗",
