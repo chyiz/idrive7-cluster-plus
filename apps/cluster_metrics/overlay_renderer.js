@@ -1330,8 +1330,8 @@ class OverlayRenderer {
         const gearDisplay = isBevCar
             ? 'off'
             : ((mClusterSafe && rawGearDisplay === 'next_to_d') ? 'below_speed' : rawGearDisplay);
-        const belowSpeedLine1 = s.belowSpeedLine1 || 'efficiency';
-        const belowSpeedLine2 = s.belowSpeedLine2 || 'power';
+        const belowSpeedLine1 = s.belowSpeedLine1 === false ? 'off' : (s.belowSpeedLine1 || 'efficiency');
+        const belowSpeedLine2 = s.belowSpeedLine2 === false ? 'off' : (s.belowSpeedLine2 || 'power');
         const showBsLine1 = belowSpeedLine1 !== 'off';
         const showBsLine2 = belowSpeedLine2 !== 'off';
         const brakeMode = s.brakeIndicator || 'bar_num';

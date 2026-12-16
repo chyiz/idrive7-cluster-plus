@@ -10,8 +10,8 @@ const path = require('path');
 const SUPPORTED_LANGS = ['en', 'es', 'zh-CN'];
 const LANG_FALLBACK_NAMES = {
     en: 'English',
-    es: 'Spanish',
-    'zh-CN': 'Chinese (Simplified)',
+    es: 'Español',
+    'zh-CN': '简体中文',
 };
 
 const HMI_BY_NUM = {

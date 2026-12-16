@@ -838,7 +838,7 @@ function inBox(x, y, box) {
         });
         const clusterCont = Object.values(uiDesc.containers).find((c) => c.name === 'CLUSTER');
         const chgComp = Object.values(clusterCont.components).find((c) => c.name === 'WIDGET_CHARGING');
-        assert(chgComp && chgComp.type === 'checkBox', 'CLUSTER must include WIDGET_CHARGING checkbox');
+        assert(!chgComp, 'CLUSTER must not include read-only WIDGET_CHARGING checkbox (charging finish time is always auto-active)');
 
         const appVer = JSON.parse(fs.readFileSync(path.join(ROOT, 'apps', 'cluster_metrics', 'app.json'), 'utf8')).version;
         const enObj = JSON.parse(fs.readFileSync(path.join(ROOT, 'dist', 'cluster_metrics', 'rhmiData', 'strings', 'en_GB.json'), 'utf8'));
@@ -8458,10 +8458,10 @@ function inBox(x, y, box) {
         const r = new OverlayRenderer({ log: { info() {}, warn() {}, error() {} } });
         r.cr = fakeCr;
         const s = {
-            clusterDisplayMode: 'cluster', hudEnabled: true, widgetMedia: true,
+            clusterSlotMode: 'panel_only', hudMode: 'on', widgetMedia: true,
             belowSpeedLine1: 'efficiency', belowSpeedLine2: 'power', gearDisplay: 'next_to_d',
-            cabinTempDisplay: true, hvSocGauge: true, brakeIndicator: 'both',
-            cornerLeftDisplay: 'oil_coolant', cornerRightDisplay: 'auto',
+            cabinTempDisplay: true, hvSocGauge: true, brakeIndicator: 'bar_num',
+            cornerLeftDisplay: 'oil_cool', cornerRightDisplay: 'auto',
         };
         const m = {
             telemetry: {
@@ -8483,7 +8483,7 @@ function inBox(x, y, box) {
         assert.strictEqual(paintCalls, 0, 'Unchanged corner_left must not repaint across identical ticks');
 
         // Hide cluster for > 10s -> idle layer pixel buffers must be reclaimed!
-        const sOff = Object.assign({}, s, { clusterDisplayMode: 'off', hudEnabled: false });
+        const sOff = Object.assign({}, s, { clusterSlotMode: 'off', hudMode: 'off' });
         r.render(m, sOff, 3000);
         r.render(m, sOff, 14000);
         assert.strictEqual(r.layers.right_widget.cv, null, 'Hidden right_widget Canvas must be reclaimed after 10s idle');
@@ -8492,6 +8492,74 @@ function inBox(x, y, box) {
         // Turning cluster back on lazily recreates Canvas cleanly
         r.render(m, s, 15000);
         assert(r.layers.right_widget.cv && r.layers.right_widget.visible, 'Re-enabling cluster must lazily restore right_widget Canvas');
+    });
+
+    /* 70. Settings cleanup: Map-Only notice, Bar only wording, belowSpeedLine choice toggle & native language autonyms */
+    await test('Settings cleanup: Map-Only notice, Bar only wording, belowSpeedLine choice toggle & native language autonyms', () => {
+        const appSpec = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'app.json'), 'utf8'));
+        const { CidUi } = require(path.join(APP_DIR, 'cid_ui'));
+        const { OverlayRenderer } = require(path.join(APP_DIR, 'overlay_renderer'));
+
+        // 1. Native language autonyms across EN, ES, ZH-CN
+        const langSet = appSpec.settings.find((x) => x.key === 'language');
+        const langOpts = new Map(langSet.options);
+        assert.strictEqual(langOpts.get('en'), 'English');
+        assert.strictEqual(langOpts.get('es'), 'Español');
+        assert.strictEqual(langOpts.get('zh-CN'), '简体中文');
+
+        const vals = {};
+        appSpec.settings.forEach((x) => { vals[x.key] = x.default; });
+        const settings = {
+            values: vals,
+            get: (k) => vals[k],
+            set: (k, v) => { vals[k] = v; },
+            item: (k) => appSpec.settings.find((x) => x.key === k),
+        };
+        let curLang = 'en';
+        const cid = new CidUi({
+            settings, spec: appSpec,
+            getLang: () => curLang,
+            getModel: () => ({ telemetry: { driveMode: 'comfort' }, units: { system: 'us', tempUnit: 'F', pressUnit: 'psi' }, profile: { vehicleType: 'phev', alerts: [] } }),
+        });
+        ['en', 'es', 'zh-CN'].forEach((l) => {
+            const choices = cid._settingChoices('language', l);
+            const map = new Map(choices);
+            assert.strictEqual(map.get('en'), 'English', 'en option must stay English in ' + l);
+            assert.strictEqual(map.get('es'), 'Español', 'es option must stay Español in ' + l);
+            assert.strictEqual(map.get('zh-CN'), '简体中文', 'zh-CN option must stay 简体中文 in ' + l);
+        });
+
+        // 2. Consistent "Bar only" wording on both brakeIndicator & mapRightBrake
+        ['brakeIndicator', 'mapRightBrake'].forEach((k) => {
+            const st = appSpec.settings.find((x) => x.key === k);
+            const mOpt = new Map(st.options);
+            assert.strictEqual(mOpt.get('bar_only'), 'Bar only', k + ' bar_only must say Bar only');
+        });
+
+        // 3. belowSpeedLine1/2 CID toggles must write 'off'/'efficiency' and 'off'/'power' (never boolean)
+        cid.openView('cluster');
+        cid.setClusterSub('readouts');
+        cid.renderToSurface(cid._rec);
+        const bs1Hit = cid.hits.find((h) => h.action && !h.rail && h.x >= 360 && h.x < 900 && h.y >= 120 && h.y <= 220);
+        assert(bs1Hit, 'belowSpeedLine1 toggle row must have hit target');
+        bs1Hit.action();
+        assert.strictEqual(vals.belowSpeedLine1, 'off', 'Toggling belowSpeedLine1 off in CID must store string "off"');
+        cid.renderToSurface(cid._rec);
+        const bs1Hit2 = cid.hits.find((h) => h.action && !h.rail && h.x >= 360 && h.x < 900 && h.y >= 120 && h.y <= 220);
+        bs1Hit2.action();
+        assert.strictEqual(vals.belowSpeedLine1, 'efficiency', 'Toggling belowSpeedLine1 back on must store "efficiency"');
+
+        // OverlayRenderer must also tolerate legacy corrupted boolean false as off
+        const r = new OverlayRenderer({ log: { info() {}, warn() {}, error() {} } });
+        const model = {
+            telemetry: { speedKmh: 50, rpm: 1800, gear: 3, stage: 'D', program: 'D', driveMode: 'comfort' },
+            units: { system: 'us', speedUnit: 'mph', tempUnit: 'F', pressUnit: 'psi', distUnit: 'mi', fuelEffUnit: 'mpg', evEffUnit: 'mi_kwh' },
+            profile: { vehicleType: 'phev', isEv: false, engineOn: true, mode: 'ice', alerts: [], alertsByPage: {} },
+            efficiency: { instMpg: 30 },
+            lang: 'en',
+        };
+        r.render(model, { clusterSlotMode: 'panel_only', belowSpeedLine1: false, belowSpeedLine2: false, gearDisplay: 'next_to_d' }, 5000);
+        assert.strictEqual(r.lastSummary.showBelowSpeed, false, 'Legacy corrupted boolean false on belowSpeedLine1/2 must hide below_speed');
     });
 
     console.log('\nAll ' + passed + ' tests passed.');

@@ -380,11 +380,6 @@
         "widgetPerformance",
         "widgetHealth",
         [
-          "checkbox",
-          "WIDGET_CHARGING",
-          "Right widget: Charging finish time (auto)"
-        ],
-        [
           "tworow",
           "BTN_WIDGET_ORDER",
           "Right widget order"
@@ -940,11 +935,11 @@
         ],
         [
           "es",
-          "Spanish"
+          "Español"
         ],
         [
           "zh-CN",
-          "Chinese (Simplified)"
+          "简体中文"
         ]
       ]
     },
@@ -1375,11 +1370,11 @@
       "options": [
         [
           "bar_num",
-          "Segments + bar / g"
+          "Bar + Force"
         ],
         [
           "bar_only",
-          "Segments only"
+          "Bar only"
         ],
         [
           "off",
@@ -1781,7 +1776,7 @@
         ],
         [
           "bar_only",
-          "Segments only"
+          "Bar only"
         ],
         [
           "off",

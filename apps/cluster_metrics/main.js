@@ -631,7 +631,6 @@ mgu.run({
                 'SET_WIDGETEFFICIENCY',
                 'SET_WIDGETPERFORMANCE',
                 'SET_WIDGETHEALTH',
-                'WIDGET_CHARGING',
                 'BTN_WIDGET_ORDER',
                 'HDR_CL_GAUGES',
                 'SET_GEARDISPLAY',
@@ -858,12 +857,8 @@ mgu.run({
             tick(Date.now(), true);
         }
 
-        function syncChargingWidgetCheckbox(model, force) {
-            const active = Boolean(model && model.telemetry && model.telemetry.charging && model.telemetry.charging.active);
-            if (!force && lastChargingActive === active) return;
-            lastChargingActive = active;
-            ui.enabled('WIDGET_CHARGING', false);
-            ui.checked('WIDGET_CHARGING', active);
+        function syncChargingWidgetCheckbox() {
+            // Charging finish time widget is always active automatically while plugged in (no UI toggle).
         }
 
         function syncAlertPreviewStatus(model) {
@@ -1681,12 +1676,6 @@ mgu.run({
             hudVisible = true;
             syncHudModeVisibility(true);
             ui.open('HUD');
-        });
-
-        ui.onClick('WIDGET_CHARGING', () => {
-            // Auto-managed read-only status indicator: cannot be turned off while charging or enabled when not charging
-            ui.enabled('WIDGET_CHARGING', false);
-            ui.checked('WIDGET_CHARGING', Boolean(lastChargingActive));
         });
 
         ui.onClick('BTN_DIAG', () => {

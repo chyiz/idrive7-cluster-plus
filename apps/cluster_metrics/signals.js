@@ -3057,8 +3057,8 @@ class SignalHub {
         const mapRightMode = s.mapRightDisplay !== undefined ? s.mapRightDisplay : (s.cornerRightDisplay || 'auto');
         const mapBrakeMode = s.mapRightBrake !== undefined ? s.mapRightBrake : (s.brakeIndicator || 'bar_num');
 
-        const wantBelow1 = wantPanel && (s.belowSpeedLine1 || 'efficiency') !== 'off';
-        const wantBelow2 = wantPanel && (s.belowSpeedLine2 || 'power') !== 'off';
+        const wantBelow1 = wantPanel && s.belowSpeedLine1 !== false && (s.belowSpeedLine1 || 'efficiency') !== 'off';
+        const wantBelow2 = wantPanel && s.belowSpeedLine2 !== false && (s.belowSpeedLine2 || 'power') !== 'off';
         const wantGapAhead = (wantHud && ((s.hudHeadway || 'full') !== 'off' || anyHudHeadway)) || forceAll;
         const wantClimate = (wantPanel && s.cabinTempDisplay !== false) || (wantMap && mapRightMode === 'cabin') || forceAll;
         const wantMedia = (wantPanel && mediaEnabled) || forceAll;

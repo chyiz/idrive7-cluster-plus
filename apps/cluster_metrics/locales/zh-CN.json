@@ -20,6 +20,8 @@
     "Language": "界面语言",
     "Auto (follow iDrive)": "自动 (跟随 iDrive)",
     "English": "English",
+    "Español": "Español",
+    "简体中文": "简体中文",
     "Spanish": "Español",
     "Chinese (Simplified)": "简体中文",
     "Display Language": "显示语言",
@@ -96,7 +98,6 @@
     "Right widget: Efficiency & trip": "右侧卡片：能效与行程数据",
     "Right widget: Performance & gearbox": "右侧卡片：性能与变速箱",
     "Right widget: Vehicle health & tires": "右侧卡片：车况体检与胎压监控",
-    "Right widget: Charging finish time (auto)": "右侧卡片：充电完成时间 (自动)",
     "Right widget order": "右侧卡片排序",
     "Below speed Line 1 (top)": "车速下方第 1 行 (上)",
     "Efficiency / Charging kW": "瞬时能耗 / 充电功率",
@@ -107,8 +108,7 @@
     "Next to D (bottom bar)": "底栏 D 挡旁",
     "Below speed": "车速下方",
     "Friction brake indicator": "机械刹车指示条",
-    "Segments + bar / g": "分段进度 + 压力 / G 值",
-    "Segments only": "仅分段进度条",
+    "Bar only": "仅显示进度条",
     "Bottom-right indicator": "右下角指示数据",
     "Auto (12V % / 12V V / IAT)": "自动 (12V 电量 / 电压 / 进气温度)",
     "12V battery %": "12V 蓄电池电量 %",
@@ -759,7 +759,6 @@
     "cid.toast.orderReset": "已恢复默认卡片顺序",
     "cid.toast.hudReset": "HUD 位置已居中复位",
     "cid.sub.mediaAlbum": "在歌手下方第 3 行显示专辑名称",
-    "cid.sub.chargingAuto": "插枪充电时自动显示",
     "cid.sub.backdropCal": "微调专辑封面背景边缘轮廓",
     "cid.cal.stepSize": "步长",
     "cid.sev.crit": "严重警报",
@@ -783,6 +782,7 @@
     "cid.hud.line3": "第 3 行 (底部)",
     "cid.hud.offsetX": "水平偏移",
     "cid.hud.offsetY": "垂直偏移",
-    "cid.hud.noBadge": "不显示"
+    "cid.hud.noBadge": "不显示",
+    "cid.notice.mapOnly": "仅地图模式叠加层仅在仪表盘中央显示地图时可见；当仪表盘显示宝马原厂逐向导航指引时会自动隐藏。"
   }
 }

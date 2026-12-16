@@ -1609,8 +1609,25 @@ class CidUi {
             const mapRightVal = s.mapRightDisplay !== undefined ? s.mapRightDisplay : (s.cornerRightDisplay || 'auto');
             const mapRightGearOn = s.mapRightGear !== undefined ? (s.mapRightGear !== false) : ((s.gearDisplay || 'next_to_d') === 'next_to_d');
 
+            // Top full-width notice explaining when Map Only overlays appear
+            let topNoticeY = bodyY - this.detailScroll;
+            const noticeText = tr(
+                lang,
+                'cid.notice.mapOnly',
+                'Map Only overlays only appear while the map is displayed in the center of the instrument cluster. They are hidden while stock BMW turn-by-turn navigation guidance is shown on the cluster.'
+            );
+            const noticeLines = c.wrapText(noticeText, 19, w - 42, { font: 'label' }, 3);
+            const noticeH = Math.max(58, 22 + noticeLines.length * 25);
+            c.fillRect(x, topNoticeY + 4, w, noticeH, [255, 255, 255, 10]);
+            c.fillRect(x, topNoticeY + 4, 3, noticeH, accent.hex);
+            c.strokeRect(x, topNoticeY + 4, w, noticeH, 1, COL.hairlineStrong);
+            for (let nl = 0; nl < noticeLines.length; nl++) {
+                c.text(noticeLines[nl], x + 20, topNoticeY + 29 + nl * 25, 19, COL.textSec, { font: 'label' });
+            }
+            const colsStartY = topNoticeY + noticeH + 16;
+
             // Left column: Map Left Side readout + independent Left X/Y position + phone-call yield
-            let y1 = bodyY - this.detailScroll;
+            let y1 = colsStartY;
             y1 = this._drawSectionHeader(c, x, y1, colW, tr(lang, 'cid.hdr.mapLeft', 'Map Left Side'), null, null, clip);
             y1 = this._drawPickerRow(c, x, y1, colW, trRhmi(lang, 'Map left readout'),
                 this._settingOptionLabel('mapLeftDisplay', mapLeftVal, lang),
@@ -1621,7 +1638,7 @@ class CidUi {
                 s.clusterCallYield === true, () => this._toggleSetting('clusterCallYield'), accent, clip);
 
             // Right column: Map Right Side readout + gear + brake bar + independent Right X/Y position
-            let y2 = bodyY - this.detailScroll;
+            let y2 = colsStartY;
             y2 = this._drawSectionHeader(c, col2X, y2, colW, tr(lang, 'cid.hdr.mapRight', 'Map Right Side'), null, null, clip);
             y2 = this._drawPickerRow(c, col2X, y2, colW, trRhmi(lang, 'Map right readout'),
                 this._settingOptionLabel('mapRightDisplay', mapRightVal, lang),
@@ -1630,7 +1647,7 @@ class CidUi {
                 mapRightGearOn, () => this._setSetting('mapRightGear', !mapRightGearOn), accent, clip);
             y2 = this._drawSegmentRow(c, col2X, y2, colW, trRhmi(lang, 'Map friction brake bar'), 'mapRightBrake', [
                 ['bar_num', tr(lang, 'cid.short.barForce', 'Bar + Force')],
-                ['bar_only', trRhmi(lang, 'Segments only')],
+                ['bar_only', trRhmi(lang, 'Bar only')],
                 ['off', trRhmi(lang, 'Off')],
             ], accent, clip);
             y2 = this._drawSliderRow(c, col2X, y2, colW, tr(lang, 'cid.map.rightX', 'Right horizontal offset'), 'mapRightX', -48, 48, 4, fmtSignedPx(s.mapRightX), accent, clip);
@@ -1704,7 +1721,6 @@ class CidUi {
 
             y = tileY + tileH + 18;
             y = this._drawSectionHeader(c, x, y, w, tr(lang, 'cid.hdr.widgetOpts', 'Widget Options'), null, null, clip);
-            const chargingActive = Boolean(model && model.telemetry && model.telemetry.charging && model.telemetry.charging.active);
             const yL = this._drawCheckRow(
                 c, x, y, colW,
                 trRhmi(lang, 'Media widget: Show album name'),
@@ -1713,22 +1729,16 @@ class CidUi {
                 () => this._toggleSetting('mediaShowAlbum'),
                 accent, clip
             );
-            const yR = this._drawCheckRow(
-                c, col2X, y, colW,
-                trRhmi(lang, 'Right widget: Charging finish time (auto)'),
-                tr(lang, 'cid.sub.chargingAuto', 'Automatically shown while plugged in'),
-                chargingActive,
-                null,
-                accent, clip, true
-            );
-            maxBottom = Math.max(yL, yR) + this.detailScroll;
+            maxBottom = yL + this.detailScroll;
         } else if (this.clusterSub === 'readouts') {
             let y1 = bodyY - this.detailScroll;
+            const bs1On = s.belowSpeedLine1 !== 'off' && s.belowSpeedLine1 !== false;
+            const bs2On = s.belowSpeedLine2 !== 'off' && s.belowSpeedLine2 !== false;
             y1 = this._drawSectionHeader(c, x, y1, colW, trRhmi(lang, 'Below Speedometer'), null, null, clip);
             y1 = this._drawCheckRow(c, x, y1, colW, trRhmi(lang, 'Below speed Line 1 (top)'), trRhmi(lang, 'Efficiency / Charging kW'),
-                s.belowSpeedLine1 !== false, () => this._toggleSetting('belowSpeedLine1'), accent, clip);
+                bs1On, () => this._setSetting('belowSpeedLine1', bs1On ? 'off' : 'efficiency'), accent, clip);
             y1 = this._drawCheckRow(c, x, y1, colW, trRhmi(lang, 'Below speed Line 2 (bottom)'), trRhmi(lang, 'Power / RPM & Boost'),
-                s.belowSpeedLine2 !== false, () => this._toggleSetting('belowSpeedLine2'), accent, clip);
+                bs2On, () => this._setSetting('belowSpeedLine2', bs2On ? 'off' : 'power'), accent, clip);
             y1 = this._drawSectionHeader(c, x, y1 + 8, colW, trRhmi(lang, 'Bottom Corners'), null, null, clip);
             y1 = this._drawSegmentRow(c, x, y1, colW, trRhmi(lang, 'Bottom-left temperatures'), 'cornerLeftDisplay', [
                 ['oil_cool', trRhmi(lang, 'Oil + Coolant')],
@@ -1748,7 +1758,7 @@ class CidUi {
             ], accent, clip);
             y2 = this._drawSegmentRow(c, col2X, y2, colW, trRhmi(lang, 'Friction brake indicator'), 'brakeIndicator', [
                 ['bar_num', tr(lang, 'cid.short.barForce', 'Bar + Force')],
-                ['bar_only', trRhmi(lang, 'Segments only')],
+                ['bar_only', trRhmi(lang, 'Bar only')],
                 ['off', trRhmi(lang, 'Off')],
             ], accent, clip);
             y2 = this._drawCheckRow(c, col2X, y2, colW, trRhmi(lang, 'Cabin temperature'), null,
