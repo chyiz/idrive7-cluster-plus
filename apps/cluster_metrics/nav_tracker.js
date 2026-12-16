@@ -1159,36 +1159,43 @@ class NavTracker {
         return Object.assign({}, m, { lanes: lanesOut });
     }
 
-    _pollStatusFiles(nowWallMs) {
-        if (nowWallMs - this.lastStatusPoll < 500) return;
-        this.lastStatusPoll = nowWallMs;
-        try {
-            const crTxt = fs.readFileSync(this.crStatusPath, 'utf8');
-            const parsed = parseHudStatusText(crTxt);
-            this.dcsmMiniMap = parsed.miniMapScene;
-            this.slot321Active = parsed.slot321Active;
-            this.slot321Content = parsed.slot321Content;
-            this.hudSlots = parsed.hudSlots;
-        } catch (e) {
-            this.dcsmMiniMap = false;
-            this.slot321Active = false;
-            this.slot321Content = '';
-            this.hudSlots = '';
+    _pollStatusFiles(nowWallMs, routeActive) {
+        const crInterval = (routeActive || this.slot321Active || this.dcsmMiniMap) ? 500 : 900;
+        if (this.lastStatusPoll <= 0 || nowWallMs < this.lastStatusPoll || nowWallMs - this.lastStatusPoll >= crInterval) {
+            this.lastStatusPoll = nowWallMs;
+            try {
+                const crTxt = fs.readFileSync(this.crStatusPath, 'utf8');
+                const parsed = parseHudStatusText(crTxt);
+                this.dcsmMiniMap = parsed.miniMapScene;
+                this.slot321Active = parsed.slot321Active;
+                this.slot321Content = parsed.slot321Content;
+                this.hudSlots = parsed.hudSlots;
+            } catch (e) {
+                this.dcsmMiniMap = false;
+                this.slot321Active = false;
+                this.slot321Content = '';
+                this.hudSlots = '';
+            }
         }
-        try {
-            const wTxt = fs.readFileSync(this.wazeStatusPath, 'utf8');
-            this.wocHudShowing = parseWazeHudShowing(wTxt);
-        } catch (e) {
-            this.wocHudShowing = false;
+        const wazeInterval = (routeActive || this._wazePresent) ? 500 : 2500;
+        if (!this._lastWazePoll || nowWallMs < this._lastWazePoll || nowWallMs - this._lastWazePoll >= wazeInterval) {
+            this._lastWazePoll = nowWallMs;
+            try {
+                const wTxt = fs.readFileSync(this.wazeStatusPath, 'utf8');
+                this._wazePresent = true;
+                this.wocHudShowing = parseWazeHudShowing(wTxt);
+            } catch (e) {
+                this._wazePresent = false;
+                this.wocHudShowing = false;
+            }
         }
     }
 
     snapshot(nowWallMs, nowMonoMs) {
         const wall = typeof nowWallMs === 'number' ? nowWallMs : Date.now();
         const mNow = typeof nowMonoMs === 'number' ? nowMonoMs : mono();
-        this._pollStatusFiles(wall);
-
         const routeActive = this.routing() && !this.phonesMismatch();
+        this._pollStatusFiles(wall, routeActive);
         const show = routeActive ? this.currentManeuver(mNow) : null;
         if (show) this.lastValidShowAt = mNow;
         if (this.lanesSwitchedToMiniMap && this.lanesMiniMapSince > 0 && mNow - this.lanesMiniMapSince > LANES_MINIMAP_MAX_MS) {

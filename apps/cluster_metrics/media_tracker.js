@@ -331,10 +331,40 @@ function paginateTitle(cv, title, maxW, sizes, minSize, elapsedMs) {
     const clean = cleanMediaText(String(title || ''), 220);
     if (!clean) return { text: '', size: szList[0], page: 0, pages: 1 };
 
+    const FIRST_HOLD_MS = 3500;
+    const NEXT_HOLD_MS = 2800;
+    const pickPage = (entry) => {
+        if (entry.formatted.length <= 1) {
+            return { text: entry.formatted[0], size: entry.size, page: 0, pages: 1 };
+        }
+        const totalCycle = FIRST_HOLD_MS + (entry.formatted.length - 1) * NEXT_HOLD_MS;
+        const tIn = Math.max(0, typeof elapsedMs === 'number' && isFinite(elapsedMs) ? elapsedMs : 0) % totalCycle;
+        const page = tIn < FIRST_HOLD_MS ? 0 : (1 + Math.floor((tIn - FIRST_HOLD_MS) / NEXT_HOLD_MS));
+        const safePage = Math.max(0, Math.min(entry.formatted.length - 1, page));
+        return { text: entry.formatted[safePage], size: entry.size, page: safePage, pages: entry.formatted.length };
+    };
+
+    const cacheKey = clean + '|' + maxW + '|' + szList.join(',') + '|' + minSz;
+    const cache = cv && (cv._titlePageCache || (cv._titlePageCache = new Map()));
+    if (cache && cache.has(cacheKey)) {
+        return pickPage(cache.get(cacheKey));
+    }
+    const storeAndReturn = (size, formatted) => {
+        const entry = { size, formatted };
+        if (cache) {
+            if (cache.size >= 8) {
+                const oldest = cache.keys().next().value;
+                if (oldest !== undefined) cache.delete(oldest);
+            }
+            cache.set(cacheKey, entry);
+        }
+        return pickPage(entry);
+    };
+
     for (let i = 0; i < szList.length; i++) {
         const sz = szList[i];
         if (cv.textWidth(clean, sz, BOLD_OPTS) <= maxW) {
-            return { text: clean, size: sz, page: 0, pages: 1 };
+            return storeAndReturn(sz, [clean]);
         }
     }
 
@@ -401,7 +431,7 @@ function paginateTitle(cv, title, maxW, sizes, minSize, elapsedMs) {
     }
 
     if (segs.length <= 1) {
-        return { text: (segs[0] && segs[0].text) || clean, size: minSz, page: 0, pages: 1 };
+        return storeAndReturn(minSz, [(segs[0] && segs[0].text) || clean]);
     }
 
     const formatted = [];
@@ -410,13 +440,7 @@ function paginateTitle(cv, title, maxW, sizes, minSize, elapsedMs) {
         formatted.push(s.truncated ? (s.text + (i === segs.length - 1 && segs.length === 6 ? '...' : '..')) : s.text);
     }
 
-    const FIRST_HOLD_MS = 3500;
-    const NEXT_HOLD_MS = 2800;
-    const totalCycle = FIRST_HOLD_MS + (formatted.length - 1) * NEXT_HOLD_MS;
-    const tIn = Math.max(0, typeof elapsedMs === 'number' && isFinite(elapsedMs) ? elapsedMs : 0) % totalCycle;
-    const page = tIn < FIRST_HOLD_MS ? 0 : (1 + Math.floor((tIn - FIRST_HOLD_MS) / NEXT_HOLD_MS));
-    const safePage = Math.max(0, Math.min(formatted.length - 1, page));
-    return { text: formatted[safePage], size: minSz, page: safePage, pages: formatted.length };
+    return storeAndReturn(minSz, formatted);
 }
 
 function parseTimeStruct(v) {

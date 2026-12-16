@@ -270,20 +270,22 @@ const LAYER_IDLE_RELEASE_MS = 10000;
  * using zero-allocation Uint32 pixel scans (1 pixel = 1 uint32 word).
  * Returns null if identical.
  */
-function changes(was, now, w, h) {
+function changes(was, now, w, h, yStart, yEnd) {
     if (!was || was.length !== now.length) return { x: 0, y: 0, w, h };
-    if (Buffer.compare(was, now) === 0) return null;
+    const loY = (typeof yStart === 'number' && yStart > 0) ? Math.min(h, Math.floor(yStart)) : 0;
+    const hiY = (typeof yEnd === 'number' && yEnd > 0) ? Math.min(h, Math.ceil(yEnd)) : h;
+    if (loY === 0 && hiY === h && Buffer.compare(was, now) === 0) return null;
     const uWas = new Uint32Array(was.buffer, was.byteOffset, was.byteLength >>> 2);
     const uNow = new Uint32Array(now.buffer, now.byteOffset, now.byteLength >>> 2);
-    let top = 0;
-    outerTop: for (; top < h; top++) {
+    let top = loY;
+    outerTop: for (; top < hiY; top++) {
         const off = top * w;
         for (let x = 0; x < w; x++) {
             if (uNow[off + x] !== uWas[off + x]) break outerTop;
         }
     }
-    if (top === h) return null;
-    let bot = h - 1;
+    if (top === hiY) return null;
+    let bot = hiY - 1;
     outerBot: for (; bot > top; bot--) {
         const off = bot * w;
         for (let x = 0; x < w; x++) {
@@ -327,6 +329,9 @@ const CLEAN_SHADOW_2 = Object.freeze([2, 5, 10, 135]);
 function drawTextOutline(cv, str, x, y, size, color, opts) {
     const o = opts || OUTLINE_DEF_OPTS;
     const r = size >= 26 ? 2 : 1;
+    if (typeof cv.textOutlined === 'function') {
+        return cv.textOutlined(str, x, y, size, color, COL.outline, r, o);
+    }
     cv.text(str, x - r, y, size, COL.outline, o);
     cv.text(str, x + r, y, size, COL.outline, o);
     cv.text(str, x, y - r, size, COL.outline, o);
@@ -923,6 +928,7 @@ class OverlayRenderer {
         this.lastHudNavKey = '';
         this.lastHudRoadKey = '';
         this.lastRightWidgetKey = '';
+        this._lastMediaStaticKey = '';
         this.lastRightDotsKey = '';
         this._wasCharging = false;
         this._bcBase = 0;
@@ -967,14 +973,16 @@ class OverlayRenderer {
     }
 
     _readWazeStatus(nowMs) {
-        if (nowMs - this.lastWazeCheck < 500) return this.wazeShowing;
+        const pollMs = this._wazeFilePresent ? 500 : 1500;
+        if (this.lastWazeCheck > 0 && nowMs >= this.lastWazeCheck && nowMs - this.lastWazeCheck < pollMs) return this.wazeShowing;
         this.lastWazeCheck = nowMs;
         try {
             const st = JSON.parse(fs.readFileSync(this.wazeStatusPath, 'utf8'));
+            this._wazeFilePresent = true;
             this.wazeShowing = Boolean(st && st.state === 'showing' && st.target === 'map');
         } catch (e) {
+            this._wazeFilePresent = false;
             this.wazeShowing = false;
-        this._lastSleepYield = false;
         }
         return this.wazeShowing;
     }
@@ -1062,7 +1070,7 @@ class OverlayRenderer {
                 l.cv = null;
                 l.prevBuf = null;
                 l.paintKey = '';
-                if (n === 'right_widget') this.lastRightWidgetKey = '';
+                if (n === 'right_widget') { this.lastRightWidgetKey = ''; this._lastMediaStaticKey = ''; }
                 else if (n === 'right_dots') this.lastRightDotsKey = '';
                 else if (n === 'hud_road') this.lastHudRoadKey = '';
                 else if (n === 'hud_nav') this.lastHudNavKey = '';
@@ -1077,9 +1085,9 @@ class OverlayRenderer {
         return false;
     }
 
-    _finishLayer(name, l, painted, forceWhole) {
+    _finishLayer(name, l, painted, forceWhole, dirtyBand) {
         if (painted || (this.cr && !l.prevBuf)) {
-            this._uploadAndShow(name, forceWhole);
+            this._uploadAndShow(name, forceWhole, dirtyBand);
         } else {
             l._wantVisible = true;
             if (!l.visible) this._setVisible(name, true);
@@ -1115,13 +1123,13 @@ class OverlayRenderer {
         });
     }
 
-    _uploadAndShow(name, forceWhole) {
+    _uploadAndShow(name, forceWhole, dirtyBand) {
         const l = this.layers[name];
         if (!l) return;
         // Upload fresh pixels BEFORE flipping visible=true so cluster-render never displays
         // a previously hidden page's stale GPU texture (e.g. Health flashing when cycling
         // from the empty 'off' page back to Media).
-        this._upload(name, forceWhole);
+        this._upload(name, forceWhole, dirtyBand);
         l._wantVisible = true;
         if (!l.visible && this.cr && this.cr.layers && typeof this.cr.layers.get === 'function') {
             const crLayer = this.cr.layers.get(l.ref);
@@ -1134,7 +1142,7 @@ class OverlayRenderer {
         this._setVisible(name, true);
     }
 
-    _upload(name, forceWhole) {
+    _upload(name, forceWhole, dirtyBand) {
         const l = this.layers[name];
         if (!l || !l.cv || !this.cr) return;
         const nowBuf = Buffer.from(l.cv.d.buffer, l.cv.d.byteOffset, l.cv.d.length);
@@ -1144,7 +1152,9 @@ class OverlayRenderer {
             this.bytesSent += nowBuf.length;
             return;
         }
-        const rect = changes(l.prevBuf, nowBuf, l.rect.w, l.rect.h);
+        const y0 = dirtyBand && typeof dirtyBand.y0 === 'number' ? dirtyBand.y0 : 0;
+        const y1 = dirtyBand && typeof dirtyBand.y1 === 'number' ? dirtyBand.y1 : l.rect.h;
+        const rect = changes(l.prevBuf, nowBuf, l.rect.w, l.rect.h, y0, y1);
         if (!rect) return;
         const areaFrac = (rect.w * rect.h) / (l.rect.w * l.rect.h);
         if (areaFrac > 0.72) {
@@ -1155,7 +1165,14 @@ class OverlayRenderer {
             this.cr.pixels(l.ref, [rect], packed);
             this.bytesSent += packed.length;
         }
-        nowBuf.copy(l.prevBuf);
+        if (dirtyBand && typeof dirtyBand.y0 === 'number' && typeof dirtyBand.y1 === 'number') {
+            const rowBytes = l.rect.w * 4;
+            const b0 = Math.max(0, Math.floor(dirtyBand.y0)) * rowBytes;
+            const b1 = Math.min(l.rect.h, Math.ceil(dirtyBand.y1)) * rowBytes;
+            nowBuf.copy(l.prevBuf, b0, b0, b1);
+        } else {
+            nowBuf.copy(l.prevBuf);
+        }
     }
 
     connect() {
@@ -1203,7 +1220,6 @@ class OverlayRenderer {
         const modes = resolveDisplayModes(s);
         const wantHud = modes.wantHud;
         const wantCluster = modes.wantCluster;
-        const wazeOn = this._readWazeStatus(now);
 
         const units = model.units;
         const profile = model.profile;
@@ -1230,10 +1246,10 @@ class OverlayRenderer {
         let showMapOverlay = false;
         if (wantCluster && !sleepYield && !phoneCallYield) {
             if (clusterSlotMode === 'map_only') {
-                showMapOverlay = wazeOn;
+                showMapOverlay = this._readWazeStatus(now);
             } else {
                 panelAllowed = canPanel;
-                showMapOverlay = !canPanel && s.fallbackMapBar !== false && wazeOn;
+                showMapOverlay = !canPanel && s.fallbackMapBar !== false && this._readWazeStatus(now);
             }
         }
 
@@ -1822,6 +1838,7 @@ class OverlayRenderer {
                 const lRw = this._ensureOrLocal('right_widget', Object.assign({ target: 'panel', visible: false, z: 11 }, rwRect));
                 const wg = getWingGeometry();
                 let rwPainted = false;
+                let rwDirtyBand = null;
                 if (rightWidgetPage === 'backdrop_cal') {
                     const calCoverRev = (media && media.cover) ? (media.coverRev || 1) : 0;
                     const rwKey = 'CAL|' + [
@@ -1869,13 +1886,27 @@ class OverlayRenderer {
                         : null;
                     const hasRealCover = Boolean(media && media.active && media.cover && media.cover.d);
                     const dmMedia = (t && t.driveMode) || 'comfort';
-                    const rwKey = 'M|' + lang + '|' + rwRect.x + ',' + rwRect.y + '|wg' + wg.rev + '|a' + (hasAlbumLine ? 1 : 0) +
+                    const mediaStaticKey = 'MS|' + lang + '|' + rwRect.x + ',' + rwRect.y + '|wg' + wg.rev + '|a' + (hasAlbumLine ? 1 : 0) +
                         (hasRealCover ? '' : ('|dm' + dmMedia)) + '|' + (media
-                        ? [media.active ? 1 : 0, media.playing ? 1 : 0, media.title, media.artist, hasAlbumLine ? (media.album || '') : '',
-                            media.coverRev, titleInfo ? titleInfo.page : 0, remKey, totKey].join('|')
+                        ? [media.active ? 1 : 0, media.title, media.artist, hasAlbumLine ? (media.album || '') : '',
+                            media.coverRev, titleInfo ? titleInfo.page : 0].join('|')
                         : 'none');
+                    const rwKey = 'M|' + mediaStaticKey + '|' + (media ? ((media.playing ? 1 : 0) + '|' + remKey + '|' + totKey) : 'none');
                     if (this._layerNeedsPaint(lRw, rwKey) || rwKey !== this.lastRightWidgetKey) {
-                        this._paintRightMedia(lRw.cv, media, titleInfo, rwRect.x, rwRect.y, { showAlbum: hasAlbumLine, lang, driveMode: dmMedia });
+                        const canPartialProg = Boolean(
+                            media && media.active && media.title &&
+                            mediaStaticKey === this._lastMediaStaticKey &&
+                            this.lastRightWidgetKey && this.lastRightWidgetKey.indexOf('M|') === 0 &&
+                            lRw.paintKey === this.lastRightWidgetKey &&
+                            (!this.cr || lRw.prevBuf)
+                        );
+                        if (canPartialProg) {
+                            this._paintRightMediaProgressOnly(lRw.cv, media, rwRect.x, rwRect.y, { showAlbum: hasAlbumLine, lang, driveMode: dmMedia });
+                            rwDirtyBand = { y0: 396, y1: 458 };
+                        } else {
+                            this._paintRightMedia(lRw.cv, media, titleInfo, rwRect.x, rwRect.y, { showAlbum: hasAlbumLine, lang, driveMode: dmMedia });
+                            this._lastMediaStaticKey = mediaStaticKey;
+                        }
                         this.lastRightWidgetKey = rwKey;
                         lRw.paintKey = rwKey;
                         rwPainted = true;
@@ -2075,7 +2106,7 @@ class OverlayRenderer {
                         rwPainted = true;
                     }
                 }
-                this._finishLayer('right_widget', lRw, rwPainted);
+                this._finishLayer('right_widget', lRw, rwPainted, false, rwDirtyBand);
             } else {
                 this._setVisible('right_widget', false, now);
             }
@@ -2945,6 +2976,10 @@ class OverlayRenderer {
             }
         }
 
+        this._drawRightMediaProgressStrip(cv, media, fgCx, showAlbum, srcDisp, lang);
+    }
+
+    _drawRightMediaProgressStrip(cv, media, fgCx, showAlbum, srcDisp, lang) {
         const barW = 356;
         const barX0 = fgCx - Math.round(barW / 2); // 42 -> world x = 1286..1642
         const barX1 = barX0 + barW;
@@ -2964,6 +2999,47 @@ class OverlayRenderer {
             const liveTag = media.playing === false ? tr(lang, 'ov.paused', 'PAUSED') : (srcDisp || tr(lang, 'ov.liveAudio', 'LIVE AUDIO'));
             drawTextClean(cv, liveTag, barX1, 428, 20, media.playing === false ? '#b8c7d9' : COL.mediaTime, { font: 'label', align: 'right' });
         }
+    }
+
+    /**
+     * Fast 1 Hz progress-only update for the Media widget: restores ONLY rows 396..458 (62 rows
+     * instead of 520) from the cached backdrop buffer and repaints the timer + slant progress bar,
+     * skipping 1.11 MB canvas clear, cover art blit, and title/artist/album glyph rendering.
+     */
+    _paintRightMediaProgressOnly(cv, media, ox, oy, opts) {
+        const o = opts || {};
+        const lang = o.lang || 'en';
+        const showAlbum = Boolean(o.showAlbum && media && media.album);
+        const fgCx = 220;
+        const cover = media ? media.cover : null;
+        let bgBuf = null;
+        if (cover && cover.d && cover.w > 0 && cover.h > 0) {
+            bgBuf = buildStockBackdrop(cover, cv.w, cv.h, {
+                ox: typeof ox === 'number' ? ox : 1244,
+                oy: typeof oy === 'number' ? oy : 88,
+                vx: fgCx,
+                vy: showAlbum ? 270 : 274,
+            });
+        } else {
+            const defCover = buildStockDefaultCover(o.driveMode, true);
+            bgBuf = buildStockBackdrop(defCover, cv.w, cv.h, {
+                ox: typeof ox === 'number' ? ox : 1244,
+                oy: typeof oy === 'number' ? oy : 88,
+                vx: fgCx,
+                vy: showAlbum ? 270 : 274,
+                peakAlpha: 80,
+            });
+        }
+        const rowBytes = cv.w * 4;
+        const b0 = 396 * rowBytes;
+        const b1 = 458 * rowBytes;
+        if (bgBuf && bgBuf.length === cv.d.length) {
+            bgBuf.copy(cv.d, b0, b0, b1);
+        } else {
+            cv.d.fill(0, b0, b1);
+        }
+        const srcDisp = media && media.source ? tr(lang, 'media.src.' + media.source, media.source) : '';
+        this._drawRightMediaProgressStrip(cv, media, fgCx, showAlbum, srcDisp, lang);
     }
 
     /**

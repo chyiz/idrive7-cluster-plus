@@ -9019,6 +9019,88 @@ function inBox(x, y, box) {
         assert.strictEqual(greenAccPx, 0, 'Headway preview cards must not draw green ACC car icon, found ' + greenAccPx + ' green px');
     });
 
+    await test('75. CPU optimizations: textOutlined 2-pass cache, partial Media progress strip & row-band diffing', () => {
+        const { Canvas } = require(path.join(APP_DIR, 'lib/canvas'));
+        const { OverlayRenderer, changes } = require(path.join(APP_DIR, 'overlay_renderer'));
+        const { paginateTitle } = require(path.join(APP_DIR, 'media_tracker'));
+        const { buildStockDefaultCover } = require(path.join(APP_DIR, 'image_decode'));
+
+        // 1. Canvas.textOutlined renders crisp foreground + dark outline halo cleanly for left/center/right align
+        const cv = new Canvas(220, 64);
+        const wOut = cv.textOutlined('4.8 mi/kWh', 110, 40, 22, '#38c7ff', [0, 0, 0, 215], 1, { font: 'bold', align: 'center' });
+        assert(wOut > 50, 'textOutlined must return measured text width');
+        let fgPx = 0, darkPx = 0;
+        for (let i = 0; i < cv.d.length; i += 4) {
+            if (cv.d[i + 3] > 100) {
+                if (cv.d[i + 2] > 150) fgPx++;
+                else if (cv.d[i] < 40 && cv.d[i + 1] < 40 && cv.d[i + 2] < 40) darkPx++;
+            }
+        }
+        assert(fgPx > 80 && darkPx > 80, 'textOutlined must paint both foreground glyph pixels and dark outline halo');
+
+        // 2. changes() row-band diffing only scans rows [y0, y1)
+        const bA = Buffer.alloc(100 * 100 * 4);
+        const bB = Buffer.alloc(100 * 100 * 4);
+        bB[(10 * 100 + 20) * 4 + 3] = 255; // change at row 10 (outside band 50..80)
+        bB[(65 * 100 + 40) * 4 + 3] = 255; // change at row 65 (inside band 50..80)
+        const bandRect = changes(bA, bB, 100, 100, 50, 80);
+        assert.deepStrictEqual(bandRect, { x: 40, y: 65, w: 1, h: 1 }, 'Row-band changes() must isolate changes inside [y0, y1)');
+
+        // 3. paginateTitle caches split layout on cv._titlePageCache
+        const pCv = new Canvas(400, 60);
+        const p0 = paginateTitle(pCv, 'Bohemian Rhapsody - Remastered 2011 Extended Edition', 260, [36, 32, 28], 28, 0);
+        const p1 = paginateTitle(pCv, 'Bohemian Rhapsody - Remastered 2011 Extended Edition', 260, [36, 32, 28], 28, 4000);
+        assert(p0.pages > 1 && p1.page === 1 && p0.text !== p1.text, 'Paginated title must advance pages');
+        assert(pCv._titlePageCache && pCv._titlePageCache.size === 1, 'paginateTitle must cache layout on Canvas');
+
+        // 4. Media widget 1 Hz progress tick uses fast partial strip update & matches full repaint pixel-for-pixel!
+        const cover = buildStockDefaultCover('comfort', true);
+        class FakeCR {
+            constructor() { this.ready = true; this.targets = 'panel hud'; this._id = 0; }
+            on() {} connect() {} close() {}
+            image() { return ++this._id; }
+            set() {}
+            pixels() {}
+        }
+        const rPart = new OverlayRenderer({ allowPanel: true, ClusterRender: FakeCR, log: { info() {}, warn() {}, error() {} } });
+        rPart.connect();
+        let fullCalls = 0, partCalls = 0;
+        const origFull = rPart._paintRightMedia.bind(rPart);
+        const origPart = rPart._paintRightMediaProgressOnly.bind(rPart);
+        rPart._paintRightMedia = function () { fullCalls++; return origFull.apply(this, arguments); };
+        rPart._paintRightMediaProgressOnly = function () { partCalls++; return origPart.apply(this, arguments); };
+
+        const cfg = { clusterSlotMode: 'panel_only', hudMode: 'off', widgetMedia: true, widgetTrip: false };
+        const mkModel = (elSec) => ({
+            lang: 'en',
+            units: unitsMod.US_PRESET,
+            profile: { vehicleType: 'phev', isEv: true, engineOn: false, mode: 'ev_drive', alerts: [], alertsByPage: {} },
+            efficiency: { evKmPerKwh: 5.0 },
+            telemetry: {
+                speedKmh: 0, rpm: 0, stage: 'P', program: 'P', driveMode: 'comfort',
+                media: {
+                    active: true, playing: true, title: 'Short Track', artist: 'Artist', source: 'CarPlay',
+                    cover, coverRev: 1, totalSec: 200, elapsedSec: elSec, remainSec: 200 - elSec, frac: elSec / 200, trackSinceMs: 1000, bcStep: 0,
+                },
+            },
+        });
+        rPart.render(mkModel(20), cfg, 10000);
+        rPart.render(mkModel(21), cfg, 11000);
+        rPart.render(mkModel(22), cfg, 12000);
+        assert.strictEqual(fullCalls, 1, 'Same track must only run full _paintRightMedia once');
+        assert.strictEqual(partCalls, 2, 'Subsequent 1s progress ticks must use fast _paintRightMediaProgressOnly');
+
+        // Verify partial repaint result is 100% pixel-identical to a fresh full repaint at elapsedSec=22!
+        const rRef = new OverlayRenderer({ allowPanel: true, ClusterRender: FakeCR, log: { info() {}, warn() {}, error() {} } });
+        rRef.connect();
+        rRef.render(mkModel(22), cfg, 12000);
+        assert.strictEqual(
+            Buffer.compare(Buffer.from(rPart.layers.right_widget.cv.d), Buffer.from(rRef.layers.right_widget.cv.d)),
+            0,
+            'Fast partial progress-strip Media repaint must be 100% pixel-identical to full repaint'
+        );
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {

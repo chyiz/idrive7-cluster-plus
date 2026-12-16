@@ -466,7 +466,22 @@ function createBackgroundRuntime(bg) {
         state.tick(Date.now(), true);
     });
 
+    let bgTickCount = 0;
     const timer = setInterval(() => {
+        bgTickCount++;
+        // Full 250 ms (4 Hz) cadence while driving, ICE running, charging, previewing, probing, or viewing UI;
+        // gently halve to 500 ms (2 Hz) only when parked in P with engine off & idle in the background.
+        const l = hub.live || {};
+        const parkedIdle = !state.diagVisible &&
+            !state.backdropCal.active &&
+            state.alertPreviewKeys.length === 0 &&
+            !(hub.probe && hub.probe.untilMs > Date.now()) &&
+            !hub.isDemoActive() &&
+            l.stage === 'P' &&
+            !(typeof l.speedKmh === 'number' && l.speedKmh > 0.5) &&
+            !((l.rpm || 0) >= 350) &&
+            !(hub.chargingRaw && (hub.chargingRaw.wirePlugged || hub.chargingRaw.lscStatus === 'active'));
+        if (parkedIdle && (bgTickCount & 1) === 1) return;
         try { state.tick(Date.now(), false); } catch (e) { log.warn('tick: ' + (e.message || e)); }
     }, 250);
     state.tick(Date.now(), false);

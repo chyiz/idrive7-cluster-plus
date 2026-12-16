@@ -2967,8 +2967,18 @@ class SignalHub {
         // Start demand-gated optional SOME/IP watchers (GapVehicleAhead, Climate2, MediaTracker, NavTracker)
         this.syncDemand(this.ctx.settings && this.ctx.settings.values ? this.ctx.settings.values : {}, this._demandExtra);
 
-        // Poll /dev/shm/cluster-info every 500 ms and cooperatively signal /tmp/mgu-edrive-wanted.json
+        // Poll /dev/shm/cluster-info at 500 ms during startup (first 10s), while peer IPC is active, or
+        // when Diagnostics is open; back off to 3000 ms once steady-state idle with no peer IPC app present.
+        const ipcStartMs = Date.now();
+        let ipcIdleTick = 0;
         const ipcTimer = setInterval(() => {
+            const fastIpc = this.ipc.active || (this._demandExtra && this._demandExtra.diagVisible) || (Date.now() - ipcStartMs < 10000);
+            if (!fastIpc) {
+                ipcIdleTick++;
+                if (ipcIdleTick % 6 !== 0) return;
+            } else {
+                ipcIdleTick = 0;
+            }
             try { this._scanIpc(); } catch (e) { this.log.warn('ipc: ' + (e.message || e)); }
         }, 500);
         this.timers.push(ipcTimer);
@@ -3588,7 +3598,8 @@ class SignalHub {
         // it shares live HV kW & SoC into /dev/shm/cluster-info instead of both apps competing over UDS.
         const wantEdriveIpc = Boolean(this._demand && this._demand.hvUds);
         const udsParked = this.isSleepActive(now);
-        if (wantEdriveIpc && !udsParked && !this.opts.noDiag && now - this._lastWantedWrite >= 1500) {
+        const wantedInterval = this.ipc.active ? 1500 : 4000;
+        if (wantEdriveIpc && !udsParked && !this.opts.noDiag && now - this._lastWantedWrite >= wantedInterval) {
             this._lastWantedWrite = now;
             try {
                 fs.writeFileSync(this.edriveWantedPath, JSON.stringify({ t: now, power: true, soc: true }));
@@ -3956,15 +3967,21 @@ class SignalHub {
         }, 260);
         this.timers.push(dscTimer);
 
-        // Fast SME HV voltage/current loop (~420 ms) + fallback DME fuelRate (~840 ms) when ICE runs without SOME/IP injection counter
+        // Fast SME HV voltage/current loop (~420 ms while driving/charging, ~2.5 s when parked & idle in P)
+        // + fallback DME fuelRate (~840 ms) when ICE runs without SOME/IP injection counter
         let fastTick = 0;
         let lastFastFuelMs = 0;
         const fastTimer = setInterval(async () => {
             if (this.stopped || !isEnabled() || this.isDemoActive() || isSleeping()) return;
             if (fastBusy) return;
             fastTick++;
-            const wantSmeFast = this._demand.hvUds && !(this.ipc.active && typeof this.ipc.kw === 'number') && !checkSmeSilence();
             const rpmFast = this.live.rpm || 0;
+            const parkedNotCharging = this.live.stage === 'P' && rpmFast < 350 &&
+                !this.chargingRaw.wirePlugged && this.chargingRaw.lscStatus !== 'active';
+            const hasFreshParkedKw = parkedNotCharging && this.live.udsKw !== undefined &&
+                (Date.now() - (this.live.udsKwT || 0)) < 2500;
+            const smeDue = !hasFreshParkedKw || (fastTick % 6 === 0);
+            const wantSmeFast = smeDue && this._demand.hvUds && !(this.ipc.active && typeof this.ipc.kw === 'number') && !checkSmeSilence();
             const injLiveFast = this.live.injVolumeT && (Date.now() - this.live.injVolumeT) < 3000;
             const wantDmeFast = Boolean(this._demand.fuelUds) && (fastTick % 2 === 0) && rpmFast >= 350 && !injLiveFast && !link.silent(dmeCfg.ecu || 18);
             if (!wantSmeFast && !wantDmeFast) return;
