@@ -8,8 +8,9 @@
  *
  * Strict Node 8.16.2 (ES2017): zero external dependencies.
  */
-const { Canvas, rgba } = require('./lib/canvas');
+const { Canvas } = require('./lib/canvas');
 const { MguRenderClient } = require('./lib/mgu_render');
+const { GpuRecorder, GpuAtlasCache } = require('./lib/gpu_recorder');
 const { resolveDisplayModes } = require('./lib/modes');
 const { tr, trRhmi } = require('./i18n');
 const {
@@ -20,11 +21,12 @@ const {
 
 const W = 1796;
 const H = 632;
-const PIXMAP_ID = 1;
 const RAIL_W = 344;
 const DRAWER_W = 740;
 const CREDITS_W = 1040;
 const CLOSED_RESHOW_MS = 700;
+const TICK_FALLBACK_MS = 500;
+const LIVE_THROTTLE_MS = 500;
 
 const ACCENTS = {
     comfort: { hex: '#c82828', rgb: [200, 40, 40], fill: [200, 40, 40, 40], fillStrong: [200, 40, 40, 62] },
@@ -162,7 +164,9 @@ class CidUi {
         this.w = opts.width || W;
         this.h = opts.height || H;
         this.mode = null;           // null | 'embed' | 'layer'
-        this.canvas = new Canvas(this.w, this.h);
+        this.canvas = null;         // Allocated lazily ONLY for offline renderToCanvas() previews/tests
+        this._atlasCache = new GpuAtlasCache();
+        this._rec = new GpuRecorder(this.w, this.h, this._atlasCache);
         this.gpu = opts.gpu || new MguRenderClient('cluster_metrics', this.log, {
             socket: opts.socket,
             mode: null,
@@ -198,10 +202,11 @@ class CidUi {
         this._closedReshowTimer = null;
         this.frontAllowed = true;
         this._dirty = true;
-        this._pixmapReady = false;
+        this._gpuReady = false;
         this._aliveTimer = null;
         this._refreshTimer = null;
         this._lastTxMs = 0;
+        this._lastLiveRedrawMs = 0;
         this._started = false;
         this._lastDriveMode = 'comfort';
         this._lastLang = null;
@@ -218,7 +223,7 @@ class CidUi {
 
     _pickMode(info) {
         if (!this.gpu || !this.gpu.ready || !this.gpu.native || !info) return null;
-        if (!info.pixmap || !(info.touch || info.controller)) return null;
+        if (!(info.touch || info.controller)) return null;
         const modes = Array.isArray(info.modes) ? info.modes : [];
         const allowEmbed = this.actions.hasEmbedHost !== false;
         if (allowEmbed && modes.indexOf('embed') >= 0 && info.embedBox && info.embedBox.w > 0 && info.embedBox.h > 0) {
@@ -281,29 +286,32 @@ class CidUi {
             if (logicalW !== this.w || logicalH !== this.h) {
                 this.w = logicalW;
                 this.h = logicalH;
-                this.canvas = new Canvas(this.w, this.h);
+                this.canvas = null;
+                this._rec.resize(this.w, this.h);
             }
 
+            this._atlasCache.reset();
             gpu.mode(mode);
             gpu.place({ x: placeBox.x, y: placeBox.y, w: placeBox.w, h: placeBox.h, scale, ox: 0, oy: 0 });
-            gpu.pixmap(PIXMAP_ID, this.w, this.h, 'rgbx', 'linear');
-            gpu.claim([{ x: 0, y: 0, w: this.w, h: this.h }]);
-            this._pixmapReady = true;
-
-            // Pre-render and upload the initial frame immediately so opening Cluster+ shows with zero flash
-            this._dirty = false;
-            this.renderToCanvas();
-            gpu.pixels(PIXMAP_ID, [{ x: 0, y: 0, w: this.w, h: this.h }], this.canvas.d);
-            gpu.frameImage(PIXMAP_ID, this.w, this.h);
-            this._lastTxMs = Date.now();
+            if (typeof gpu.fps === 'function') gpu.fps(60);
+            gpu.claim([]);
+            this._gpuReady = true;
+            this._dirty = true;
+            gpu.waiting = false;
 
             if (this.log && this.log.info) {
-                this.log.info('cid_ui: mgu-render/1 ready mode=' + mode + ' box=' + placeBox.x + ',' + placeBox.y +
-                    ' ' + placeBox.w + 'x' + placeBox.h + ' canvas=' + this.w + 'x' + this.h +
+                this.log.info('cid_ui: mgu-render/1 GPU ready mode=' + mode + ' box=' + placeBox.x + ',' + placeBox.y +
+                    ' ' + placeBox.w + 'x' + placeBox.h + ' logical=' + this.w + 'x' + this.h +
                     ' scale=' + scale.toFixed(3) + ' touch=' + (info.touch ? 1 : 0) + ' ccu=' + (info.controller ? 1 : 0));
             }
             this._setMode(mode);
             this._syncVisibility();
+        });
+
+        gpu.on('tick', () => {
+            if (this.shown && this._dirty) {
+                this.flush(true);
+            }
         });
 
         gpu.on('state', (st) => {
@@ -333,7 +341,8 @@ class CidUi {
         });
 
         gpu.on('close', () => {
-            this._pixmapReady = false;
+            this._gpuReady = false;
+            this._atlasCache.reset();
             this._hideNow();
             this._setMode(null);
         });
@@ -361,6 +370,8 @@ class CidUi {
         this._hideNow();
         if (this._closedReshowTimer) { clearTimeout(this._closedReshowTimer); this._closedReshowTimer = null; }
         if (this.toastTimer) { clearTimeout(this.toastTimer); this.toastTimer = null; }
+        this.canvas = null;
+        this._atlasCache.reset();
         if (this.gpu && typeof this.gpu.close === 'function') {
             this.gpu.close();
         }
@@ -388,34 +399,43 @@ class CidUi {
         if (!this.shown) return;
         const lang = this.getLang(model);
         const dm = (model && model.telemetry && model.telemetry.driveMode) || 'comfort';
+        if (dm !== this._lastDriveMode || lang !== this._lastLang) {
+            this._lastDriveMode = dm;
+            this._lastLang = lang;
+            this.requestRedraw(false);
+            return;
+        }
         const needsDynamic = this.view === 'diag'
             || (this.view === 'alerts' && this.alertsSub === 'previews' && model && model.alertPreviewRemSec > 0)
             || (this.view === null && model && model.alertPreviewRemSec > 0)
-            || (this.view === 'cluster' && this.clusterSub === 'cal')
-            || dm !== this._lastDriveMode
-            || lang !== this._lastLang;
+            || (this.view === 'cluster' && this.clusterSub === 'cal');
         if (needsDynamic) {
-            this._lastDriveMode = dm;
-            this._lastLang = lang;
-            this.requestRedraw();
+            const now = Date.now();
+            if (now - this._lastLiveRedrawMs >= LIVE_THROTTLE_MS) {
+                this._lastLiveRedrawMs = now;
+                this.requestRedraw(false);
+            }
         }
     }
 
     onSettingsChanged() {
         if (!this.shown) return;
-        this.requestRedraw();
+        this.requestRedraw(true);
     }
 
     _syncVisibility() {
         const frontOk = this.mode === 'embed' ? true : this.frontAllowed;
-        if (!this.hostVisible || this.closedByOutsideTouch || !frontOk || !this.mode || !this._pixmapReady) {
+        if (!this.hostVisible || this.closedByOutsideTouch || !frontOk || !this.mode || !this._gpuReady) {
             this._hideNow();
             return;
         }
         const wasShown = this.shown;
         this.shown = true;
+        if (!wasShown || !this.gpu.visible) {
+            this.gpu.waiting = false;
+        }
         this._dirty = true;
-        this.flush();
+        this.flush(true);
         if (!wasShown || !this.gpu.visible) {
             this.gpu.claim([{ x: 0, y: 0, w: this.w, h: this.h }]);
             this.gpu.show(true);
@@ -431,8 +451,10 @@ class CidUi {
     _hideNow() {
         const wasShown = this.shown;
         this.shown = false;
+        this._dirty = false;
         this._touch = null;
         this._stopTimers();
+        if (this._rec) this._rec.release();
         if (this.clusterSub === 'cal') {
             this.clusterSub = 'style';
             if (this.actions.setCalActive) this.actions.setCalActive(false);
@@ -449,12 +471,17 @@ class CidUi {
 
     _startTimers() {
         this._stopTimers();
-        // Keepalive every 1s so mgu-render never triggers its 3s silence watchdog
+        // Keepalive every 1s so mgu-render never triggers its 3s silence watchdog;
+        // also flushes any frame still waiting if a compositor TICK was missed.
         this._aliveTimer = setInterval(() => {
             if (!this.shown || !this.gpu || !this.gpu.ready) return;
             if (Date.now() - this._lastTxMs >= 900) {
-                this.gpu.alive();
-                this._lastTxMs = Date.now();
+                if (this._dirty) {
+                    this.flush(true);
+                } else {
+                    this.gpu.alive();
+                    this._lastTxMs = Date.now();
+                }
             }
         }, 1000);
         if (this._aliveTimer.unref) this._aliveTimer.unref();
@@ -465,7 +492,7 @@ class CidUi {
             const model = this.getModel();
             if (this.view === 'diag' || (model && model.alertPreviewRemSec > 0) ||
                 (model && model.telemetry && model.telemetry.probeRemainingSec > 0)) {
-                this.requestRedraw();
+                this.requestRedraw(false);
             }
         }, 1000);
         if (this._refreshTimer.unref) this._refreshTimer.unref();
@@ -477,28 +504,59 @@ class CidUi {
     }
 
     _ackInput() {
-        // Send a 1x1 X_PIXELS ping (28 bytes) when an input did not trigger a redraw so mgu-render's
+        // Re-send CLAIM (28 bytes, zero redraw) when an input did not trigger a redraw so mgu-render's
         // 4-input unanswered safety watchdog never treats a no-op tap or boundary scroll as hung!
-        if (this.shown && this.gpu && this.gpu.ready && this.gpu.native && this._pixmapReady) {
-            this.gpu.pixels(PIXMAP_ID, [{ x: 0, y: 0, w: 1, h: 1 }], this.canvas.d);
+        if (this.shown && this.gpu && this.gpu.ready && this.gpu.native && this._gpuReady) {
+            if (typeof this.gpu.ackInput === 'function') this.gpu.ackInput();
             this._lastTxMs = Date.now();
         }
     }
 
-    requestRedraw() {
-        this._dirty = true;
-        if (this.shown) this.flush();
+    _sendGpuFrame() {
+        const rec = this._rec;
+        rec.reset();
+        this.renderToSurface(rec);
+        const out = rec.finish();
+        if (out.newAtlas && typeof this.gpu.atlas === 'function') {
+            this.gpu.atlas(out.newAtlas.id, out.newAtlas.w, out.newAtlas.h, out.newAtlas.alpha);
+        }
+        if (typeof this.gpu.frameWords === 'function') {
+            this.gpu.frameWords(out.words);
+        }
+        this._lastTxMs = Date.now();
+        return out;
     }
 
-    flush() {
-        if (!this._dirty) return false;
+    requestRedraw(syncHits) {
+        this._dirty = true;
+        if (!this.shown) {
+            if (syncHits !== false && this._rec) {
+                this._rec.reset();
+                this.renderToSurface(this._rec);
+            }
+            return;
+        }
+        if (this.gpu && this.gpu.waiting && (Date.now() - this._lastTxMs) < TICK_FALLBACK_MS) {
+            // Compositor still presenting the previous frame: coalesce onto E.TICK so socket queue stays 0!
+            // For discrete view/overlay transitions (syncHits !== false), refresh hit targets immediately (~0.2ms).
+            if (syncHits !== false && this._rec) {
+                this._rec.reset();
+                this.renderToSurface(this._rec);
+            }
+            return;
+        }
+        this.flush();
+    }
+
+    flush(force) {
+        if (!this._dirty && !force) return false;
         this._dirty = false;
-        this.renderToCanvas();
-        if (this.shown && this.gpu && this.gpu.ready && this.gpu.native && this._pixmapReady) {
-            this.gpu.pixels(PIXMAP_ID, [{ x: 0, y: 0, w: this.w, h: this.h }], this.canvas.d);
-            this.gpu.frameImage(PIXMAP_ID, this.w, this.h);
-            this._lastTxMs = Date.now();
+        if (this.shown && this.gpu && this.gpu.ready && this.gpu.native && this._gpuReady) {
+            this._sendGpuFrame();
             return true;
+        }
+        if (this.canvas) {
+            this.renderToSurface(this.canvas);
         }
         return false;
     }
@@ -664,13 +722,22 @@ class CidUi {
                 this._touch.dragged = true;
             }
             if (this._touch.dragged && this._touch.scrollTarget) {
-                const next = this._touch.startScroll - dy;
+                const next = Math.round(this._touch.startScroll - dy);
+                let moved = false;
                 if (this._touch.scrollTarget === 'drawer') {
-                    this.drawerScroll = clamp(next, 0, this.drawerMaxScroll);
+                    const clamped = clamp(next, 0, this.drawerMaxScroll);
+                    if (clamped !== this.drawerScroll) {
+                        this.drawerScroll = clamped;
+                        moved = true;
+                    }
                 } else {
-                    this.detailScroll = clamp(next, 0, this.detailMaxScroll);
+                    const clamped = clamp(next, 0, this.detailMaxScroll);
+                    if (clamped !== this.detailScroll) {
+                        this.detailScroll = clamped;
+                        moved = true;
+                    }
                 }
-                this.requestRedraw();
+                if (moved) this.requestRedraw(false);
             }
             this._touch.lastY = y;
             return;
@@ -679,7 +746,9 @@ class CidUi {
             const t = this._touch;
             this._touch = null;
             const prevTx = this._lastTxMs;
-            if (t && !t.sliderHit && !t.dragged) {
+            if (t && t.dragged) {
+                if (this._dirty) this.requestRedraw(true);
+            } else if (t && !t.sliderHit && !t.dragged) {
                 this._activateAt(x, y);
             }
             if (this._lastTxMs === prevTx) this._ackInput();
@@ -1122,8 +1191,12 @@ class CidUi {
 
     // ==================== MAIN RENDER ENTRYPOINT ====================
 
-    renderToCanvas() {
-        const c = this.canvas;
+    renderToCanvas(targetCanvas) {
+        const c = targetCanvas || this.canvas || (this.canvas = new Canvas(this.w, this.h));
+        return this.renderToSurface(c);
+    }
+
+    renderToSurface(c) {
         const model = this.getModel();
         const lang = this.getLang(model);
         const accent = this._accent(model);

@@ -2,9 +2,9 @@
 /**
  * lib/mgu_render.js - Lean mgu-render/1 client for Cluster+ CID infotainment UI.
  *
- * Implements the native mgu-render/1 socket protocol (layer mode, RGBX pixmap upload,
- * dirty-rect X_PIXELS, OP_IMAGE frames, touch CLAIM/TOUCH/CLOSED, and iDrive rotary
- * controller X_GRAB/X_CCU).
+ * Implements the native mgu-render/1 socket protocol (embed & layer mode, GPU draw
+ * command frames M_FRAME, glyph atlases M_ATLAS, FPS pacing M_FPS + E_TICK, touch
+ * CLAIM/TOUCH/CLOSED, iDrive rotary controller X_GRAB/X_CCU, and optional pixmaps).
  *
  * Strict Node 8.16.2 (ES2017): uses only built-in net, fs, and events.
  */
@@ -18,7 +18,11 @@ const M = {
     HELLO: 1,
     PLACE: 2,
     SHOW: 3,
+    ATLAS: 4,
+    RAMP: 5,
+    LAYER: 6,
     FRAME: 7,
+    DROP_LAYER: 8,
     CLAIM: 9,
     FPS: 12,
 };
@@ -58,7 +62,28 @@ const CAPS = {
 };
 const HOLD = { knob: 1, press: 2, tilt: 4 };
 const PHASES = [null, 'down', 'move', 'up', 'cancel'];
-const OP_IMAGE = 18;
+const OP = {
+    CLEAR: 1,
+    RECT: 2,
+    GRAD: 3,
+    RRECT: 4,
+    RSTROKE: 5,
+    CARD: 6,
+    RAMPRECT: 7,
+    ARC: 8,
+    LINE: 9,
+    TRIS: 10,
+    GLYPHS: 11,
+    LAYER: 12,
+    CLIP: 13,
+    NOCLIP: 14,
+    QUAD: 15,
+    ALPHA: 16,
+    XF: 17,
+    IMAGE: 18,
+};
+const OP_IMAGE = OP.IMAGE;
+const EMPTY_BUF = Buffer.alloc(0);
 const PAD = [null, Buffer.alloc(1), Buffer.alloc(2), Buffer.alloc(3)];
 
 function msg(type, payload) {
@@ -116,7 +141,10 @@ class MguRenderClient extends EventEmitter {
         this.claims = [];
         this.grabbing = false;
         this.holdMask = 0;
-        this.inbuf = Buffer.alloc(0);
+        this.maxFps = null;
+        this.waiting = false;
+        this.inbuf = EMPTY_BUF;
+        this.sentAtlases = new Set();
         this.pixmaps = new Map();
         this.retryTimer = null;
         this.grabTimer = null;
@@ -152,7 +180,9 @@ class MguRenderClient extends EventEmitter {
         this.sock = s;
         s.on('connect', () => {
             this.connected = true;
-            this.inbuf = Buffer.alloc(0);
+            this.inbuf = EMPTY_BUF;
+            this.sentAtlases.clear();
+            this.waiting = false;
             try { s.setNoDelay(true); } catch (e) { /* ignore */ }
             this._write(hello);
         });
@@ -172,6 +202,9 @@ class MguRenderClient extends EventEmitter {
             this.connected = false;
             this.ready = false;
             this.native = false;
+            this.waiting = false;
+            this.sentAtlases.clear();
+            this.inbuf = EMPTY_BUF;
             this.sock = null;
             if (wasReady) {
                 if (this.log && this.log.warn) this.log.warn('mgu-render: connection closed');
@@ -211,6 +244,9 @@ class MguRenderClient extends EventEmitter {
         this.connected = false;
         this.ready = false;
         this.native = false;
+        this.waiting = false;
+        this.sentAtlases.clear();
+        this.inbuf = EMPTY_BUF;
     }
 
     _write(b) {
@@ -242,7 +278,8 @@ class MguRenderClient extends EventEmitter {
             const len = this.inbuf.readUInt32LE(4);
             if (this.inbuf.length < 8 + len) break;
             const payload = this.inbuf.slice(8, 8 + len);
-            this.inbuf = this.inbuf.slice(8 + len);
+            const end = 8 + len;
+            this.inbuf = end === this.inbuf.length ? EMPTY_BUF : Buffer.from(this.inbuf.slice(end));
             this._onEvent(type, payload);
         }
     }
@@ -285,6 +322,7 @@ class MguRenderClient extends EventEmitter {
                 if (this.claims.length) this._sendClaim();
                 if (this.visible) this._write(u32msg(M.SHOW, [1]));
                 if (this.grabbing) this._write(this._grabMsg(1));
+                if (this.maxFps !== null) this._write(u32msg(M.FPS, [this.maxFps]));
             }
             this.emit('ready', this.screen, this.info);
         } else if (type === E.TOUCH && p.length >= 12) {
@@ -308,6 +346,7 @@ class MguRenderClient extends EventEmitter {
                 raw: Buffer.from(p),
             });
         } else if (type === E.TICK && p.length >= 8) {
+            this.waiting = false;
             this.emit('tick', p.readUInt32LE(0), p.readUInt32LE(4));
         } else if (type === E.ERROR) {
             const text = p.toString('utf8');
@@ -332,6 +371,7 @@ class MguRenderClient extends EventEmitter {
             pl.scale === this.placement.scale && pl.ox === this.placement.ox && pl.oy === this.placement.oy) {
             return;
         }
+        const scaleChanged = this.placement && this.placement.scale !== pl.scale;
         this.placement = {
             x: pl.x | 0,
             y: pl.y | 0,
@@ -341,6 +381,10 @@ class MguRenderClient extends EventEmitter {
             ox: pl.ox || 0,
             oy: pl.oy || 0,
         };
+        if (resize || scaleChanged) {
+            this.sentAtlases.clear();
+            this.waiting = false;
+        }
         if (!this.ready || !this.native) return;
         this._sendPlace();
         if (resize) this._sendPixmaps();
@@ -363,7 +407,39 @@ class MguRenderClient extends EventEmitter {
         on = !!on;
         if (on === this.visible) return;
         this.visible = on;
+        if (!on) this.waiting = false;
         if (this.ready && this.native) this._write(u32msg(M.SHOW, [on ? 1 : 0]));
+    }
+
+    fps(n) {
+        this.maxFps = Math.max(0, Math.min(1000, n | 0));
+        if (this.ready && this.native) this._write(u32msg(M.FPS, [this.maxFps]));
+    }
+
+    ackInput() {
+        // Re-sending CLAIM (28 bytes) resets mgu-render's unanswered-input counter without triggering a GPU redraw.
+        if (!this.ready || !this.native) return false;
+        this._sendClaim();
+        return true;
+    }
+
+    atlas(id, w, h, alpha) {
+        const aid = id >>> 0;
+        if (this.sentAtlases.has(aid)) return true;
+        if (!this.ready || !this.native) return false;
+        const head = Buffer.allocUnsafe(12);
+        head.writeUInt32LE(aid, 0);
+        head.writeUInt32LE(w >>> 0, 4);
+        head.writeUInt32LE(h >>> 0, 8);
+        const buf = Buffer.isBuffer(alpha) ? alpha : Buffer.from(alpha.buffer, alpha.byteOffset, alpha.byteLength);
+        this.sentAtlases.add(aid);
+        return this._send(M.ATLAS, [head, buf]);
+    }
+
+    frameWords(u32) {
+        if (!this.ready || !this.native || !this.placement) return false;
+        this.waiting = true;
+        return this._write(msg(M.FRAME, words(u32)));
     }
 
     claim(rects) {
@@ -481,6 +557,7 @@ module.exports = {
     CAPS,
     MODES,
     FORMATS,
+    OP,
     OP_IMAGE,
     imageOp,
 };

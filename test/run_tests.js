@@ -7858,7 +7858,7 @@ function inBox(x, y, box) {
                         const xr = Buffer.alloc(52);
                         xr.writeUInt32LE(1, 0); // version
                         xr.writeUInt32LE(1, 4); // modes: layer
-                        xr.writeUInt32LE(CAPS.touch | CAPS.controller | CAPS.pixmap, 8);
+                        xr.writeUInt32LE(CAPS.touch | CAPS.controller, 8);
                         xr.writeInt32LE(108, 28); xr.writeInt32LE(82, 32);
                         xr.writeInt32LE(1790, 36); xr.writeInt32LE(638, 40);
                         xr.writeUInt32LE(2048, 44);
@@ -7871,6 +7871,11 @@ function inBox(x, y, box) {
                         rd.writeUInt32LE(720, 8);
                         rd.writeUInt32LE(1, 12);
                         sendMsg(c, E.READY, rd);
+                    } else if (type === M.FRAME || (type === M.SHOW && p.length >= 4 && p.readUInt32LE(0) === 1)) {
+                        const tk = Buffer.alloc(8);
+                        tk.writeUInt32LE(received.length, 0);
+                        tk.writeUInt32LE(Date.now() & 0xffff, 4);
+                        sendMsg(c, E.TICK, tk);
                     }
                 }
             });
@@ -7941,11 +7946,11 @@ function inBox(x, y, box) {
             assert.strictEqual(placeMsg.p.readFloatLE(16), 1, 'Must render at exact 1:1 native scale (no letterbox)');
             assert.strictEqual(placeMsg.p.readFloatLE(20), 0, 'ox must be 0');
             assert.strictEqual(placeMsg.p.readFloatLE(24), 0, 'oy must be 0');
-            assert(received.some((m) => m.type === X.PIXMAP), 'Must declare RGBX pixmap');
-            assert(received.some((m) => m.type === M.CLAIM), 'Must claim logical touch area');
-            // Pre-warm: pixels + frame already uploaded before SHOW(1) so opening Cluster+ has 0ms flash!
-            assert(received.some((m) => m.type === X.PIXELS), 'Must pre-upload initial canvas before SHOW(1)');
-            assert(received.some((m) => m.type === M.FRAME), 'Must pre-send initial OP_IMAGE FRAME before SHOW(1)');
+            assert(received.some((m) => m.type === M.FPS && m.p.readUInt32LE(0) === 60), 'Must request 60 FPS VSync pacing');
+            // Zero-canvas GPU architecture: no 4.54 MB pixmap/Canvas allocated while driving/idle!
+            assert.strictEqual(cid.canvas, null, 'CID UI must NOT allocate a 4.54 MB software Canvas in live GPU mode');
+            assert(!received.some((m) => m.type === X.PIXMAP || m.type === X.PIXELS), 'CID UI must use native GPU draw ops instead of X_PIXMAP/X_PIXELS');
+            assert(!received.some((m) => m.type === M.ATLAS || m.type === M.FRAME), 'CID UI must defer atlas/frame upload until settings is opened (0 MB idle overhead)');
             // Autostart safety: hostVisible starts false -> must NOT show or grab controller!
             assert.strictEqual(cid.isActive(), false, 'CID UI must stay hidden while host is not visible');
             assert(!received.some((m) => m.type === M.SHOW && m.p.readUInt32LE(0) === 1), 'Must NOT show before setHostVisible(true)');
@@ -7954,20 +7959,35 @@ function inBox(x, y, box) {
             cid.setHostVisible(true);
             await wait(120);
             assert.strictEqual(cid.isActive(), true, 'CID UI must activate on setHostVisible(true)');
-            assert(received.some((m) => m.type === M.SHOW && m.p.readUInt32LE(0) === 1), 'Must send SHOW(1)');
+            const atlasIdx = received.findIndex((m) => m.type === M.ATLAS);
+            const frameIdx = received.findIndex((m) => m.type === M.FRAME);
+            const showIdx = received.findIndex((m) => m.type === M.SHOW && m.p.readUInt32LE(0) === 1);
+            assert(atlasIdx >= 0 && frameIdx > atlasIdx && showIdx > frameIdx,
+                'Must upload M_ATLAS then compact M_FRAME strictly before M_SHOW(1)');
+            assert(received[frameIdx].len > 200 && received[frameIdx].len < 40000,
+                'GPU vector Home frame must be compact (<40 KB, got ' + received[frameIdx].len + ' B)');
+            assert(received.some((m) => m.type === M.CLAIM && m.p.readUInt32LE(0) === 1), 'Must claim logical touch area when shown');
             assert(received.some((m) => m.type === X.GRAB && m.p.readUInt32LE(0) === 1), 'Must grab iDrive controller when info.controller=true');
+            assert.strictEqual(cid.canvas, null, 'CID UI must stay zero-canvas after rendering live GPU frames');
 
-            // No-op tap on blank top margin must still send a 1x1 X_PIXELS ACK (28 bytes) so mgu-render 4-input watchdog never hides UI!
-            const pixBeforeAck = received.filter((m) => m.type === X.PIXELS).length;
+            // No-op tap on blank top margin must send a 20-byte M_CLAIM ACK (zero GPU redraw) so mgu-render 4-input watchdog never hides UI!
+            const claimsBeforeAck = received.filter((m) => m.type === M.CLAIM).length;
+            const framesBeforeAck = received.filter((m) => m.type === M.FRAME).length;
             await tap(10, 10);
-            const ackMsgs = received.filter((m) => m.type === X.PIXELS).slice(pixBeforeAck);
-            assert(ackMsgs.length >= 1 && ackMsgs[ackMsgs.length - 1].len === 28,
-                'No-op tap must emit 28-byte 1x1 X_PIXELS ACK to keep mgu-render deaf watchdog reset');
+            const ackClaims = received.filter((m) => m.type === M.CLAIM).slice(claimsBeforeAck);
+            assert(ackClaims.length >= 1 && ackClaims[ackClaims.length - 1].len === 20,
+                'No-op tap must emit 20-byte M_CLAIM ACK to keep mgu-render deaf watchdog reset');
+            assert.strictEqual(received.filter((m) => m.type === M.FRAME).length, framesBeforeAck,
+                'No-op tap ACK must not trigger an unnecessary full-frame redraw');
 
-            // Verify zero blue tint in neutral obsidian background (top-left margin pixel)
-            const bgR = cid.canvas.d[0], bgG = cid.canvas.d[1], bgB = cid.canvas.d[2];
+            // Verify zero blue tint in neutral obsidian background (via offline throwaway Canvas render)
+            const { Canvas: CheckCanvas } = require(path.join(APP_DIR, 'lib', 'canvas'));
+            const checkCv = new CheckCanvas(cid.w, cid.h);
+            cid.renderToCanvas(checkCv);
+            const bgR = checkCv.d[0], bgG = checkCv.d[1], bgB = checkCv.d[2];
             assert(bgB - bgR <= 4 && bgR < 24 && bgG < 24 && bgB < 28,
                 'Background must stay neutral obsidian charcoal without blue cast, got rgb(' + bgR + ',' + bgG + ',' + bgB + ')');
+            assert.strictEqual(cid.canvas, null, 'Passing target canvas to renderToCanvas must not retain a canvas on CidUi');
 
             // Inline Home Hub touch: tap Cluster "Map Only" segment (card 1 bar)
             await tap(315, 144);
@@ -8193,6 +8213,215 @@ function inBox(x, y, box) {
         await wait(100);
         assert(mt5.cover !== null, 'Same non-empty album track switch must preserve shared album artwork');
         mt5.stop();
+    });
+
+    /* 70. GPU vector CID UI: VSync E.TICK scroll coalescing, bytecode grammar validation, CJK atlases & buffer release */
+    await test('GPU vector CID UI coalesces rapid touch scrolls on E.TICK, validates all opcodes & releases buffers on hide', async () => {
+        const net = require('net');
+        const { Settings } = require(path.join(APP_DIR, 'lib', 'runtime'));
+        const { M, X, E, CAPS, OP } = require(path.join(APP_DIR, 'lib', 'mgu_render'));
+        const { CidUi } = require(path.join(APP_DIR, 'cid_ui'));
+        const spec = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'app.json'), 'utf8'));
+
+        const sockDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cid-gpu-pace-'));
+        const sockPath = path.join(sockDir, 'mgu-render.sock');
+        const uploadedAtlases = new Map();
+        const frames = [];
+        let autoTick = true;
+        let serverConn = null;
+        let tickSeq = 0;
+
+        function sendMsg(sock, type, payload) {
+            const len = payload ? payload.length : 0;
+            const b = Buffer.alloc(8 + len);
+            b.writeUInt32LE(type >>> 0, 0);
+            b.writeUInt32LE(len >>> 0, 4);
+            if (len) payload.copy(b, 8);
+            sock.write(b);
+        }
+
+        function sendTick(sock) {
+            const tk = Buffer.alloc(8);
+            tk.writeUInt32LE(++tickSeq, 0);
+            tk.writeUInt32LE(Date.now() & 0xffff, 4);
+            sendMsg(sock, E.TICK, tk);
+        }
+
+        function validateFrameBytes(buf) {
+            assert.strictEqual(buf.length % 4, 0, 'M_FRAME payload must be 4-byte aligned');
+            const nw = buf.length / 4;
+            const u = new Uint32Array(nw);
+            const f = new Float32Array(u.buffer);
+            for (let k = 0; k < nw; k++) u[k] = buf.readUInt32LE(k * 4);
+            let i = 0;
+            let glyphQuads = 0;
+            while (i < nw) {
+                const op = u[i++];
+                if (op === OP.CLEAR) { assert(i + 1 <= nw); i += 1; }
+                else if (op === OP.RECT) { assert(i + 5 <= nw); i += 5; }
+                else if (op === OP.GRAD) {
+                    assert(i + 5 <= nw);
+                    const k = u[i + 4];
+                    i += 5;
+                    assert(k >= 1 && k <= 64 && i + k * 2 <= nw, 'OP_GRAD bad stop count ' + k);
+                    i += k * 2;
+                } else if (op === OP.RRECT) { assert(i + 6 <= nw); i += 6; }
+                else if (op === OP.RSTROKE) { assert(i + 7 <= nw); i += 7; }
+                else if (op === OP.ARC) { assert(i + 11 <= nw); i += 11; }
+                else if (op === OP.LINE) { assert(i + 6 <= nw); i += 6; }
+                else if (op === OP.TRIS) {
+                    assert(i + 1 <= nw);
+                    const k = u[i++];
+                    assert(k <= 1000 && i + k * 9 <= nw, 'OP_TRIS bad triangle count ' + k);
+                    i += k * 9;
+                } else if (op === OP.CLIP) { assert(i + 4 <= nw); i += 4; }
+                else if (op === OP.NOCLIP) { /* 0 args */ }
+                else if (op === OP.GLYPHS) {
+                    assert(i + 3 <= nw);
+                    const aid = u[i];
+                    const k = u[i + 2];
+                    i += 3;
+                    assert(i + k * 8 <= nw, 'OP_GLYPHS truncated');
+                    const at = uploadedAtlases.get(aid);
+                    assert(at, 'OP_GLYPHS must reference an already-uploaded M_ATLAS id=' + aid);
+                    for (let g = 0; g < k; g++) {
+                        const b = i + g * 8;
+                        const u0 = f[b + 4], v0 = f[b + 5], u1 = f[b + 6], v1 = f[b + 7];
+                        assert(u0 >= 0 && v0 >= 0 && u1 > u0 && v1 > v0 && u1 <= at.w && v1 <= at.h,
+                            'OP_GLYPHS UV out of atlas bounds: ' + [u0, v0, u1, v1] + ' in ' + at.w + 'x' + at.h);
+                        glyphQuads++;
+                    }
+                    i += k * 8;
+                } else {
+                    assert.fail('Unexpected GPU opcode ' + op + ' at word ' + (i - 1));
+                }
+            }
+            return glyphQuads;
+        }
+
+        const server = net.createServer((c) => {
+            serverConn = c;
+            let inBuf = Buffer.alloc(0);
+            c.on('data', (chunk) => {
+                inBuf = inBuf.length ? Buffer.concat([inBuf, chunk]) : chunk;
+                while (inBuf.length >= 8) {
+                    const type = inBuf.readUInt32LE(0);
+                    const len = inBuf.readUInt32LE(4);
+                    if (inBuf.length < 8 + len) break;
+                    const p = Buffer.from(inBuf.slice(8, 8 + len));
+                    inBuf = inBuf.slice(8 + len);
+                    if (type === M.HELLO) {
+                        const xr = Buffer.alloc(52);
+                        xr.writeUInt32LE(1, 0);
+                        xr.writeUInt32LE(3, 4); // layer | embed
+                        xr.writeUInt32LE(CAPS.touch | CAPS.controller | CAPS.zeroCopy, 8);
+                        xr.writeInt32LE(124, 12); xr.writeInt32LE(88, 16);
+                        xr.writeInt32LE(1796, 20); xr.writeInt32LE(632, 24);
+                        xr.writeInt32LE(108, 28); xr.writeInt32LE(82, 32);
+                        xr.writeInt32LE(1790, 36); xr.writeInt32LE(638, 40);
+                        xr.writeUInt32LE(2048, 44); xr.writeUInt32LE(60000, 48);
+                        sendMsg(c, X.READY, xr);
+                        const rd = Buffer.alloc(16);
+                        rd.writeUInt32LE(4, 0); rd.writeUInt32LE(1920, 4); rd.writeUInt32LE(720, 8); rd.writeUInt32LE(1, 12);
+                        sendMsg(c, E.READY, rd);
+                    } else if (type === M.ATLAS) {
+                        const aid = p.readUInt32LE(0);
+                        const aw = p.readUInt32LE(4);
+                        const ah = p.readUInt32LE(8);
+                        assert(aw >= 1 && aw <= 1024 && ah >= 1 && ah <= 4096, 'M_ATLAS dimensions within mgu-render limits');
+                        assert(p.length >= 12 + aw * ah, 'M_ATLAS payload must contain full alpha sheet');
+                        uploadedAtlases.set(aid, { w: aw, h: ah });
+                    } else if (type === M.FRAME) {
+                        const q = validateFrameBytes(p);
+                        frames.push({ bytes: p.length, glyphs: q });
+                        if (autoTick) sendTick(c);
+                    } else if (type === M.SHOW && p.length >= 4 && p.readUInt32LE(0) === 1) {
+                        if (autoTick) sendTick(c);
+                    }
+                }
+            });
+        });
+
+        await new Promise((resolve) => server.listen(sockPath, resolve));
+        const wait = (ms) => new Promise((res) => setTimeout(res, ms));
+        const settings = new Settings(spec.settings, null, { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} }, { memoryOnly: true });
+        let curLang = 'en';
+        const cid = new CidUi({
+            settings,
+            spec,
+            socket: sockPath,
+            version: spec.version,
+            getLang: () => curLang,
+            getDiagGroups: () => [{ title: 'System & Display', rows: [{ title: 'Media', detail: '僕らだけの等身大 · Goose house' }] }],
+        });
+
+        try {
+            cid.start();
+            await wait(80);
+            assert.strictEqual(cid.mode, 'embed', 'Must select embed mode even without CAP_PIXMAP');
+            assert.strictEqual(cid.canvas, null, 'Must never allocate software Canvas');
+            assert.strictEqual(uploadedAtlases.size, 0, 'Must upload 0 atlases while settings stays closed');
+
+            cid.setHostVisible(true);
+            await wait(60);
+            assert.strictEqual(uploadedAtlases.size, 1, 'English Home Hub must upload exactly 1 compact atlas');
+            assert(frames.length >= 1 && frames[0].bytes < 30000 && frames[0].glyphs > 200,
+                'Initial GPU Home frame must be compact and contain glyphs');
+
+            // Open a long scrollable picker drawer (hudLine1 has 10+ options) and test VSync E.TICK coalescing
+            cid.openView('hud');
+            cid.openPicker('hudLine1', 'HUD Line 1 (top)');
+            await wait(40);
+            assert(cid.drawerMaxScroll > 100, 'hudLine1 picker must be scrollable (maxScroll=' + cid.drawerMaxScroll + ')');
+
+            // Hold E.TICK and fire 30 rapid touch moves (simulating 60-100Hz finger drag while GPU is presenting)
+            autoTick = false;
+            const beforeBurst = frames.length;
+            cid.handleTouch('down', 1500, 520);
+            for (let i = 1; i <= 30; i++) {
+                cid.handleTouch('move', 1500, 520 - i * 8);
+            }
+            await wait(40);
+            const sentDuringBurst = frames.length - beforeBurst;
+            assert.strictEqual(sentDuringBurst, 1,
+                '30 rapid touch moves while waiting for E.TICK must coalesce to exactly 1 in-flight M_FRAME (got ' + sentDuringBurst + ')');
+            assert.strictEqual(cid._dirty, true, 'Latest drag scroll position must remain queued for next E.TICK');
+            const expectedFinalScroll = cid.drawerScroll;
+            assert(expectedFinalScroll > 100, 'Final drawer scroll offset must advance to dragged position');
+
+            // Compositor sends E.TICK -> must flush ONE final frame at the exact settled scroll offset!
+            autoTick = true;
+            sendTick(serverConn);
+            await wait(40);
+            assert.strictEqual(frames.length - beforeBurst, 2, 'E.TICK must flush exactly 1 coalesced frame');
+            assert.strictEqual(cid._dirty, false);
+            assert.strictEqual(cid.drawerScroll, expectedFinalScroll);
+
+            // Switch to Spanish + Simplified Chinese + Japanese diagnostics and verify supplemental atlases validate cleanly
+            curLang = 'es';
+            cid.closeOverlay();
+            cid.goHome();
+            await wait(30);
+            curLang = 'zh-CN';
+            cid.openView('hud');
+            cid.openPicker('hudNavMode', '导航期间 HUD 显示', 'Cluster+ 抬头显示无法与宝马原厂导航同时显示。');
+            await wait(40);
+            cid.closeOverlay();
+            cid.openView('diag');
+            await wait(40);
+            assert(uploadedAtlases.size >= 3 && uploadedAtlases.size <= 10,
+                'EN+ES+ZH+JP must use only a handful of compact GPU atlases (got ' + uploadedAtlases.size + ')');
+            assert(frames.every((fr) => fr.bytes < 48000), 'Every GPU vector frame across all views/languages must stay <48 KB');
+
+            // Closing settings must release transient command buffer memory immediately
+            cid.setHostVisible(false);
+            assert.strictEqual(cid._rec.buf, null, 'Hiding CID UI must release GpuRecorder ArrayBuffer');
+            assert.strictEqual(cid.canvas, null, 'Canvas must remain null throughout entire live GPU session');
+        } finally {
+            cid.stop();
+            await new Promise((resolve) => server.close(resolve));
+            try { fs.rmSync(sockDir, { recursive: true, force: true }); } catch (e) { /* ignore */ }
+        }
     });
 
     console.log('\nAll ' + passed + ' tests passed.');
