@@ -12,9 +12,17 @@
 
 const fs = require('fs');
 const path = require('path');
-const { ReadOnlyDiag } = require('./lib/upstream/readonly-diag');
-const { DidReader } = require('./lib/upstream/dids');
-const { fromValue: conditionFromValue, isParked: conditionIsParked, watchPower } = require('./lib/upstream/condition');
+function requireKit(name) {
+    try {
+        return require('./kit/' + name);
+    } catch (e) {
+        const kitDir = process.env.MGU_KIT_DIR || path.join(__dirname, '..', '..', 'vendor', 'mgu-kit');
+        return require(path.join(kitDir, 'runtime', name));
+    }
+}
+const { ReadOnlyDiag } = requireKit('readonly-diag');
+const { DidReader } = requireKit('dids');
+const { fromValue: conditionFromValue, isParked: conditionIsParked, watchPower } = requireKit('condition');
 const { decodeCarUnits, resolveUnits } = require('./units');
 const { NavTracker } = require('./nav_tracker');
 const { MediaTracker } = require('./media_tracker');

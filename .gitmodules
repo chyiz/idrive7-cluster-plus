@@ -1,0 +1,3 @@
+[submodule "vendor/mgu-kit"]
+	path = vendor/mgu-kit
+	url = https://github.com/chyiz/mgu-kit.git

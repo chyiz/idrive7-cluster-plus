@@ -11,7 +11,7 @@
     "Copyright (c) 2026 chyiz (https://github.com/chyiz)",
     "",
     "Bundled runtime dependencies retain their upstream licenses:",
-    "- lib/upstream/{readonly-diag,dids,diag,condition,redline_hud_nav,redline_nav}.js: MIT License (cauliflowermossgrape/idrive7-apps)",
+    "- kit/* (chyiz/mgu-kit & cauliflowermossgrape/idrive7-apps) and lib/upstream/{redline_hud_nav,redline_nav}.js: MIT License",
     "- lib/upstream/cluster_render_client.js & mgu-render/1 protocol: MPL-2.0, Copyright (C) 2026 Robert Nisipeanu",
     "- lib/upstream/jpeg_decoder.js (jpeg-js 0.4.4): BSD-3-Clause (Copyright (c) 2014 Eugene Ware)",
     "- latin_auto.pack & cjk_gothic.pack: Noto Sans & Noto Sans CJK (SC/JP/TC/KR), SIL Open Font License 1.1"
@@ -21,6 +21,7 @@
   "loggingId": "OA7E",
   "iconGlyph": "cluster_metrics",
   "mguHmi": ["ID7"],
+  "kitModules": ["readonly-diag", "dids", "condition"],
   "requires": {
     "cluster-render": "0.4.0"
   },

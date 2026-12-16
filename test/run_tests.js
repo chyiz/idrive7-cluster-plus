@@ -15,6 +15,7 @@ const zlib = require('zlib');
 
 const ROOT = path.resolve(__dirname, '..');
 const APP_DIR = path.join(ROOT, 'apps', 'cluster_metrics');
+const KIT_DIR = path.resolve(process.env.MGU_KIT_DIR || path.join(ROOT, 'vendor', 'mgu-kit'));
 
 const visible = require(path.join(ROOT, 'shared', 'visible'));
 const unitsMod = require(path.join(APP_DIR, 'units'));
@@ -39,7 +40,7 @@ const {
 const { MediaTracker, parseHmiPlayerMetadata, paginateTitle } = require(path.join(APP_DIR, 'media_tracker'));
 const { decodeCoverThumb, buildStockBackdrop } = require(path.join(APP_DIR, 'image_decode'));
 const { Canvas } = require(path.join(APP_DIR, 'lib', 'canvas'));
-const { check: diagCheck } = require(path.join(APP_DIR, 'lib', 'upstream', 'readonly-diag'));
+const { check: diagCheck } = require(path.join(KIT_DIR, 'runtime', 'readonly-diag'));
 const { headUnit } = require(path.join(ROOT, 'test', 'hu_mock.js'));
 
 let passed = 0;
@@ -4473,9 +4474,9 @@ function inBox(x, y, box) {
         assert(!buildCfg.network, 'mgu-repo.json must NOT require network for self-contained offline builds');
         assert(Array.isArray(buildCfg.args) && buildCfg.args.includes('--omit-sdk') && buildCfg.args.includes('{id}'),
             'mgu-repo.json args must pass --omit-sdk and {id}');
-        assert(Array.isArray(buildCfg.shared) && buildCfg.shared.includes('scripts/permissions.json') &&
-            buildCfg.shared.includes('scripts/oapgen') && buildCfg.shared.includes('LICENSE'),
-            'mgu-repo.json shared must include scripts/permissions.json, scripts/oapgen, and LICENSE');
+        assert(Array.isArray(buildCfg.shared) && buildCfg.shared.includes('vendor/mgu-kit') &&
+            buildCfg.shared.includes('LICENSE'),
+            'mgu-repo.json shared must include vendor/mgu-kit and LICENSE');
         buildCfg.shared.forEach((rel) => {
             assert(fs.existsSync(path.join(ROOT, ...rel.split('/'))), 'mgu-repo.json shared path missing: ' + rel);
         });
@@ -4483,7 +4484,7 @@ function inBox(x, y, box) {
         // 2. upstream.json provenance hashes must match all vendored files on disk
         const upstreamManifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'upstream.json'), 'utf8'));
         assert.strictEqual(upstreamManifest.schema, 1);
-        assert(Array.isArray(upstreamManifest.vendored) && upstreamManifest.vendored.length >= 10);
+        assert(Array.isArray(upstreamManifest.vendored) && upstreamManifest.vendored.length >= 4);
         upstreamManifest.vendored.forEach((ent) => {
             const absPath = path.join(ROOT, ...ent.localPath.split('/'));
             assert(fs.existsSync(absPath), 'vendored upstream file missing: ' + ent.localPath);
@@ -4531,10 +4532,13 @@ function inBox(x, y, box) {
             rmTree(isoDir);
         }
 
-        // 3. Node 8.16.2 compatibility guard across lib/**/*.js, scripts/oapgen/gen.js, and staged package JS
+        // 3. Node 8.16.2 compatibility guard across lib/**/*.js, mgu-kit runtime, and oapgen
         const builtJsDir = path.join(ROOT, 'dist', 'cluster_metrics', 'source', 'javascript');
         if (fs.existsSync(builtJsDir)) {
-            assert(!fs.existsSync(path.join(builtJsDir, 'kit')), 'built package must not bundle dead kit/ directory');
+            const kitOut = path.join(builtJsDir, 'kit');
+            assert(fs.existsSync(path.join(kitOut, 'mgu.js')), 'built package must bundle slim mgu-kit runtime');
+            assert(!fs.existsSync(path.join(kitOut, 'gauges.js')) && !fs.existsSync(path.join(kitOut, 'renderd.js')),
+                'built package must not bundle unrelated upstream kit bloat');
         }
         const node8Files = [];
         const collectJs = (dir, prefix) => {
@@ -4547,7 +4551,8 @@ function inBox(x, y, box) {
             });
         };
         collectJs(path.join(APP_DIR, 'lib'), 'lib/');
-        node8Files.push(['scripts/oapgen/gen.js', path.join(ROOT, 'scripts', 'oapgen', 'gen.js')]);
+        collectJs(path.join(KIT_DIR, 'runtime'), 'mgu-kit/runtime/');
+        node8Files.push(['mgu-kit/tools/oapgen/gen.js', path.join(KIT_DIR, 'tools', 'oapgen', 'gen.js')]);
         node8Files.forEach((pair) => {
             const label = pair[0], fp = pair[1];
             const src = fs.readFileSync(fp, 'utf8');
@@ -4567,7 +4572,7 @@ function inBox(x, y, box) {
         });
 
         // 4. ReadOnlyDiag sleep-guard & vehicleConditionNoCrc lock/wake check
-        const { ReadOnlyDiag } = require(path.join(APP_DIR, 'lib', 'upstream', 'readonly-diag'));
+        const { ReadOnlyDiag } = require(path.join(KIT_DIR, 'runtime', 'readonly-diag'));
         const watches = {};
         const roSig = {
             calls: 0,
@@ -6461,15 +6466,16 @@ function inBox(x, y, box) {
             'enriched currentTrafficSituation alert must render 54px segmented progress pill');
     });
 
-    /* 49. Standalone lib/ runtime, HmiText, carclock, SafeBoot & zero kit/* app imports */
-    await test('Owned lib/ runtime (Settings, HmiText, carclock, SafeBoot) works cleanly with zero ./kit/* app imports', async () => {
+    /* 49. Shared mgu-kit runtime, HmiText, carclock, SafeBoot & slim kit/* contract */
+    await test('Shared mgu-kit runtime (Settings, HmiText, carclock, SafeBoot) works cleanly with slim kit/* imports', async () => {
         const appFiles = fs.readdirSync(APP_DIR).filter((f) => f.endsWith('.js'));
         appFiles.forEach((f) => {
             const code = fs.readFileSync(path.join(APP_DIR, f), 'utf8');
-            assert(!/require\(['"]\.\/kit\//.test(code), f + ' must not require ./kit/*');
+            assert(!/require\(['"]\.\/kit\/(?:gauges|renderd|qrlog|sheet|themes|display)['"]/.test(code),
+                f + ' must not require bloated legacy upstream kit modules');
         });
 
-        const { HmiText, SLOT_COUNT } = require(path.join(APP_DIR, 'lib', 'hmi_text'));
+        const { HmiText, SLOT_COUNT } = require(path.join(KIT_DIR, 'runtime', 'hmi_text'));
         assert.strictEqual(SLOT_COUNT, 128);
         const written = [];
         const bundleStrings = {};
@@ -6486,7 +6492,7 @@ function inBox(x, y, box) {
         assert.strictEqual(bundleStrings[written[1][2]], 'Español 中文');
         assert.deepStrictEqual(written[2], ['HeaderText', 'Idioma', 'Text', undefined]);
 
-        const carclock = require(path.join(APP_DIR, 'lib', 'carclock'));
+        const carclock = require(path.join(KIT_DIR, 'runtime', 'carclock'));
         assert.strictEqual(carclock.tzOf(-480), 'CAR8');
         assert.strictEqual(carclock.tzOf(120), 'CAR-2');
         assert.strictEqual(carclock.tzOf(330), 'CAR-5:30');
@@ -6494,7 +6500,7 @@ function inBox(x, y, box) {
         assert.strictEqual(carclock.offsetOf({ statusDisplayClockTimeDate: 1, displayHour: 5, displayMinute: 0, displaySecond: 0 }, utcNoon), -420);
         assert.strictEqual(carclock.offsetOf({ statusDisplayClockTimeDate: 15, displayHour: 5, displayMinute: 0 }, utcNoon), null);
 
-        const { SafeBoot } = require(path.join(APP_DIR, 'lib', 'safeboot'));
+        const { SafeBoot } = require(path.join(KIT_DIR, 'runtime', 'safeboot'));
         const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-lib-rt-'));
         try {
             const sb = new SafeBoot(tmpDir);
@@ -6509,7 +6515,7 @@ function inBox(x, y, box) {
             sb.stopped();
             assert.strictEqual(sb.begin().fails, 0);
 
-            const { Settings } = require(path.join(APP_DIR, 'lib', 'runtime'));
+            const { Settings } = require(path.join(KIT_DIR, 'runtime', 'mgu'));
             const st = new Settings([
                 { key: 'a', type: 'bool', default: true },
                 { key: 'b', type: 'choice', default: 'x', options: [['x', 'X'], ['y', 'Y']], aliases: { old: 'y' } },
@@ -7825,7 +7831,7 @@ function inBox(x, y, box) {
 
     await test('Stock-BMW mgu-render/1 CID UI (Home Hub, cascading drawers, credits popup, touch, CCU & neutral palette)', async () => {
         const net = require('net');
-        const { Settings } = require(path.join(APP_DIR, 'lib', 'runtime'));
+        const { Settings } = require(path.join(KIT_DIR, 'runtime', 'mgu'));
         const { M, X, E, CAPS } = require(path.join(APP_DIR, 'lib', 'mgu_render'));
         const { CidUi, W, H, OPEN_SOURCE_CREDITS } = require(path.join(APP_DIR, 'cid_ui'));
         const spec = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'app.json'), 'utf8'));
@@ -8237,7 +8243,7 @@ function inBox(x, y, box) {
     /* 70. GPU vector CID UI: VSync E.TICK scroll coalescing, bytecode grammar validation, CJK atlases & buffer release */
     await test('GPU vector CID UI coalesces rapid touch scrolls on E.TICK, validates all opcodes & releases buffers on hide', async () => {
         const net = require('net');
-        const { Settings } = require(path.join(APP_DIR, 'lib', 'runtime'));
+        const { Settings } = require(path.join(KIT_DIR, 'runtime', 'mgu'));
         const { M, X, E, CAPS, OP } = require(path.join(APP_DIR, 'lib', 'mgu_render'));
         const { CidUi } = require(path.join(APP_DIR, 'cid_ui'));
         const spec = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'app.json'), 'utf8'));

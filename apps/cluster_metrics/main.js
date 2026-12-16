@@ -11,7 +11,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const mgu = require('./lib/runtime');
+const mgu = require('./kit/mgu');
 const fontsMod = require('./lib/fonts');
 const { installStockBmwFonts, warmupCjkAsync, getFontStatus } = require('./bmw_font');
 const { SignalHub } = require('./signals');
