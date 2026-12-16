@@ -8581,6 +8581,154 @@ function inBox(x, y, box) {
         assert.strictEqual(r.lastSummary.showBelowSpeed, false, 'Legacy corrupted boolean false on belowSpeedLine1/2 must hide below_speed');
     });
 
+    await test('71. Multi-alert detection, 4s automatic cycling (Cluster + HUD) & multi-alert preview', () => {
+        const { detectAnomalies, createAlertState } = require(path.join(APP_DIR, 'vehicle_profile'));
+        const { OverlayRenderer, ALERT_CYCLE_MS } = require(path.join(APP_DIR, 'overlay_renderer'));
+        const { CidUi } = require(path.join(APP_DIR, 'cid_ui'));
+        const appSpec = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'app.json'), 'utf8'));
+
+        // 1. Same-domain + cross-domain simultaneous anomalies must ALL be kept in alerts[]
+        const unitsUs = unitsMod.US_PRESET;
+        const tSimult = {
+            oilTempC: 128,      // thermals: oil_temp (amber)
+            gearboxOilC: 110,   // thermals: gbox (amber)
+            tpms: {
+                FL: { pressureBar: 1.85, targetBar: 2.41, tempC: 24 }, // tpms: low (red)
+                FR: { pressureBar: 2.41, targetBar: 2.41, tempC: 88 }, // tpms: hot (amber)
+                RL: { pressureBar: 2.62, targetBar: 2.62, tempC: 23 },
+                RR: { pressureBar: 2.62, targetBar: 2.62, tempC: 23 },
+            },
+        };
+        const det = detectAnomalies(tSimult, {}, unitsUs, createAlertState(), 2000, { vehicleType: 'phev', mode: 'gas_warm', brakeHeatPct: 0 });
+        assert.strictEqual(det.alerts.length, 4, 'Must retain all 4 simultaneous alerts (2 TPMS + 2 Thermals), got ' + det.alerts.length);
+        assert.strictEqual(det.alerts[0].id, 'tpms', 'Red flat-tire alert must sort first');
+        assert(det.alerts.some((a) => a.id === 'tpms_temp'), 'Same-domain hot tire alert must be retained');
+        assert(det.alerts.some((a) => a.id === 'oil_temp'), 'Oil over-temp must be retained');
+        assert(det.alerts.some((a) => a.id === 'gbox'), 'Same-domain gearbox oil hot must be retained');
+        assert.strictEqual(det.alertsByPage.tpms.id, 'tpms', 'alertsByPage.tpms keeps highest severity');
+        assert.strictEqual(det.alertsByPage.thermals.id, 'oil_temp', 'alertsByPage.thermals keeps higher priority');
+
+        // 2. OverlayRenderer must cycle through all active alerts every ALERT_CYCLE_MS (4s) on Cluster + HUD
+        const r = new OverlayRenderer({ allowPanel: true, log: { info() {}, warn() {}, error() {} } });
+        const model = {
+            units: unitsUs,
+            lang: 'en',
+            profile: {
+                vehicleType: 'phev', engineOn: true, mode: 'gas_warm', isEv: false, isCold: false, coldCeilingRpm: null,
+                brakeHeatPct: 0,
+                alert: det.alerts[0],
+                alerts: det.alerts,
+                alertsByPage: det.alertsByPage,
+            },
+            efficiency: { evKmPerKwh: null, fuelLPer100km: 9.0, isDfco: false },
+            telemetry: Object.assign({}, tSimult, { speedKmh: 60, rpm: 2000, stage: 'D', media: { active: true, title: 'T', artist: 'A', bcStep: 0 } }),
+        };
+        const cfg = { clusterSlotMode: 'panel_only', hudMode: 'on', alertsEnabled: true };
+        const t0 = 10000;
+        r.render(model, cfg, t0);
+        assert.strictEqual(r.lastSummary.totalAlertCount, 4);
+        assert.strictEqual(r.lastSummary.activeAlertIndex, 0);
+        assert.strictEqual(r.lastSummary.activeAlertBadge, '1/4');
+        assert.strictEqual(r.lastSummary.activeAlert.id, 'tpms');
+        assert.strictEqual(r.lastSummary.rightWidgetPage, 'alert:tpms');
+        const hudKey0 = r.layers.hud_main.paintKey;
+
+        r.render(model, cfg, t0 + ALERT_CYCLE_MS);
+        assert.strictEqual(r.lastSummary.activeAlertIndex, 1);
+        assert.strictEqual(r.lastSummary.activeAlertBadge, '2/4');
+        assert.strictEqual(r.lastSummary.activeAlert.id, 'tpms_temp');
+        assert.strictEqual(r.lastSummary.rightWidgetPage, 'alert:tpms');
+        assert.notStrictEqual(r.layers.hud_main.paintKey, hudKey0, 'HUD must repaint on alert cycle transition');
+
+        r.render(model, cfg, t0 + ALERT_CYCLE_MS * 2);
+        assert.strictEqual(r.lastSummary.activeAlertIndex, 2);
+        assert.strictEqual(r.lastSummary.activeAlertBadge, '3/4');
+        assert.strictEqual(r.lastSummary.activeAlert.id, 'oil_temp');
+        assert.strictEqual(r.lastSummary.rightWidgetPage, 'alert:thermals');
+
+        r.render(model, cfg, t0 + ALERT_CYCLE_MS * 3);
+        assert.strictEqual(r.lastSummary.activeAlertIndex, 3);
+        assert.strictEqual(r.lastSummary.activeAlertBadge, '4/4');
+        assert.strictEqual(r.lastSummary.activeAlert.id, 'gbox');
+        assert.strictEqual(r.lastSummary.rightWidgetPage, 'alert:thermals');
+
+        // Wraps back to 0 at 4 * ALERT_CYCLE_MS
+        r.render(model, cfg, t0 + ALERT_CYCLE_MS * 4);
+        assert.strictEqual(r.lastSummary.activeAlertIndex, 0);
+        assert.strictEqual(r.lastSummary.activeAlertBadge, '1/4');
+
+        // 3. Multi-alert previewAlerts array also cycles cleanly across domains and inside same domain
+        const previewModel = Object.assign({}, model, {
+            profile: Object.assign({}, model.profile, { alert: null, alerts: [], alertsByPage: {} }),
+            previewAlerts: [
+                { id: 'tpms', page: 'tpms', previewKey: 'tpms_low', seq: 5, severity: 'amber', corner: 'FL', hudText: 'Tire Pressure Low', title: 'TIRE PRESSURE LOW' },
+                { id: 'gbox', page: 'thermals', previewKey: 'gbx_warn', seq: 5, severity: 'amber', hudText: 'Gearbox Hot', title: 'GEARBOX OIL HOT' },
+                { id: 'brake_heat', page: 'brakes', previewKey: 'brake_hot', seq: 5, severity: 'red', hudText: 'Brakes Hot - Downshift', title: 'BRAKES HOT' },
+            ],
+        });
+        r.render(previewModel, cfg, t0 + 30000);
+        assert.strictEqual(r.lastSummary.totalAlertCount, 3);
+        assert.strictEqual(r.lastSummary.rightWidgetPage, 'alert:tpms');
+        assert.strictEqual(r.lastSummary.activeAlertBadge, '1/3');
+        r.render(previewModel, cfg, t0 + 30000 + ALERT_CYCLE_MS);
+        assert.strictEqual(r.lastSummary.rightWidgetPage, 'alert:thermals');
+        assert.strictEqual(r.lastSummary.activeAlertBadge, '2/3');
+        r.render(previewModel, cfg, t0 + 30000 + ALERT_CYCLE_MS * 2);
+        assert.strictEqual(r.lastSummary.rightWidgetPage, 'alert:brakes');
+        assert.strictEqual(r.lastSummary.activeAlertBadge, '3/3');
+
+        // 4. CidUi Alert Previews tab supports activating multiple preview alerts simultaneously
+        const vals = {};
+        appSpec.settings.forEach((x) => { vals[x.key] = x.default; });
+        const settings = {
+            values: vals,
+            get: (k) => vals[k],
+            set: (k, v) => { vals[k] = v; },
+            item: (k) => appSpec.settings.find((x) => x.key === k),
+        };
+        const activePreviewKeys = [];
+        const cid = new CidUi({
+            settings, spec: appSpec,
+            getLang: () => 'en',
+            getModel: () => ({
+                telemetry: { driveMode: 'comfort' },
+                units: unitsUs,
+                profile: { vehicleType: 'phev', alerts: [] },
+                alertPreviewRemSec: activePreviewKeys.length ? 25 : 0,
+                activePreviewKeys: activePreviewKeys.slice(),
+                activePreviewKey: activePreviewKeys[0] || null,
+                previewAlerts: activePreviewKeys.map((k) => ({ previewKey: k, hudText: k, label: k })),
+                previewAlert: activePreviewKeys.length ? { previewKey: activePreviewKeys[0], hudText: activePreviewKeys[0], label: activePreviewKeys[0] } : null,
+            }),
+            actions: {
+                triggerAlertPreview: (k) => {
+                    const idx = activePreviewKeys.indexOf(k);
+                    if (idx >= 0) activePreviewKeys.splice(idx, 1);
+                    else activePreviewKeys.push(k);
+                },
+                clearAlertPreview: () => { activePreviewKeys.length = 0; },
+            },
+        });
+        cid.openView('alerts');
+        cid.setAlertsSub('previews');
+        cid.renderToSurface(cid._rec);
+        const rowHits = cid.hits.filter((h) => !h.rail && h.x >= 360 && h.y >= 170);
+        assert(rowHits.length >= 10, 'All 10 preview rows must be clickable');
+        rowHits[0].action();
+        rowHits[3].action();
+        rowHits[9].action();
+        assert.strictEqual(activePreviewKeys.length, 3, 'Must allow 3 preview alerts active at once');
+        // Tapping an already-active alert toggles only that one off
+        rowHits[3].action();
+        assert.strictEqual(activePreviewKeys.length, 2, 'Tapping an active preview must toggle only that alert off');
+        // Re-render and tap Clear Active Preview button
+        cid.renderToSurface(cid._rec);
+        const clearHit = cid.hits.find((h) => !h.rail && h.x >= 1000 && h.y >= 90 && h.y <= 170);
+        assert(clearHit, 'Clear Active Preview button must be enabled when previews are active');
+        clearHit.action();
+        assert.strictEqual(activePreviewKeys.length, 0, 'Clear Active Preview must clear all active previews');
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {

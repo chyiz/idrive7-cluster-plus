@@ -2252,23 +2252,31 @@ class CidUi {
             maxBottom = Math.max(y1, y2) + this.detailScroll;
         } else {
             let y = bodyY - this.detailScroll;
-            const pa = model && model.previewAlert && model.alertPreviewRemSec > 0 ? model.previewAlert : null;
             const rem = model && model.alertPreviewRemSec ? model.alertPreviewRemSec : 0;
-            const activeKey = (model && model.activePreviewKey) || null;
+            const pList = (model && Array.isArray(model.previewAlerts) && rem > 0)
+                ? model.previewAlerts
+                : (model && model.previewAlert && rem > 0 ? [model.previewAlert] : []);
+            const pa = pList[0] || null;
+            const activeKeys = (model && Array.isArray(model.activePreviewKeys) && rem > 0)
+                ? model.activePreviewKeys
+                : ((pa && model && model.activePreviewKey) ? [model.activePreviewKey] : []);
+            const hasAny = activeKeys.length > 0 || Boolean(pa);
 
             // Active Preview status row + Clear button
             c.text(trRhmi(lang, 'Active Alert Preview').toUpperCase(), x + 14, y + 26, 17, COL.textMute, { font: 'bold' });
-            const stText = pa
-                ? tr(lang, 'ui.alertPrev.left', '{0} ({1}s left)', (pa.hudText || pa.label), rem)
-                : tr(lang, 'ui.alertPrev.none', 'No Alert Preview Active');
-            c.textClipped(stText, x + 14, y + 58, 24, pa ? COL.amberText : COL.textMute, w - 330, { font: 'label' });
+            const stText = activeKeys.length > 1
+                ? tr(lang, 'ui.alertPrev.multiLeft', '{0} alerts cycling ({1}s left)', activeKeys.length, rem)
+                : (pa
+                    ? tr(lang, 'ui.alertPrev.left', '{0} ({1}s left)', (pa.hudText || pa.label), rem)
+                    : tr(lang, 'cid.alertPrev.multiHint', 'Select one or more alerts to cycle on cluster & HUD'));
+            c.textClipped(stText, x + 14, y + 58, 23, hasAny ? COL.amberText : COL.textMute, w - 330, { font: 'label' });
 
             const clrW = 276;
             const clrX = x + w - clrW - 10;
-            c.fillRect(clrX, y + 18, clrW, 46, pa ? accent.fill : '#0d0f13');
-            c.strokeRect(clrX, y + 18, clrW, 46, 1, pa ? accent.hex : [255, 255, 255, 32]);
-            c.textClipped(trRhmi(lang, 'Clear Active Preview'), clrX + clrW / 2, y + 48, 20, pa ? '#ffffff' : COL.textDim, clrW - 16, { font: 'label', align: 'center' });
-            if (pa) {
+            c.fillRect(clrX, y + 18, clrW, 46, hasAny ? accent.fill : '#0d0f13');
+            c.strokeRect(clrX, y + 18, clrW, 46, 1, hasAny ? accent.hex : [255, 255, 255, 32]);
+            c.textClipped(trRhmi(lang, 'Clear Active Preview'), clrX + clrW / 2, y + 48, 20, hasAny ? '#ffffff' : COL.textDim, clrW - 16, { font: 'label', align: 'center' });
+            if (hasAny) {
                 this._addHit(clrX, y + 18, clrW, 46, () => {
                     if (this.actions.clearAlertPreview) this.actions.clearAlertPreview();
                     this.requestRedraw();
@@ -2277,7 +2285,7 @@ class CidUi {
             c.fillRect(x, y + 78, w, 1, COL.hairlineStrong);
             y += 82;
 
-            // 2-column grid of all 10 alert triggers
+            // 2-column grid of all 10 alert triggers (multi-select: tap any combination to cycle together)
             const rowH = 78;
             for (let i = 0; i < ALERT_PREVIEW_ROWS.length; i++) {
                 const row = ALERT_PREVIEW_ROWS[i];
@@ -2285,18 +2293,21 @@ class CidUi {
                 const rIdx = Math.floor(i / 2);
                 const rx = col === 0 ? x : col2X;
                 const ry = y + rIdx * rowH;
-                const isAct = Boolean(pa && activeKey === row.key);
+                const isAct = activeKeys.indexOf(row.key) >= 0;
                 if (isAct) {
                     c.fillRect(rx, ry, colW, rowH - 1, accent.fill);
                     c.fillRect(rx, ry, 4, rowH - 1, accent.hex);
                 }
                 c.fillRect(rx + 16, ry + 33, 12, 12, row.sev === 'red' ? COL.red : COL.amber);
                 const titleTxt = stripPreviewPrefix(trRhmi(lang, row.label));
-                c.textClipped(titleTxt, rx + 42, ry + 36, 23, COL.textPri, colW - 160, { font: 'label' });
+                c.textClipped(titleTxt, rx + 42, ry + 36, 23, COL.textPri, colW - 176, { font: 'label' });
                 const sevTxt = row.sev === 'red' ? tr(lang, 'cid.sev.crit', 'Critical') : tr(lang, 'cid.sev.warn', 'Warning');
-                c.textClipped(sevTxt, rx + 42, ry + 63, 18, COL.textMute, colW - 160, { font: 'label' });
-                c.textClipped(isAct ? tr(lang, 'ui.main.active', 'Active') : tr(lang, 'cid.mode.preview', 'Preview'),
-                    rx + colW - 16, ry + 46, 20, isAct ? '#ffffff' : COL.textMute, 108, { font: isAct ? 'bold' : 'label', align: 'right' });
+                c.textClipped(sevTxt, rx + 42, ry + 63, 18, COL.textMute, colW - 176, { font: 'label' });
+                if (isAct) {
+                    c.textClipped(tr(lang, 'ui.main.active', 'Active'),
+                        rx + colW - 56, ry + 47, 19, '#ffffff', 96, { font: 'bold', align: 'right' });
+                }
+                this._drawCheckbox(c, rx + colW - 42, ry + Math.round((rowH - 26) / 2), isAct, accent);
                 c.fillRect(rx, ry + rowH - 1, colW, 1, COL.hairline);
                 this._addHit(rx, ry, colW, rowH, () => {
                     if (this.actions.triggerAlertPreview) this.actions.triggerAlertPreview(row.key);

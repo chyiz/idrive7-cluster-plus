@@ -656,6 +656,8 @@
     "ui.alertPrev.dismissed": "已通过 BC 关闭：",
     "ui.alertPrev.showing": "正在预览：",
     "ui.alertPrev.left": "{0} (剩余 {1} 秒)",
+    "ui.alertPrev.multiLeft": "{0} 项预警轮播中 (剩余 {1} 秒)",
+    "cid.alertPrev.multiHint": "可多选预警，在仪表与 HUD 上自动轮播预览",
     "ui.alertPrev.active": "正在模拟报警",
     "ui.alertPrev.retrigger": " - 点击任意预警可重新触发",
     "ui.alertPrev.dismissHint": " - 按 BC 键关闭",

@@ -61,6 +61,7 @@ const HUD_TURN_IMMINENT_M = 100;
 const PAGE_DOTS_HOLD_MS = 2200;
 const PAGE_DOTS_FADE_MS = 800;
 const PAGE_DOTS_TOTAL_MS = PAGE_DOTS_HOLD_MS + PAGE_DOTS_FADE_MS;
+const ALERT_CYCLE_MS = 4000;
 const RIGHT_DOTS_W = 200;
 const RIGHT_DOTS_H = 20;
 const BOLT_ROWS = [
@@ -929,6 +930,7 @@ class OverlayRenderer {
         this._activeAlertKey = '';
         this._alertBcBase = 0;
         this._alertDismissed = false;
+        this._alertCycleStartMs = 0;
         this._hudNavAlertId = '';
         this._hudNavAlertFirstMs = 0;
         this._iceChgState = {};
@@ -1367,6 +1369,26 @@ class OverlayRenderer {
 
         const alertsByPage = {};
         const alertList = [];
+        const seenAlertSigs = Object.create(null);
+        const addAlertItem = (a, isPreview) => {
+            if (!a) return;
+            const pg = domainPageOfAlert(a);
+            const sig = a.previewKey
+                ? ('P:' + a.previewKey)
+                : (pg + ':' + (a.id || 'a') + ':' + (a.corner || ''));
+            if (seenAlertSigs[sig]) return;
+            seenAlertSigs[sig] = true;
+            if (!alertsByPage[pg] || isPreview) {
+                if (!alertsByPage[pg]) alertsByPage[pg] = a;
+            }
+            alertList.push(a);
+        };
+        const previewList = (Array.isArray(model.previewAlerts) && model.previewAlerts.length)
+            ? model.previewAlerts
+            : (model.previewAlert ? [model.previewAlert] : []);
+        for (let i = 0; i < previewList.length; i++) {
+            addAlertItem(previewList[i], true);
+        }
         if (modes.alertsEnabled && profile) {
             const srcList = Array.isArray(profile.alerts) && profile.alerts.length
                 ? profile.alerts
@@ -1374,20 +1396,18 @@ class OverlayRenderer {
             for (let i = 0; i < srcList.length; i++) {
                 const a = srcList[i];
                 if (!a) continue;
-                const pg = domainPageOfAlert(a);
-                if (!alertsByPage[pg]) {
-                    alertsByPage[pg] = a;
-                    alertList.push(a);
+                const liveSig = domainPageOfAlert(a) + ':' + (a.id || 'a') + ':' + (a.corner || '');
+                // Avoid duplicating a live alert when a preview for the same domain+id+corner is active
+                let dupPreview = false;
+                for (let j = 0; j < previewList.length; j++) {
+                    const pa = previewList[j];
+                    if (pa && (domainPageOfAlert(pa) + ':' + (pa.id || 'a') + ':' + (pa.corner || '')) === liveSig) {
+                        dupPreview = true;
+                        break;
+                    }
                 }
+                if (!dupPreview) addAlertItem(a, false);
             }
-        }
-        if (model.previewAlert) {
-            const pPg = domainPageOfAlert(model.previewAlert);
-            alertsByPage[pPg] = model.previewAlert;
-            const filtered = alertList.filter((x) => domainPageOfAlert(x) !== pPg);
-            alertList.length = 0;
-            alertList.push(model.previewAlert);
-            for (let i = 0; i < filtered.length; i++) alertList.push(filtered[i]);
         }
 
         const alertPages = {
@@ -1396,20 +1416,23 @@ class OverlayRenderer {
             electrical: Boolean(alertsByPage.electrical),
             brakes: Boolean(alertsByPage.brakes),
         };
-        const rawAlert = alertList[0] || null;
-        const rawAlertDom = rawAlert ? domainPageOfAlert(rawAlert) : null;
-        const rawAlertPage = rawAlertDom ? ('alert:' + rawAlertDom) : null;
-        const alertKey = rawAlert
-            ? (rawAlert.seq !== undefined ? ('P:' + rawAlert.seq) : (rawAlertDom + ':' + (rawAlert.id || 'a') + ':' + (rawAlert.severity || 'amber') + ':' + (rawAlert.corner || '')))
+        const alertKey = alertList.length
+            ? alertList.map((a) => (
+                a.seq !== undefined
+                    ? ('P:' + (a.previewKey || a.id || 'p') + ':' + a.seq)
+                    : (domainPageOfAlert(a) + ':' + (a.id || 'a') + ':' + (a.severity || 'amber') + ':' + (a.corner || ''))
+            )).join('|')
             : '';
         let alertJustTriggered = false;
         if (!alertKey) {
             this._activeAlertKey = '';
             this._alertDismissed = false;
+            this._alertCycleStartMs = 0;
         } else if (alertKey !== this._activeAlertKey) {
             this._activeAlertKey = alertKey;
             this._alertBcBase = curBcStep;
             this._alertDismissed = false;
+            this._alertCycleStartMs = now;
             alertJustTriggered = true;
         } else if (!this._alertDismissed && curBcStep !== this._alertBcBase) {
             this._alertDismissed = true;
@@ -1423,8 +1446,14 @@ class OverlayRenderer {
             }
             this._bcBase = curBcStep - firstNormalIdx;
         }
+        const alertCycleIdx = (alertList.length > 1 && !this._alertDismissed)
+            ? (Math.floor(Math.max(0, now - (this._alertCycleStartMs || now)) / ALERT_CYCLE_MS) % alertList.length)
+            : 0;
+        const rawAlert = alertList[alertCycleIdx] || alertList[0] || null;
         const activeAlert = (rawAlert && !this._alertDismissed) ? rawAlert : null;
         const activeAlertPage = activeAlert ? ('alert:' + domainPageOfAlert(activeAlert)) : null;
+        const activeAlertBadge = (activeAlert && alertList.length > 1)
+            ? ((alertCycleIdx + 1) + '/' + alertList.length) : '';
         const backdropCal = (panelAllowed && model && model.backdropCal && model.backdropCal.active) ? model.backdropCal : null;
         const rightWidgetPage = !panelAllowed ? 'off'
             : (backdropCal ? 'backdrop_cal'
@@ -1592,7 +1621,9 @@ class OverlayRenderer {
             showFallbackMap: showMapOverlay, showMapOverlay, clusterSlotMode,
             rightWidgetMode, rightWidgetPage,
             pageDotsAlpha, pageDotsIdx, pageDotsCount: dotCycle.length,
-            activeAlert, activeAlertPage, alertPages, alertsByPage, totalAlertCount: alertList.length,
+            activeAlert, activeAlertPage, alertPages, alertsByPage,
+            activeAlertIndex: activeAlert ? alertCycleIdx : -1, activeAlertBadge,
+            totalAlertCount: alertList.length,
             alertDismissed: this._alertDismissed, fontSource: getFontSource(),
             brakeMode, brakeLit, frictionG: fg, brakeBar: t.brakeBar,
             cornerLeftMode, cornerRightMode,
@@ -1943,7 +1974,8 @@ class OverlayRenderer {
                         rwPainted = true;
                     }
                 } else if (rightWidgetPage === 'tpms' || rightWidgetPage === 'alert:tpms') {
-                    const tpAlert = alertsByPage.tpms || null;
+                    const tpAlert = (activeAlert && domainPageOfAlert(activeAlert) === 'tpms')
+                        ? activeAlert : (alertsByPage.tpms || null);
                     const tp = (tpAlert && tpAlert.previewTpms) || t.tpms || {};
                     const cKey = ['FL', 'FR', 'RL', 'RR'].map((c) => {
                         const it = tp[c];
@@ -1952,8 +1984,9 @@ class OverlayRenderer {
                         const tc = typeof it.tempC === 'number' ? Math.round(it.tempC) : -99;
                         return pb + ':' + tc;
                     }).join(',');
-                    const badgeTxt = (tpAlert && alertList.length > 1)
-                        ? ((alertList.indexOf(tpAlert) + 1) + '/' + alertList.length) : '';
+                    const tpIdx = tpAlert ? alertList.indexOf(tpAlert) : -1;
+                    const badgeTxt = (tpAlert && alertList.length > 1 && tpIdx >= 0)
+                        ? ((tpIdx + 1) + '/' + alertList.length) : '';
                     const rwKey = 'P|' + [
                         lang, units.pressUnit, units.tempUnit, cKey, badgeTxt, this._alertDismissed ? 1 : 0,
                         tpAlert ? [tpAlert.id, tpAlert.severity, tpAlert.title || tpAlert.label, tpAlert.heroVal || '', tpAlert.detail || ''].join(':') : 'ok',
@@ -1965,9 +1998,11 @@ class OverlayRenderer {
                         rwPainted = true;
                     }
                 } else if (rightWidgetPage === 'thermals' || rightWidgetPage === 'alert:thermals') {
-                    const thAlert = alertsByPage.thermals || null;
-                    const badgeTxt = (thAlert && alertList.length > 1)
-                        ? ((alertList.indexOf(thAlert) + 1) + '/' + alertList.length) : '';
+                    const thAlert = (activeAlert && domainPageOfAlert(activeAlert) === 'thermals')
+                        ? activeAlert : (alertsByPage.thermals || null);
+                    const thIdx = thAlert ? alertList.indexOf(thAlert) : -1;
+                    const badgeTxt = (thAlert && alertList.length > 1 && thIdx >= 0)
+                        ? ((thIdx + 1) + '/' + alertList.length) : '';
                     const rwKey = 'H|' + [
                         lang, units.tempUnit, profile ? profile.vehicleType : 'phev', badgeTxt, this._alertDismissed ? 1 : 0,
                         Math.round(t.gearboxOilC || -99), Math.round(t.oilTempC || -99),
@@ -1982,9 +2017,11 @@ class OverlayRenderer {
                         rwPainted = true;
                     }
                 } else if (rightWidgetPage === 'electrical' || rightWidgetPage === 'alert:electrical') {
-                    const elAlert = alertsByPage.electrical || null;
-                    const badgeTxt = (elAlert && alertList.length > 1)
-                        ? ((alertList.indexOf(elAlert) + 1) + '/' + alertList.length) : '';
+                    const elAlert = (activeAlert && domainPageOfAlert(activeAlert) === 'electrical')
+                        ? activeAlert : (alertsByPage.electrical || null);
+                    const elIdx = elAlert ? alertList.indexOf(elAlert) : -1;
+                    const badgeTxt = (elAlert && alertList.length > 1 && elIdx >= 0)
+                        ? ((elIdx + 1) + '/' + alertList.length) : '';
                     const rwKey = 'E|' + [
                         lang, profile ? profile.vehicleType : 'phev', badgeTxt, this._alertDismissed ? 1 : 0,
                         typeof t.v12 === 'number' ? t.v12.toFixed(1) : '--',
@@ -2000,10 +2037,12 @@ class OverlayRenderer {
                         rwPainted = true;
                     }
                 } else if (rightWidgetPage === 'brakes' || rightWidgetPage === 'alert:brakes') {
-                    const brAlert = alertsByPage.brakes || null;
+                    const brAlert = (activeAlert && domainPageOfAlert(activeAlert) === 'brakes')
+                        ? activeAlert : (alertsByPage.brakes || null);
                     const bHeat = (profile && typeof profile.brakeHeatPct === 'number') ? profile.brakeHeatPct : 0;
-                    const badgeTxt = (brAlert && alertList.length > 1)
-                        ? ((alertList.indexOf(brAlert) + 1) + '/' + alertList.length) : '';
+                    const brIdx = brAlert ? alertList.indexOf(brAlert) : -1;
+                    const badgeTxt = (brAlert && alertList.length > 1 && brIdx >= 0)
+                        ? ((brIdx + 1) + '/' + alertList.length) : '';
                     const rwKey = 'B|' + [
                         lang, units.tempUnit, units.speedUnit, bHeat, badgeTxt, this._alertDismissed ? 1 : 0,
                         typeof t.brakeBar === 'number' ? Math.round(t.brakeBar) : -1,
@@ -2119,7 +2158,7 @@ class OverlayRenderer {
                 brakeLit, brakeHold ? 1 : 0, t.absActive ? 1 : 0,
                 brakeLit > 0 ? (fg.toFixed(2) + ':' + Math.round(t.brakeBar || 0)) : '',
                 iceChargeKw > 0 ? iceChargeKw.toFixed(1) : '',
-                activeAlert ? (activeAlert.id + ':' + activeAlert.severity + ':' + (activeAlert.hudText || activeAlert.label || '')) : '',
+                activeAlert ? (activeAlert.id + ':' + activeAlert.severity + ':' + activeAlertBadge + ':' + (activeAlert.hudText || activeAlert.label || '')) : '',
                 profile ? ((profile.isCold ? 1 : 0) + ':' + (profile.mode || '')) : '',
             ].join('|');
             const hudPainted = this._layerNeedsPaint(lHud, hudKey);
@@ -2130,7 +2169,7 @@ class OverlayRenderer {
                     hero, heroCol, heroUnitCol, subText, subCol, subBolt,
                     hudGearTxt,
                     t, profile, units, fg, brakeLit, brakeHold, activeAlert,
-                    showHudTopRow, showHudHeadway, iceChargeKw, lang
+                    showHudTopRow, showHudHeadway, iceChargeKw, lang, activeAlertBadge
                 );
                 lHud.paintKey = hudKey;
             }
@@ -2287,7 +2326,7 @@ class OverlayRenderer {
                     typeof t.oilTempC === 'number' ? Math.round(t.oilTempC) : '-',
                     typeof t.coolantTempC === 'number' ? Math.round(t.coolantTempC) : '-',
                     typeof t.gearboxOilC === 'number' ? Math.round(t.gearboxOilC) : '-',
-                    alertMap ? (alertMap.id + ':' + alertMap.severity + ':' + (alertMap.label || alertMap.hudText || '')) : '',
+                    alertMap ? (alertMap.id + ':' + alertMap.severity + ':' + activeAlertBadge + ':' + (alertMap.label || alertMap.hudText || '')) : '',
                     tempThresh.coldOilC, tempThresh.oilWarnC, tempThresh.coolantWarnC, tempThresh.gearboxWarnC,
                 ].join('|');
                 const mrPainted = this._layerNeedsPaint(lMapRight, mrKey);
@@ -2295,7 +2334,7 @@ class OverlayRenderer {
                     this._paintMapRight(
                         lMapRight.cv, gearOnMapRight, t, units, mapRightMode,
                         mapShowBrake, mapShowNum,
-                        fg, brakeLit, Boolean(t.absActive), alertMap, iceChargeKw, lang, tempThresh
+                        fg, brakeLit, Boolean(t.absActive), alertMap, iceChargeKw, lang, tempThresh, activeAlertBadge
                     );
                     lMapRight.paintKey = mrKey;
                 }
@@ -4332,7 +4371,7 @@ class OverlayRenderer {
         }
     }
 
-    _paintHud(cv, lineModes, hero, heroCol, heroUnitCol, subText, subCol, subBolt, gearStr, t, profile, units, fg, brakeLit, brakeHold, alertObj, compactBelowRoad, headwayShown, iceChargeKw, lang) {
+    _paintHud(cv, lineModes, hero, heroCol, heroUnitCol, subText, subCol, subBolt, gearStr, t, profile, units, fg, brakeLit, brakeHold, alertObj, compactBelowRoad, headwayShown, iceChargeKw, lang, alertBadge) {
         cv.clear(COL.clear); // Borderless 3-line black-outlined text (strictly y=100..200 <= 202 ACC)
         const modes = Array.isArray(lineModes) ? lineModes.slice(0, 3) : ['efficiency_gear', 'power', 'brake'];
         // Always use one uniform, non-jumping layout below hud_road (py >= 38) and strictly left of hud_headway
@@ -4351,7 +4390,8 @@ class OverlayRenderer {
             const m = modes[idx] || 'off';
             const rowMaxW = idx <= 1 ? 138 : (cv.w - 12);
             // Never let a passive alert overwrite Line 3 while the driver is actively pressing the brake!
-            const hudAlertTxt = alertObj && (alertObj.hudText || alertObj.label);
+            const rawHudAlertTxt = alertObj && (alertObj.hudText || alertObj.label);
+            const hudAlertTxt = rawHudAlertTxt ? (alertBadge ? (alertBadge + ' ' + rawHudAlertTxt) : rawHudAlertTxt) : '';
             if (idx === 2 && hudAlertTxt && !(m === 'brake' && brakeLit > 0)) {
                 const aCol = alertObj.severity === 'red' ? COL.red : COL.amber;
                 const hFit = fitTextLine(cv, hudAlertTxt, cv.w - 10, [16, 15, 14], 'bold');
@@ -4545,10 +4585,11 @@ class OverlayRenderer {
         }
     }
 
-    _paintMapRight(cv, gearStr, t, units, cornerRightMode, showBrakeRail, showBrakeNum, fg, litCount, absActive, alertObj, iceChargeKw, lang, tempThresh) {
+    _paintMapRight(cv, gearStr, t, units, cornerRightMode, showBrakeRail, showBrakeNum, fg, litCount, absActive, alertObj, iceChargeKw, lang, tempThresh, alertBadge) {
         cv.clear(COL.clear);
 
-        const mapAlertTxt = alertObj && (alertObj.hudText || alertObj.label);
+        const rawMapAlertTxt = alertObj && (alertObj.hudText || alertObj.label);
+        const mapAlertTxt = rawMapAlertTxt ? (alertBadge ? (alertBadge + ' ' + rawMapAlertTxt) : rawMapAlertTxt) : '';
         if (mapAlertTxt && !(showBrakeRail && litCount > 0)) {
             const aCol = alertObj.severity === 'red' ? COL.red : COL.amber;
             const mFit = fitTextLine(cv, mapAlertTxt, cv.w - 10, [18, 16, 14], 'bold');
@@ -4774,6 +4815,7 @@ function performanceDrivePalette(driveMode, isEv, isCold, lang) {
 
 module.exports = {
     OverlayRenderer,
+    ALERT_CYCLE_MS,
     inspectClusterSlotConfig,
     changes,
     resolveCornerRightMode,

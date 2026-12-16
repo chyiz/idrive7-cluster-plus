@@ -649,6 +649,8 @@
     "ui.alertPrev.dismissed": "Oculto con BC: ",
     "ui.alertPrev.showing": "Mostrando: ",
     "ui.alertPrev.left": "{0} ({1}s rest.)",
+    "ui.alertPrev.multiLeft": "{0} alertas rotando ({1}s rest.)",
+    "cid.alertPrev.multiHint": "Selecciona una o más alertas para rotar en cuadro y HUD",
     "ui.alertPrev.active": "Vista previa activa",
     "ui.alertPrev.retrigger": " - toca cualquier alerta para repetir",
     "ui.alertPrev.dismissHint": " - pulsa BC para ocultar",

@@ -330,6 +330,7 @@ function createBackgroundRuntime(bg) {
             savedPath: loadedCal ? calFilePath : '',
         },
         alertPreviewKey: null,
+        alertPreviewKeys: [],
         alertPreviewSeq: 0,
         alertPreviewUntilMs: 0,
         onUiTick: null,
@@ -337,13 +338,28 @@ function createBackgroundRuntime(bg) {
             const now = typeof nowMs === 'number' ? nowMs : Date.now();
             if (!key) {
                 state.alertPreviewKey = null;
+                state.alertPreviewKeys = [];
                 state.alertPreviewUntilMs = 0;
                 return false;
             }
-            state.alertPreviewKey = key;
+            if (state.alertPreviewUntilMs <= now) {
+                state.alertPreviewKeys = [];
+            }
+            const idx = state.alertPreviewKeys.indexOf(key);
+            if (idx >= 0) {
+                state.alertPreviewKeys.splice(idx, 1);
+            } else {
+                state.alertPreviewKeys.push(key);
+            }
             state.alertPreviewSeq = (state.alertPreviewSeq + 1) % 1000000;
-            state.alertPreviewUntilMs = now + 30000;
-            return true;
+            if (state.alertPreviewKeys.length > 0) {
+                state.alertPreviewKey = state.alertPreviewKeys[0];
+                state.alertPreviewUntilMs = now + 30000;
+                return true;
+            }
+            state.alertPreviewKey = null;
+            state.alertPreviewUntilMs = 0;
+            return false;
         },
         computeModel(nowMs) {
             const now = typeof nowMs === 'number' ? nowMs : Date.now();
@@ -360,18 +376,28 @@ function createBackgroundRuntime(bg) {
                 injVolumeRaw: telemetry.injVolumeRaw,
                 bcFuelLPer100km: telemetry.bcFuelLPer100km,
             }, now);
-            let previewAlert = null;
+            const previewAlerts = [];
             let alertPreviewRemSec = 0;
-            if (state.alertPreviewKey && state.alertPreviewUntilMs > now) {
-                previewAlert = buildPreviewAlertByKey(state.alertPreviewKey, units, state.alertPreviewSeq, telemetry.tpms, lang);
+            if (state.alertPreviewKeys.length && state.alertPreviewUntilMs > now) {
                 alertPreviewRemSec = Math.ceil((state.alertPreviewUntilMs - now) / 1000);
+                for (let i = 0; i < state.alertPreviewKeys.length; i++) {
+                    const k = state.alertPreviewKeys[i];
+                    const built = buildPreviewAlertByKey(k, units, state.alertPreviewSeq, telemetry.tpms, lang);
+                    if (built) {
+                        built.previewKey = k;
+                        previewAlerts.push(built);
+                    }
+                }
             } else if (state.alertPreviewUntilMs > 0) {
                 state.alertPreviewKey = null;
+                state.alertPreviewKeys = [];
                 state.alertPreviewUntilMs = 0;
             }
+            const previewAlert = previewAlerts[0] || null;
             return {
-                telemetry, units, profile, efficiency, previewAlert, alertPreviewRemSec,
-                activePreviewKey: previewAlert ? state.alertPreviewKey : null,
+                telemetry, units, profile, efficiency, previewAlert, previewAlerts, alertPreviewRemSec,
+                activePreviewKey: previewAlert ? state.alertPreviewKeys[0] : null,
+                activePreviewKeys: previewAlerts.length ? state.alertPreviewKeys.slice() : [],
                 backdropCal: state.backdropCal, lang,
             };
         },
@@ -863,24 +889,33 @@ mgu.run({
 
         function syncAlertPreviewStatus(model) {
             const lang = activeLang(model);
-            const pa = model && model.previewAlert;
+            const pList = (model && Array.isArray(model.previewAlerts) && model.previewAlerts.length)
+                ? model.previewAlerts
+                : (model && model.previewAlert ? [model.previewAlert] : []);
+            const pa = pList[0] || null;
             const rem = model && model.alertPreviewRemSec ? model.alertPreviewRemSec : 0;
             const dismissed = Boolean(renderer.lastSummary && renderer.lastSummary.alertDismissed);
+            const summaryTxt = (pa && rem > 0)
+                ? (pList.length > 1
+                    ? tr(lang, 'ui.alertPrev.multiLeft', '{0} alerts cycling ({1}s left)', pList.length, rem)
+                    : tr(lang, 'ui.alertPrev.left', '{0} ({1}s left)', (pa.hudText || pa.label), rem))
+                : '';
             setTwoRow(
                 'BTN_ALERT_PREVIEWS',
                 trRhmi(lang, 'Preview Alerts'),
-                (pa && rem > 0)
-                    ? tr(lang, 'ui.alertPrev.left', '{0} ({1}s left)', (pa.hudText || pa.label), rem)
-                    : trRhmi(lang, 'Test tire, thermal, battery and brake alerts')
+                summaryTxt || trRhmi(lang, 'Test tire, thermal, battery and brake alerts')
             );
             if (pa && rem > 0) {
                 const prefix = dismissed
                     ? tr(lang, 'ui.alertPrev.dismissed', 'Dismissed via BC: ')
                     : tr(lang, 'ui.alertPrev.showing', 'Showing: ');
+                const subDesc = pList.length > 1
+                    ? pList.map((x) => x.hudText || x.label).join(' · ')
+                    : (pa.desc || tr(lang, 'ui.alertPrev.active', 'Preview active'));
                 setTwoRow(
                     'ALERT_PREVIEW_STATUS',
-                    prefix + tr(lang, 'ui.alertPrev.left', '{0} ({1}s left)', (pa.hudText || pa.label), rem),
-                    (pa.desc || tr(lang, 'ui.alertPrev.active', 'Preview active')) +
+                    prefix + summaryTxt,
+                    subDesc +
                         (dismissed ? tr(lang, 'ui.alertPrev.retrigger', ' - tap any alert to re-trigger') : tr(lang, 'ui.alertPrev.dismissHint', ' - press BC to dismiss'))
                 );
             } else {
