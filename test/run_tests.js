@@ -3399,11 +3399,11 @@ function inBox(x, y, box) {
         assert.strictEqual(sBumpYieldOnly.yieldHud, true);
         assert.strictEqual(sBumpYieldOnly.yieldReason, 'yield_alert_bump');
 
-        // Unknown DisplayForesight enum yields + logs
+        // Unknown DisplayForesight road-foresight enum -> recreated as non-yielding HUD pill + logs raw code
         tracker.feedDisplayForesight({ dispForesightEvent: 99, dispSpeedForesightDistance: 250 }, tNow + 100);
         const sUnkFs = tracker.snapshot(tNow + 100, { mode: 'show_and_yield', units: unitsMetric, hudNav: ntClear });
-        assert.strictEqual(sUnkFs.yieldHud, true);
-        assert.strictEqual(sUnkFs.yieldReason, 'unseen_foresight_num_99');
+        assert.strictEqual(sUnkFs.yieldHud, false, 'unknown DisplayForesight road event must recreate as HUD pill instead of yielding');
+        assert(sUnkFs.activeAlert && sUnkFs.activeAlert.icon === 'hazard' && sUnkFs.activeAlert.presentation === 'pill_only');
         tracker.feedDisplayForesight({ dispForesightEvent: 'KEINE_ANZEIGE', dispSpeedForesightDistance: 65535 }, tNow + 200);
 
         // 5b. BMW NaviCommonTypes.Distance struct & DelayTime struct on "Object detected" popup -> preserves distance & clean "OBJECT" pill label
@@ -3453,7 +3453,7 @@ function inBox(x, y, box) {
         assert.strictEqual(sTi.activeAlert.unit, 'mi', '320m (~1050ft) should format cleanly in miles for US units');
         tracker.feedTrafficPopup('traffic_popup2', [false], tNow + 400);
 
-        // 6. ConnectedForesight.backendDataRoadCondition (unseen numeric code) -> yields + logs raw payload
+        // 6. ConnectedForesight.backendDataRoadCondition (numeric road-hazard code) -> recreated as non-yielding HUD pill + logs raw payload
         assert.strictEqual(decodeConnectedRoadCondition([{ backendDataRoadConditionEventtype: 15, backendDataRoadConditionDistance: 1023 }]).active, false);
         tracker.feedConnectedRoadCondition([{
             backendDataRoadConditionEventtype: 4,
@@ -3465,8 +3465,8 @@ function inBox(x, y, box) {
             backendDataRoadConditionIndividualProperty1: 2,
         }], tNow + 500);
         const sRc = tracker.snapshot(tNow + 500, { mode: 'show_and_yield', units: unitsUs, hudNav: ntClear });
-        assert.strictEqual(sRc.yieldHud, true);
-        assert.strictEqual(sRc.yieldReason, 'unseen_road_condition_4');
+        assert.strictEqual(sRc.yieldHud, false, 'ConnectedForesight road condition must recreate as HUD pill instead of yielding');
+        assert(sRc.activeAlert && sRc.activeAlert.icon === 'hazard' && sRc.activeAlert.presentation === 'pill_only' && sRc.activeAlert.metres === 240);
         tracker.feedConnectedRoadCondition([{ backendDataRoadConditionEventtype: 0, backendDataRoadConditionDistance: 1023 }], tNow + 600);
 
         // 7. DisplayDataServer2 WBK active collision warning -> ALWAYS yields (even when mode='off') + 1.5s hold-off
@@ -8841,6 +8841,88 @@ function inBox(x, y, box) {
         cid.handleCcu({ knob: 101, press: 1, tilt: 0 });
         cid.handleCcu({ knob: 101, press: 0, tilt: 0 });
         assert.strictEqual(cid.diagModal, null, 'Pressing Close must dismiss diagModal');
+    });
+
+    await test('73. Compact corner_left oil/coolant clearance & non-yielding BMW foresight HUD hazard pills', () => {
+        const { OverlayRenderer } = require(path.join(APP_DIR, 'overlay_renderer'));
+        const { HudAlertTracker, decodeItsPopup, decodeAdasHazard, decodeConnectedRoadCondition } = require(path.join(APP_DIR, 'hud_alert_tracker'));
+
+        // 1. corner_left top line stays compact with clean right margin clear of the fuel gauge curve across EN, ES & ZH-CN
+        const r = new OverlayRenderer({ allowPanel: true, log: { info() {}, warn() {}, error() {} } });
+        const maxPaintedX = (cv, yEnd) => {
+            let mx = -1;
+            for (let py = 0; py < yEnd; py++) {
+                for (let px = 0; px < cv.w; px++) {
+                    if (cv.d[(py * cv.w + px) * 4 + 3] > 60 && px > mx) mx = px;
+                }
+            }
+            return mx;
+        };
+        const langs = ['en', 'es', 'zh-CN'];
+        for (let i = 0; i < langs.length; i++) {
+            const lang = langs[i];
+            const model = {
+                lang,
+                units: unitsMod.US_PRESET,
+                profile: { vehicleType: 'phev', isEv: false, engineOn: true, mode: 'gas_warm', alerts: [], alertsByPage: {} },
+                efficiency: { instMpg: 28 },
+                telemetry: { speedKmh: 70, rpm: 2100, oilTempC: 100, coolantTempC: 96, gearboxOilC: 88, stage: 'D', program: 'D', gear: 4 },
+            };
+            r.render(model, { clusterSlotMode: 'panel_only', cornerLeftDisplay: 'oil_cool' }, 1000 + i * 100);
+            const cv = r.layers.corner_left.cv;
+            const topRight = maxPaintedX(cv, 32);
+            assert(topRight > 30 && topRight <= cv.w - 8,
+                lang + ' corner_left top line must stay well clear of fuel gauge (maxX=' + topRight + ', w=' + cv.w + ')');
+        }
+
+        // 2. Foresight road-hazard feeds recreate as HUD pills even alongside concurrent stock slot 0x321 popup
+        const tracker = new HudAlertTracker({ disableFileLog: true });
+        const hudNavWith321 = { routeActive: false, slot321Active: true, slot321Content: '0x1000600', hudSlots: '0x321:2' };
+        const hudNavClear = { routeActive: false, slot321Active: false, slot321Content: '', hudSlots: '' };
+
+        // 2a. ConnectedForesight.backendDataRoadCondition + concurrent 0x321 -> shows recreated HAZARD pill (no yield!)
+        const rcDec = decodeConnectedRoadCondition([{ backendDataRoadConditionEventtype: 6, backendDataRoadConditionUnit: 0, backendDataRoadConditionDistance: 180, backendDataRoadConditionOccurProbability: 90 }]);
+        assert.strictEqual(rcDec.active, true);
+        assert.strictEqual(rcDec.metres, 180);
+        tracker.feedConnectedRoadCondition([{ backendDataRoadConditionEventtype: 6, backendDataRoadConditionUnit: 0, backendDataRoadConditionDistance: 180, backendDataRoadConditionOccurProbability: 90 }], 5000);
+        const sRc321 = tracker.snapshot(5000, { mode: 'show_and_yield', units: unitsMod.METRIC_PRESET, hudNav: hudNavWith321 });
+        assert.strictEqual(sRc321.yieldHud, false, 'Concurrent 0x321 must NOT yield away recreated ConnectedForesight road hazard');
+        assert(sRc321.activeAlert && sRc321.activeAlert.icon === 'hazard' && sRc321.activeAlert.presentation === 'pill_only');
+        assert.strictEqual(sRc321.activeAlert.dist, '200');
+        // yield_only mode still yields cleanly
+        assert.strictEqual(tracker.snapshot(5000, { mode: 'yield_only', units: unitsMod.METRIC_PRESET, hudNav: hudNavWith321 }).yieldHud, true);
+        tracker.feedConnectedRoadCondition([{ backendDataRoadConditionEventtype: 0, backendDataRoadConditionDistance: 1023 }], 5100);
+
+        // 2b. Standalone 0x321 (unrelated stock HUD popup like Media list) with NO road hazard -> still yields safely!
+        const sOnly321 = tracker.snapshot(5200, { mode: 'show_and_yield', units: unitsMod.METRIC_PRESET, hudNav: hudNavWith321 });
+        assert.strictEqual(sOnly321.yieldHud, true, 'Standalone 0x321 without road-hazard feed must still yield');
+        assert.strictEqual(sOnly321.yieldReason, 'hud_popup_0x321');
+
+        // 2c. ITSTraffic.popupMessage decodes TRAFFIC, SAFETY & EMERGENCY into HUD pills instead of yielding
+        assert.strictEqual(decodeItsPopup([true, { popupType: 'TRAFFIC' }]).icon, 'traffic');
+        assert.strictEqual(decodeItsPopup([true, { popupType: 'EMERGENCY' }]).severity, 'red');
+        tracker.feedItsPopup([true, { popupType: 'SAFETY' }], 7000);
+        const sIts = tracker.snapshot(7000, { mode: 'show_and_yield', units: unitsMod.US_PRESET, hudNav: hudNavClear });
+        assert.strictEqual(sIts.yieldHud, false);
+        assert(sIts.activeAlert && sIts.activeAlert.icon === 'hazard' && sIts.activeAlert.presentation === 'pill_only');
+        tracker.feedItsPopup([false], 7100);
+
+        // 2d. ADAS.navGraphSpeedHazardEvent decodes distance band & recreates as non-yielding pill
+        const adasDec = decodeAdasHazard({ iDHazardEvent1: 'HAZARD_EVENT_ID3', offsetHazardEvent1: 'WERT_145_BIS_182' });
+        assert.strictEqual(adasDec.active, true);
+        assert.strictEqual(adasDec.metres, 163);
+        tracker.feedAdasHazard({ iDHazardEvent1: 'HAZARD_EVENT_ID3', offsetHazardEvent1: 'WERT_145_BIS_182' }, 7200);
+        const sAdas = tracker.snapshot(7200, { mode: 'show_and_yield', units: unitsMod.METRIC_PRESET, hudNav: hudNavClear });
+        assert.strictEqual(sAdas.yieldHud, false);
+        assert(sAdas.activeAlert && sAdas.activeAlert.icon === 'hazard' && sAdas.activeAlert.metres === 163);
+        tracker.feedAdasHazard({ iDHazardEvent1: 'CURRENTLY_NO_HAZARD_EVENT_AVAILABLE' }, 7300);
+
+        // 2e. DisplayForesight driver takeover still ALWAYS yields unconditionally even when a road hazard is active
+        tracker.feedDisplayForesight({ dispForesightEvent: 'SPEED_BUMB', dispSpeedForesightDistance: 120, dispTakeOverRequestReason: 2 }, 7400);
+        const sTo = tracker.snapshot(7400, { mode: 'show_and_yield', units: unitsMod.METRIC_PRESET, hudNav: hudNavClear });
+        assert.strictEqual(sTo.yieldHud, true);
+        assert.strictEqual(sTo.safetyYield, true);
+        assert.strictEqual(sTo.yieldReason, 'safety_takeover');
     });
 
     console.log('\nAll ' + passed + ' tests passed.');

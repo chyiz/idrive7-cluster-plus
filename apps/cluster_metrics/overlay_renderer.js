@@ -2568,18 +2568,25 @@ class OverlayRenderer {
         const isCritOil = typeof t.oilTempC === 'number' && t.oilTempC >= thresh.oilWarnC + 14;
         const isHotOil = typeof t.oilTempC === 'number' && t.oilTempC >= thresh.oilWarnC;
         const colOil = isColdOil ? COL.icyBlue : (isCritOil ? COL.red : (isHotOil ? COL.amber : COL.white));
-        drawTextOutline(cv, tr(lang, 'ov.tag.oil', 'OIL') + ' ' + oil.text, 3, 24, 22, colOil, { font: 'bold', align: 'left' });
+        const oilStr = tr(lang, 'ov.tag.oil', 'OIL') + ' ' + oil.text;
+        // Slightly compact typography + extra right margin on top line so longer localized tags stay clear of the fuel gauge curve
+        const oilFit = fitTextLine(cv, oilStr, cv.w - 14, [18, 17, 16, 15], 'bold');
+        drawTextOutline(cv, oilFit.text, 3, 26, oilFit.size, colOil, { font: 'bold', align: 'left' });
 
         if (mode === 'oil_gbx') {
             const gbx = formatTemp(t.gearboxOilC, units);
             const colGbx = (typeof t.gearboxOilC === 'number' && t.gearboxOilC >= thresh.gearboxWarnC + 10)
                 ? COL.red
                 : ((typeof t.gearboxOilC === 'number' && t.gearboxOilC >= thresh.gearboxWarnC) ? COL.amber : COL.softBlue);
-            drawTextOutline(cv, tr(lang, 'ov.tag.gbx', 'GBX') + ' ' + gbx.text, 3, 53, 21, colGbx, { font: 'bold', align: 'left' });
+            const gbxStr = tr(lang, 'ov.tag.gbx', 'GBX') + ' ' + gbx.text;
+            const gbxFit = fitTextLine(cv, gbxStr, cv.w - 10, [18, 17, 16, 15], 'bold');
+            drawTextOutline(cv, gbxFit.text, 3, 51, gbxFit.size, colGbx, { font: 'bold', align: 'left' });
         } else {
             const cool = formatTemp(t.coolantTempC, units);
             const colCool = (typeof t.coolantTempC === 'number' && t.coolantTempC >= thresh.coolantWarnC) ? COL.red : COL.softBlue;
-            drawTextOutline(cv, tr(lang, 'ov.tag.cl', 'CL') + ' ' + cool.text, 3, 53, 22, colCool, { font: 'bold', align: 'left' });
+            const coolStr = tr(lang, 'ov.tag.cl', 'CL') + ' ' + cool.text;
+            const coolFit = fitTextLine(cv, coolStr, cv.w - 10, [18, 17, 16, 15], 'bold');
+            drawTextOutline(cv, coolFit.text, 3, 51, coolFit.size, colCool, { font: 'bold', align: 'left' });
         }
     }
 
