@@ -44,6 +44,7 @@ const FAILS_RECONNECT = 5;
 const LANES_MINIMAP_MAX_MS = 18000;
 const NO_TURN_FALLBACK_MS = 5000;
 const LANE_PROMO_MS = 420;
+const HUD_MINIMAP_EXIT_HOLD_MS = 1200;
 
 const DEFAULT_CR_STATUS = '/run/cluster-render/status.txt';
 const DEFAULT_WAZE_STATUS = '/run/waze-on-cluster/status.json';
@@ -760,6 +761,9 @@ class NavTracker {
         const o = opts || {};
         this.crStatusPath = o.crStatusPath || process.env.CLUSTER_RENDER_STATUS_PATH || DEFAULT_CR_STATUS;
         this.wazeStatusPath = o.wazeStatusPath || process.env.WAZE_STATUS_PATH || DEFAULT_WAZE_STATUS;
+        this.miniMapExitHoldMs = typeof o.miniMapExitHoldMs === 'number' && o.miniMapExitHoldMs >= 0
+            ? o.miniMapExitHoldMs
+            : HUD_MINIMAP_EXIT_HOLD_MS;
         this.route = { state: null, provider: null, carplay: false, aa: false, sureSeen: false, resetAt: -Infinity };
         this.turn = null;
         this.turnAt = -Infinity;
@@ -783,7 +787,10 @@ class NavTracker {
         this.hudViewSeen = false;
         this.hudRenderedMiniMap = false;
         this.hudRenderedReason = '';
+        this.hudRenderedLastReason = '';
+        this.hudRenderedMiniMapClearedAt = 0;
         this.hudRenderedNotify = null;
+        this.rcEventCount = 0;
         this.navAlerts = [];
         this.navAlertsAt = -Infinity;
         this.flowItems = [];
@@ -873,6 +880,8 @@ class NavTracker {
         this.lanesMiniMapSince = 0;
         this.hudRenderedMiniMap = false;
         this.hudRenderedReason = '';
+        this.hudRenderedLastReason = '';
+        this.hudRenderedMiniMapClearedAt = 0;
         this.navAlerts = [];
         this.navAlertsAt = -Infinity;
         this.flowItems = [];
@@ -963,6 +972,8 @@ class NavTracker {
         const vid = String(viewId || 'default');
         const dec = decodeRenderedContent(rawContent);
         if (!dec) return null;
+        const wasMapOn = this.hudRenderedMiniMap;
+        const prevReason = this.hudRenderedReason;
         this.viewStates[vid] = dec;
         if (this._isHudView(vid, dec) && dec.assoc) {
             this.renderedTurn = dec.assoc;
@@ -972,6 +983,13 @@ class NavTracker {
             this.renderedTurn = null;
         }
         this._recomputeRenderedHud();
+        if (this.hudRenderedMiniMap) {
+            this.hudRenderedMiniMapClearedAt = 0;
+            this.hudRenderedLastReason = this.hudRenderedReason || 'bmw_minimap';
+        } else if (wasMapOn) {
+            this.hudRenderedMiniMapClearedAt = now;
+            this.hudRenderedLastReason = prevReason || this.hudRenderedLastReason || 'bmw_minimap';
+        }
         return dec;
     }
 
@@ -1209,9 +1227,22 @@ class NavTracker {
 
         let miniMapActive = false;
         let miniMapReason = '';
-        if (!this.wocHudShowing && routeActive && this.hudRenderedMiniMap) {
+        const clearAge = this.hudRenderedMiniMapClearedAt > 0 ? (mNow - this.hudRenderedMiniMapClearedAt) : -1;
+        const holdRenderedMiniMap = Boolean(
+            !this.hudRenderedMiniMap &&
+            this.hudRenderedMiniMapClearedAt > 0 &&
+            this.miniMapExitHoldMs > 0 &&
+            clearAge >= 0 &&
+            clearAge < this.miniMapExitHoldMs
+        );
+        if (this.hudRenderedMiniMapClearedAt > 0 && !holdRenderedMiniMap) {
+            this.hudRenderedMiniMapClearedAt = 0;
+        }
+        if (!this.wocHudShowing && routeActive && (this.hudRenderedMiniMap || holdRenderedMiniMap)) {
             miniMapActive = true;
-            miniMapReason = this.hudRenderedReason || 'bmw_minimap';
+            miniMapReason = this.hudRenderedMiniMap
+                ? (this.hudRenderedReason || 'bmw_minimap')
+                : (this.hudRenderedLastReason || 'bmw_minimap');
         } else if (!this.wocHudShowing && routeActive && this.dcsmMiniMap) {
             miniMapActive = true;
             miniMapReason = 'dcsm_0x1000200';
@@ -1254,6 +1285,25 @@ class NavTracker {
             ? this.flowItems.slice() : [];
         const freshUnknowns = (mNow - this.unknownEventsAt <= STALE_MS) ? this.unknownEvents.slice() : [];
 
+        const grcParts = [];
+        const allViewIds = Object.keys(this.viewStates);
+        for (let i = 0; i < allViewIds.length; i++) {
+            const vid = allViewIds[i];
+            const st = this.viewStates[vid];
+            if (this._isHudView(vid, st)) {
+                grcParts.push(vid + '=' + ((st && st.contentType) || 'NONE'));
+            }
+        }
+        if (!grcParts.length && this.hudViewSeen) {
+            const tKeys = Object.keys(this.viewTargets);
+            for (let i = 0; i < tKeys.length; i++) {
+                if (this.viewTargets[tKeys[i]] === 'HUD') grcParts.push(tKeys[i] + '=NONE');
+            }
+        }
+        const grcDiag = grcParts.length
+            ? (grcParts.join(',') + ' (ev=' + this.rcEventCount + ')')
+            : (this.rcEventCount > 0 ? ('ev=' + this.rcEventCount) : '');
+
         return {
             routeActive,
             guide,
@@ -1265,6 +1315,7 @@ class NavTracker {
             miniMapReason,
             noTurnFallback,
             hudViewSeen: this.hudViewSeen,
+            grcDiag,
             renderedNotify: this.hudRenderedNotify,
             navAlerts: freshAlerts,
             flowItems: freshFlows,
@@ -1337,13 +1388,21 @@ class NavTracker {
         }
 
         let rcProxy = null;
-        let rcPolling = false;
         const knownViewIds = Object.create(null);
         const queriedConfigs = Object.create(null);
-        const pollHudViewContent = (id) => {
-            if (!id || !rcProxy || !ctx.signals.call) return Promise.resolve();
+        const liveContentSeen = Object.create(null);
+        // BMW G30 ID7's getViewContent() always returns NONE/scene 0 even while HIGH_GUIDING is live;
+        // only use it as a one-time startup seed and NEVER let a NONE reply overwrite viewContentChanged.
+        const seedHudViewContent = (id) => {
+            if (!id || !rcProxy || !ctx.signals.call || liveContentSeen[id]) return Promise.resolve();
             return ctx.signals.call(rcProxy, 'getViewContent', { viewId: id }, 900)
-                .then((cntReply) => { this.feedRenderedContent(id, cntReply, mono()); })
+                .then((cntReply) => {
+                    if (liveContentSeen[id]) return;
+                    const dec = decodeRenderedContent(cntReply);
+                    if (dec && dec.contentType !== 'NONE') {
+                        this.feedRenderedContent(id, cntReply, mono());
+                    }
+                })
                 .catch(() => {});
         };
         const inspectViewId = (vid) => {
@@ -1356,7 +1415,7 @@ class NavTracker {
                 .then((cfgReply) => {
                     this.feedRenderedConfig(id, cfgReply);
                     if (this._isHudView(id, this.viewStates[id])) {
-                        return pollHudViewContent(id);
+                        return seedHudViewContent(id);
                     }
                     return null;
                 })
@@ -1386,7 +1445,7 @@ class NavTracker {
                     rcProxy = res.proxy;
                     Object.keys(knownViewIds).forEach((id) => inspectViewId(id));
                     if (typeof ctx.signals.on === 'function') {
-                        ctx.signals.on(rcProxy, 'viewContentChanged', (arg0, arg1) => {
+                        Promise.resolve(ctx.signals.on(rcProxy, 'viewContentChanged', (arg0, arg1) => {
                             let vid = '';
                             let payload = arg0;
                             if (typeof arg0 === 'string') {
@@ -1396,9 +1455,16 @@ class NavTracker {
                                 vid = typeof arg0.viewId === 'string' ? arg0.viewId : '';
                                 payload = arg0.viewContent !== undefined ? arg0.viewContent : arg0;
                             }
+                            this.rcEventCount++;
+                            const targetId = vid || 'hud';
+                            liveContentSeen[targetId] = true;
                             if (vid) inspectViewId(vid);
-                            this.feedRenderedContent(vid || 'hud', payload, mono());
-                        }, log);
+                            this.feedRenderedContent(targetId, payload, mono());
+                        }, log)).catch((err) => {
+                            if (log && typeof log.warn === 'function') {
+                                log.warn('nav: viewContentChanged subscribe failed: ' + ((err && err.message) || err));
+                            }
+                        });
                     }
                 }
             }).catch(() => {});
@@ -1411,21 +1477,14 @@ class NavTracker {
         let asking = false;
         const want = typeof wantedFn === 'function' ? wantedFn : () => true;
 
-        let lastIdleRcPoll = 0;
         const ask = () => {
             const now = mono();
             if (this._stopped || !want()) return;
             const isRouting = this.routing();
-            if (rcProxy && !rcPolling && ctx.signals.call && (isRouting || now - lastIdleRcPoll >= 2000)) {
+            if (rcProxy && ctx.signals.call) {
                 const vIds = Object.keys(knownViewIds);
-                const hudIds = vIds.filter((id) => !queriedConfigs[id] || this._isHudView(id, this.viewStates[id]));
-                if (hudIds.length) {
-                    lastIdleRcPoll = now;
-                    rcPolling = true;
-                    Promise.all(hudIds.map((id) => {
-                        if (!queriedConfigs[id]) { inspectViewId(id); return Promise.resolve(); }
-                        return pollHudViewContent(id);
-                    })).then(() => { rcPolling = false; }, () => { rcPolling = false; });
+                for (let i = 0; i < vIds.length; i++) {
+                    if (!queriedConfigs[vIds[i]]) inspectViewId(vIds[i]);
                 }
             }
             if (!isRouting) return;

@@ -1095,6 +1095,7 @@ mgu.run({
             const hn = t.hudNav || {};
             const navModeLabel = settings.get('hudNavMode') || 'own_nav_minimap';
             const navDetail = (hn.summary || tr(lang, 'ui.diag.noActiveRoute', 'No active route')) +
+                (hn.grcDiag ? (' | GRC: ' + hn.grcDiag) : '') +
                 (hn.hudSlots ? (' | DCSM: ' + hn.hudSlots) : '') +
                 ' | ' + tr(lang, 'ui.diag.modePrefix', 'Mode: ') + navModeLabel;
             rows.DIAG_NAV = { title: trRhmi(lang, 'HUD Navigation & Mini-Map Detector'), detail: navDetail };

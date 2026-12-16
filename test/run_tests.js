@@ -9107,6 +9107,154 @@ function inBox(x, y, box) {
         );
     });
 
+    /* 76. G30 GuidanceRenderedContent: live viewContentChanged HIGH_GUIDING survives always-NONE getViewContent & absorbs recalculation dips */
+    await test('GuidanceRenderedContent push HIGH_GUIDING is never clobbered by always-NONE getViewContent and absorbs recalculation dips', async () => {
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-grc-test-'));
+        const crFile = path.join(tmpDir, 'status.txt');
+        const wazeFile = path.join(tmpDir, 'waze.json');
+        fs.writeFileSync(crFile, 'slot 0x323 status 2: 0x1000400 class 0 map 1\nslot 0x302 status 0: 0x0 class 0 map 0\n');
+
+        let getViewContentCalls = 0;
+        let getViewConfigCalls = 0;
+        let viewContentChangedCb = null;
+        let guidanceHandlers = null;
+        let rcHandlers = null;
+        const fakeRcProxy = { id: 'grc_proxy' };
+
+        const fakeCtx = {
+            signals: {
+                watch(iface, inst, handlers) {
+                    if (iface === 'de.bmw.infotainment.navigation.guiding.Guidance') {
+                        guidanceHandlers = handlers;
+                        return Promise.resolve({ proxy: { id: 'g_proxy' }, shutdown() {} });
+                    }
+                    if (iface === 'de.bmw.infotainment.navigation.guiding.GuidanceRenderedContent') {
+                        rcHandlers = handlers;
+                        // Simulate initial registeredViews getter firing right before watch resolves
+                        if (handlers.registeredViews) handlers.registeredViews(['HUD.RB.All', 'IC.RB.All']);
+                        return Promise.resolve({ proxy: fakeRcProxy, shutdown() {} });
+                    }
+                    return Promise.resolve({ proxy: { id: iface }, shutdown() {} });
+                },
+                on(px, evName, cb) {
+                    if (px === fakeRcProxy && evName === 'viewContentChanged') {
+                        viewContentChangedCb = cb;
+                    }
+                    return Promise.resolve();
+                },
+                call(px, method, params) {
+                    if (px === fakeRcProxy && method === 'getViewConfig') {
+                        getViewConfigCalls++;
+                        if (params.viewId === 'HUD.RB.All') {
+                            return Promise.resolve({
+                                GenericListError: 'NO_ERROR',
+                                viewConfig: {
+                                    targetUI: 'HUD',
+                                    options: [
+                                        { allowedTypes: [{ contentType: 'HIGH_GUIDING' }], sceneConfig: { possibleSceneIds: [0x01000200] } },
+                                        { allowedTypes: [{ contentType: 'JUNCTION_VIEW' }], sceneConfig: { possibleSceneIds: [0x01000201] } },
+                                    ],
+                                },
+                            });
+                        }
+                        return Promise.resolve({
+                            GenericListError: 'NO_ERROR',
+                            viewConfig: {
+                                targetUI: 'IC',
+                                options: [{ allowedTypes: [{ contentType: 'HIGH_GUIDING' }], sceneConfig: { possibleSceneIds: [0x01000300] } }],
+                            },
+                        });
+                    }
+                    if (px === fakeRcProxy && method === 'getViewContent') {
+                        getViewContentCalls++;
+                        // Exact BMW G30 ID7 quirk: getViewContent ALWAYS returns NONE / scene 0 even while HIGH_GUIDING is active!
+                        return Promise.resolve({
+                            GenericListError: 'NO_ERROR',
+                            viewContent: {
+                                ramsesSceneId: 0,
+                                occurrenceId: 0,
+                                type: { contentType: 'NONE', options: [] },
+                            },
+                        });
+                    }
+                    return Promise.resolve({});
+                },
+            },
+        };
+
+        const nt = new NavTracker({ crStatusPath: crFile, wazeStatusPath: wazeFile, miniMapExitHoldMs: 1200 });
+        nt.start(fakeCtx, { info() {}, warn() {} });
+        await new Promise((r) => setTimeout(r, 40));
+
+        assert(viewContentChangedCb, 'NavTracker must subscribe to GuidanceRenderedContent.viewContentChanged');
+        assert.strictEqual(getViewConfigCalls, 2, 'Should query getViewConfig once per registered view');
+        assert.strictEqual(getViewContentCalls, 1, 'Should seed getViewContent at most once for HUD view');
+        assert.strictEqual(nt.hudViewSeen, true);
+
+        // Activate BMW built-in route
+        guidanceHandlers.guidanceState('ACTIVE');
+        guidanceHandlers.guidingProvider('NONE');
+
+        // Push IC HIGH_GUIDING first -> must NOT yield HUD
+        viewContentChangedCb({
+            viewId: 'IC.RB.All',
+            viewContent: { ramsesSceneId: 0x01000300, type: { contentType: 'HIGH_GUIDING', options: ['ALWAYS_ON'] } },
+        });
+        let snap = nt.snapshot(Date.now());
+        assert.strictEqual(snap.miniMapActive, false, 'IC.RB.All HIGH_GUIDING must never trigger HUD mini-map yield');
+
+        // Push real G30 HUD.RB.All HIGH_GUIDING (first sentinel 0xffffffff, then 0x01000200)
+        viewContentChangedCb({
+            viewId: 'HUD.RB.All',
+            viewContent: { ramsesSceneId: 0xffffffff, occurrenceId: 1, type: { contentType: 'HIGH_GUIDING', options: ['MINI_LABELS'] } },
+        });
+        viewContentChangedCb({
+            viewId: 'HUD.RB.All',
+            viewContent: { ramsesSceneId: 0x01000200, occurrenceId: 2, type: { contentType: 'HIGH_GUIDING', options: ['MINI_LABELS'] } },
+        });
+
+        // Wait past the 1000 ms ask() interval — previously getViewContent() ran here and wiped HIGH_GUIDING to NONE!
+        await new Promise((r) => setTimeout(r, 1150));
+        assert.strictEqual(getViewContentCalls, 1, 'ask() must NEVER periodically poll getViewContent() and clobber push state');
+        snap = nt.snapshot(Date.now());
+        assert.strictEqual(snap.miniMapActive, true, 'HUD HIGH_GUIDING must remain active past 1s ask() interval');
+        assert.strictEqual(snap.miniMapReason, 'bmw_high_guiding');
+        assert(/HUD\.RB\.All=HIGH_GUIDING\s*\(ev=\d+\)/.test(snap.grcDiag), 'grcDiag should expose live view state & event count: ' + snap.grcDiag);
+
+        nt.stop();
+
+        // Deterministic exit-hold (1200 ms) verification for recalculation / back-to-back intersection dips
+        const nt2 = new NavTracker({ crStatusPath: crFile, wazeStatusPath: wazeFile, miniMapExitHoldMs: 1200 });
+        nt2.feedField('guidance', 'guidanceState', 'ACTIVE', 1000);
+        nt2.feedRenderedConfig('HUD.RB.All', { viewConfig: { targetUI: 'HUD' } });
+        nt2.feedRenderedContent('HUD.RB.All', { ramsesSceneId: 0x01000200, type: { contentType: 'HIGH_GUIDING' } }, 5000);
+        assert.strictEqual(nt2.snapshot(5000, 5000).miniMapActive, true);
+
+        // Brief NONE dip at t=10000 -> stays yielded during 1200 ms hold (e.g. t=10600, 600 ms recalculation gap)
+        nt2.feedRenderedContent('HUD.RB.All', { ramsesSceneId: 0x01000200, type: { contentType: 'NONE' } }, 10000);
+        // IC update during the hold must not clear or extend the HUD hold
+        nt2.feedRenderedContent('IC.RB.All', { ramsesSceneId: 0x01000300, type: { contentType: 'HIGH_GUIDING' } }, 10050);
+        assert.strictEqual(nt2.snapshot(10600, 10600).miniMapActive, true, 'Recalculation NONE dip < 1200ms must stay yielded without flicker');
+        assert.strictEqual(nt2.snapshot(10600, 10600).miniMapReason, 'bmw_high_guiding');
+
+        // Mini-map resumes at t=10750 -> hold cancelled cleanly
+        nt2.feedRenderedContent('HUD.RB.All', { ramsesSceneId: 0x01000200, type: { contentType: 'HIGH_GUIDING' } }, 10750);
+        assert.strictEqual(nt2.snapshot(10750, 10750).miniMapActive, true);
+
+        // Final NONE at t=20000 -> clears cleanly once 1200 ms hold elapses
+        nt2.feedRenderedContent('HUD.RB.All', { ramsesSceneId: 0x01000200, type: { contentType: 'NONE' } }, 20000);
+        assert.strictEqual(nt2.snapshot(21100, 21100).miniMapActive, true, 'Still inside 1200ms hold at +1100ms');
+        assert.strictEqual(nt2.snapshot(21250, 21250).miniMapActive, false, 'Must restore HUD cleanly after 1200ms hold');
+
+        // Ending the route clears any active mini-map or exit hold immediately
+        nt2.feedRenderedContent('HUD.RB.All', { ramsesSceneId: 0x01000200, type: { contentType: 'HIGH_GUIDING' } }, 22000);
+        assert.strictEqual(nt2.snapshot(22000, 22000).miniMapActive, true);
+        nt2.feedField('guidance', 'guidanceState', 'INACTIVE', 22100);
+        assert.strictEqual(nt2.snapshot(22100, 22100).miniMapActive, false, 'Ending route must immediately release HUD');
+
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {
