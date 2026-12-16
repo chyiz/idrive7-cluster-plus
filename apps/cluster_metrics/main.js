@@ -271,10 +271,15 @@ function buildPreviewAlertByKey(key, units, seq, liveTpms, lang) {
 function createBackgroundRuntime(bg) {
     const { settings, log, dataDir } = bg;
     installStockBmwFonts(fontsMod, { cacheDir: dataDir, log });
-    const cjkWarmupTimer = setTimeout(() => {
-        try { warmupCjkAsync(log); } catch (e) { /* non-fatal */ }
-    }, 1500);
-    if (cjkWarmupTimer && typeof cjkWarmupTimer.unref === 'function') cjkWarmupTimer.unref();
+    // Only prewarm the 3.8 MB CJK TTF pack asynchronously when Simplified Chinese is actively selected;
+    // otherwise load lazily on the first CJK glyph (saves ~10 MB RSS at boot for Latin/ES/EN setups).
+    let cjkWarmupTimer = null;
+    if (settings.get('language') === 'zh-CN') {
+        cjkWarmupTimer = setTimeout(() => {
+            try { warmupCjkAsync(log); } catch (e) { /* non-fatal */ }
+        }, 1500);
+        if (cjkWarmupTimer && typeof cjkWarmupTimer.unref === 'function') cjkWarmupTimer.unref();
+    }
     const calFilePath = dataDir ? path.join(dataDir, 'backdrop_calibration.json') : CAL_MIRROR_PATH;
     const loadedCal = loadWingGeometryFile(calFilePath);
     if (loadedCal && log && typeof log.info === 'function') {
@@ -513,8 +518,6 @@ mgu.run({
         };
 
         function loadBaseSidStrings() {
-            if (sidBaseChecked) return cachedSidBase;
-            sidBaseChecked = true;
             const candidates = [
                 path.join(__dirname, '..', 'rhmiData', 'variantGroups', 'Common', 'texts', 'en_GB.json'),
                 path.join(__dirname, '..', '..', 'rhmiData', 'strings', 'en_GB.json'),
@@ -522,8 +525,7 @@ mgu.run({
             for (let i = 0; i < candidates.length; i++) {
                 try {
                     if (fs.existsSync(candidates[i])) {
-                        cachedSidBase = JSON.parse(fs.readFileSync(candidates[i], 'utf8'));
-                        return cachedSidBase;
+                        return JSON.parse(fs.readFileSync(candidates[i], 'utf8'));
                     }
                 } catch (e) { /* try next */ }
             }
@@ -1468,33 +1470,39 @@ mgu.run({
 
         runtime.onUiTick = (model, now, forceUi) => {
             const lang = activeLang(model);
-            applyRhmiLanguage(lang, false);
-            const sum = renderer.lastSummary || {};
-            const heroStr = sum.hero ? (sum.hero.value + ' ' + sum.hero.unit) : '--';
-            if (process.env.CLUSTER_METRICS_BENCH === '1') {
-                const modesBench = resolveDisplayModes(settings.values);
-                const statusLine = (!modesBench.anyDisplayOn ? 'OFF' : model.profile.mode.toUpperCase()) +
-                    '  |  ' + heroStr +
-                    '  |  ' + (renderer.canUsePanel() ? 'Cluster+HUD' : 'HUD only');
-                try { ui.text('STATUS', cleanRhmiText(statusLine)); } catch (e) { /* optional bench hook */ }
-            }
+            const anyRhmiSubVisible = clusterVisible || widgetOrderVisible || backdropCalVisible ||
+                hudVisible || alertsVisible || alertPreviewsVisible || systemVisible || creditsVisible || diagVisible;
+            const skipRhmiForCid = Boolean(cidMode && !anyRhmiSubVisible);
 
-            syncChargingWidgetCheckbox(model, clusterVisible || forceUi);
-            syncClusterModeVisibility(clusterVisible || forceUi);
-            syncHudModeVisibility(hudVisible || forceUi);
-            syncAlertsModeVisibility(alertsVisible || forceUi);
-            if (systemVisible || forceUi) syncSystemRows(lang);
-            if (clusterVisible || widgetOrderVisible || forceUi) syncWidgetOrderUi(lang);
-            if (clusterVisible || backdropCalVisible || forceUi) syncBackdropCalUi(lang);
-            if (alertsVisible || alertPreviewsVisible || forceUi) syncAlertPreviewStatus(model);
+            if (!skipRhmiForCid) {
+                applyRhmiLanguage(lang, false);
+                const sum = renderer.lastSummary || {};
+                const heroStr = sum.hero ? (sum.hero.value + ' ' + sum.hero.unit) : '--';
+                if (process.env.CLUSTER_METRICS_BENCH === '1') {
+                    const modesBench = resolveDisplayModes(settings.values);
+                    const statusLine = (!modesBench.anyDisplayOn ? 'OFF' : model.profile.mode.toUpperCase()) +
+                        '  |  ' + heroStr +
+                        '  |  ' + (renderer.canUsePanel() ? 'Cluster+HUD' : 'HUD only');
+                    try { ui.text('STATUS', cleanRhmiText(statusLine)); } catch (e) { /* optional bench hook */ }
+                }
 
-            if ((mainVisible || forceUi) && (forceUi || now - lastMainUpdate >= 1000)) {
-                lastMainUpdate = now;
-                try { updateMainSummary(model); } catch (e) { log.warn('main summary: ' + (e.message || e)); }
-            }
-            if ((diagVisible || forceUi) && (forceUi || now - lastDiagUpdate >= 240)) {
-                lastDiagUpdate = now;
-                try { updateDiagRows(model); } catch (e) { log.warn('diag update: ' + (e.message || e)); }
+                syncChargingWidgetCheckbox(model, clusterVisible || forceUi);
+                syncClusterModeVisibility(clusterVisible || forceUi);
+                syncHudModeVisibility(hudVisible || forceUi);
+                syncAlertsModeVisibility(alertsVisible || forceUi);
+                if (systemVisible || forceUi) syncSystemRows(lang);
+                if (clusterVisible || widgetOrderVisible || forceUi) syncWidgetOrderUi(lang);
+                if (clusterVisible || backdropCalVisible || forceUi) syncBackdropCalUi(lang);
+                if (alertsVisible || alertPreviewsVisible || forceUi) syncAlertPreviewStatus(model);
+
+                if ((mainVisible || forceUi) && (forceUi || now - lastMainUpdate >= 1000)) {
+                    lastMainUpdate = now;
+                    try { updateMainSummary(model); } catch (e) { log.warn('main summary: ' + (e.message || e)); }
+                }
+                if ((diagVisible || forceUi) && (forceUi || now - lastDiagUpdate >= 240)) {
+                    lastDiagUpdate = now;
+                    try { updateDiagRows(model); } catch (e) { log.warn('diag update: ' + (e.message || e)); }
+                }
             }
             if (cidUi) {
                 try { cidUi.onModelTick(model); } catch (e) { log.warn('cid ui tick: ' + (e.message || e)); }

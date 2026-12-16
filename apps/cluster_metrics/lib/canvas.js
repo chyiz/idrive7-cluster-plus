@@ -61,6 +61,8 @@ function ramp(stops, f) {
 }
 
 const RAD = Math.PI / 180;
+const EMPTY_TEXT_OPTS = Object.freeze({});
+const CLEAR_RGBA = [0, 0, 0, 0];
 
 class Canvas {
     constructor(w, h) {
@@ -95,10 +97,14 @@ class Canvas {
     }
 
     clear(c) {
-        const v = rgba(c || [0, 0, 0, 0]);
+        const v = c ? rgba(c) : CLEAR_RGBA;
         const d = this.d;
         const n = d.length;
         if (!n) return this;
+        if (v[0] === 0 && v[1] === 0 && v[2] === 0 && v[3] === 0) {
+            d.fill(0);
+            return this;
+        }
         d[0] = v[0];
         d[1] = v[1];
         d[2] = v[2];
@@ -132,13 +138,16 @@ class Canvas {
 
     fillRect(x, y, w, h, c) {
         c = rgba(c);
-        const b = this._clipBounds(
-            Math.max(0, Math.floor(x)),
-            Math.max(0, Math.floor(y)),
-            Math.min(this.w, Math.ceil(x + w)),
-            Math.min(this.h, Math.ceil(y + h))
-        );
-        const x0 = b[0], y0 = b[1], x1 = b[2], y1 = b[3];
+        let x0 = Math.max(0, Math.floor(x));
+        let y0 = Math.max(0, Math.floor(y));
+        let x1 = Math.min(this.w, Math.ceil(x + w));
+        let y1 = Math.min(this.h, Math.ceil(y + h));
+        if (this.clip) {
+            if (x0 < this.clip.x0) x0 = this.clip.x0;
+            if (y0 < this.clip.y0) y0 = this.clip.y0;
+            if (x1 > this.clip.x1) x1 = this.clip.x1;
+            if (y1 > this.clip.y1) y1 = this.clip.y1;
+        }
         if (x1 <= x0 || y1 <= y0 || c[3] === 0) return this;
         const d = this.d;
         const W4 = this.w * 4;
@@ -515,18 +524,28 @@ class Canvas {
     }
 
     text(str, x, y, size, c, opts) {
-        opts = opts || {};
+        opts = opts || EMPTY_TEXT_OPTS;
         const s = String(str == null ? '' : str);
+        const len = s.length;
+        if (!len) return 0;
         const f = fonts.get(opts.font || 'label', size, s);
         if (!f) return 0;
         c = rgba(c);
         const spacing = opts.spacing || 0;
         const w = typeof fonts.measureMixed === 'function'
             ? fonts.measureMixed(f, size, s, spacing)
-            : fonts.measure(f, s) * (size / f.size) + spacing * Math.max(0, s.length - 1);
+            : fonts.measure(f, s) * (size / f.size) + spacing * Math.max(0, len - 1);
         let pen = opts.align === 'center' ? x - w / 2 : opts.align === 'right' ? x - w : x;
-        for (const ch of s) {
-            const rg = fonts.resolveGlyph(f, ch.codePointAt(0));
+        for (let i = 0; i < len; i++) {
+            let cp = s.charCodeAt(i);
+            if (cp >= 0xd800 && cp <= 0xdbff && i + 1 < len) {
+                const lo = s.charCodeAt(i + 1);
+                if (lo >= 0xdc00 && lo <= 0xdfff) {
+                    cp = ((cp - 0xd800) << 10) + (lo - 0xdc00) + 0x10000;
+                    i++;
+                }
+            }
+            const rg = fonts.resolveGlyph(f, cp);
             if (!rg || !rg.g) continue;
             const rf = rg.font;
             const gScale = size / rf.size;
@@ -617,13 +636,16 @@ class Canvas {
         const AW = f.atlasW;
         const tw = gw * scale;
         const th = gh * scale;
-        const b = this._clipBounds(
-            Math.max(0, Math.floor(dx)),
-            Math.max(0, Math.floor(dy)),
-            Math.min(this.w, Math.ceil(dx + tw)),
-            Math.min(this.h, Math.ceil(dy + th))
-        );
-        const pxA = b[0], pyA = b[1], pxB = b[2], pyB = b[3];
+        let pxA = Math.max(0, Math.floor(dx));
+        let pyA = Math.max(0, Math.floor(dy));
+        let pxB = Math.min(this.w, Math.ceil(dx + tw));
+        let pyB = Math.min(this.h, Math.ceil(dy + th));
+        if (this.clip) {
+            if (pxA < this.clip.x0) pxA = this.clip.x0;
+            if (pyA < this.clip.y0) pyA = this.clip.y0;
+            if (pxB > this.clip.x1) pxB = this.clip.x1;
+            if (pyB > this.clip.y1) pyB = this.clip.y1;
+        }
         if (pxB <= pxA || pyB <= pyA) return;
         for (let py = pyA; py < pyB; py++) {
             const sy = (py + 0.5 - dy) / scale - 0.5;

@@ -2316,7 +2316,7 @@ function inBox(x, y, box) {
         };
         r.render(model, opts, 2000);
         assert.strictEqual(r.lastSummary.rightWidgetPage, 'alert:tpms', 'previewAlert must auto-switch right_widget to alert:tpms pin');
-        assert.strictEqual(r.layers.brake_rail.visible, false, 'brake_rail must stay hidden in Park without tiny alert text');
+        assert(!r.layers.brake_rail || r.layers.brake_rail.visible === false, 'brake_rail must stay hidden in Park without tiny alert text');
     });
 
     /* 21. v0.8.5: Highway Shields (US-101, I-880, CA-85) in HUD Nav + Calibrated Right-Wing Gauge Backdrop */
@@ -8422,6 +8422,76 @@ function inBox(x, y, box) {
             await new Promise((resolve) => server.close(resolve));
             try { fs.rmSync(sockDir, { recursive: true, force: true }); } catch (e) { /* ignore */ }
         }
+    });
+
+    /* 69. Memory footprint guards: per-layer paintKey skip, single shared backdrop buffer, idle layer reclaim & bounded caches */
+    await test('Memory footprint guards: paintKey skip, shared backdrop slot, idle buffer reclaim & bounded caches', () => {
+        const { OverlayRenderer } = require(path.join(APP_DIR, 'overlay_renderer'));
+        const { buildStockBackdrop } = require(path.join(APP_DIR, 'image_decode'));
+        const { MediaTracker } = require(path.join(APP_DIR, 'media_tracker'));
+        const bf = require(path.join(APP_DIR, 'bmw_font'));
+
+        assert(bf.GLYPH_CACHE_MAX <= 640, 'GLYPH_CACHE_MAX must stay <= 640 (got ' + bf.GLYPH_CACHE_MAX + ')');
+
+        // 1. Single shared backdrop buffer (never pins 1.11 MB onto every cached cover object)
+        const c1 = { w: 176, h: 176, d: Buffer.alloc(176 * 176 * 4, 40), bg: Buffer.alloc(256 * 256 * 3, 50), bgW: 256, bgH: 256 };
+        const c2 = { w: 176, h: 176, d: Buffer.alloc(176 * 176 * 4, 90), bg: Buffer.alloc(256 * 256 * 3, 100), bgW: 256, bgH: 256 };
+        const b1 = buildStockBackdrop(c1, 536, 520);
+        const b2 = buildStockBackdrop(c2, 536, 520);
+        assert.strictEqual(b1, b2, 'Different covers must reuse the single shared backdrop buffer in place');
+        assert.strictEqual(c1._backdrop, undefined, 'Cover objects must not retain private 1.11 MB _backdrop buffers');
+        assert.strictEqual(c2._backdrop, undefined, 'Cover objects must not retain private 1.11 MB _backdrop buffers');
+
+        // 2. MediaTracker coverCache capped to 3
+        const mt = new MediaTracker({ log: { info() {}, warn() {}, debug() {} } });
+        for (let i = 0; i < 6; i++) mt._cachePut('k' + i, { w: 176, h: 176, d: Buffer.alloc(4) });
+        assert.strictEqual(mt.coverCache.length, 3, 'coverCache must stay capped at 3 entries');
+
+        // 3. Per-layer paintKey skip prevents redundant repaints & idle hidden layers reclaim pixel buffers
+        const fakeCr = {
+            layers: new Map(),
+            image(o) { const ref = this.layers.size + 1; this.layers.set(ref, { opts: o }); return ref; },
+            set() {},
+            pixels() {},
+            close() {},
+        };
+        const r = new OverlayRenderer({ log: { info() {}, warn() {}, error() {} } });
+        r.cr = fakeCr;
+        const s = {
+            clusterDisplayMode: 'cluster', hudEnabled: true, widgetMedia: true,
+            belowSpeedLine1: 'efficiency', belowSpeedLine2: 'power', gearDisplay: 'next_to_d',
+            cabinTempDisplay: true, hvSocGauge: true, brakeIndicator: 'both',
+            cornerLeftDisplay: 'oil_coolant', cornerRightDisplay: 'auto',
+        };
+        const m = {
+            telemetry: {
+                speedKmh: 72, rpm: 1800, gear: 4, stage: 'D', program: 'D',
+                oilTempC: 96, coolantTempC: 90, gearboxOilC: 84, cabinTempC: 22,
+                soc: 65, soc12: 88, v12: 14.2, brakeBar: 0, frictionG: 0, driveMode: 'comfort',
+                media: { active: true, playing: true, title: 'Song', artist: 'Artist', coverRev: 1, remainSec: 120, totalSec: 200 },
+            },
+            units: { system: 'us', speedUnit: 'mph', tempUnit: 'F', pressUnit: 'psi', distUnit: 'mi', fuelEffUnit: 'mpg', evEffUnit: 'mi_kwh' },
+            profile: { vehicleType: 'phev', isEv: false, engineOn: true, mode: 'ice', alerts: [], alertsByPage: {} },
+            efficiency: { instMpg: 34.2, instEvMiKwh: 3.6 },
+            lang: 'en',
+        };
+        r.render(m, s, 1000);
+        let paintCalls = 0;
+        const origPaintCl = r._paintCornerLeft.bind(r);
+        r._paintCornerLeft = function () { paintCalls++; return origPaintCl.apply(this, arguments); };
+        for (let i = 1; i <= 5; i++) r.render(m, s, 1000 + i * 250);
+        assert.strictEqual(paintCalls, 0, 'Unchanged corner_left must not repaint across identical ticks');
+
+        // Hide cluster for > 10s -> idle layer pixel buffers must be reclaimed!
+        const sOff = Object.assign({}, s, { clusterDisplayMode: 'off', hudEnabled: false });
+        r.render(m, sOff, 3000);
+        r.render(m, sOff, 14000);
+        assert.strictEqual(r.layers.right_widget.cv, null, 'Hidden right_widget Canvas must be reclaimed after 10s idle');
+        assert.strictEqual(r.layers.right_widget.prevBuf, null, 'Hidden right_widget prevBuf must be reclaimed after 10s idle');
+
+        // Turning cluster back on lazily recreates Canvas cleanly
+        r.render(m, s, 15000);
+        assert(r.layers.right_widget.cv && r.layers.right_widget.visible, 'Re-enabling cluster must lazily restore right_widget Canvas');
     });
 
     console.log('\nAll ' + passed + ' tests passed.');

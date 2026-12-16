@@ -453,6 +453,8 @@ class CidUi {
         this.shown = false;
         this._dirty = false;
         this._touch = null;
+        this.hits = [];
+        this.focusIdx = -1;
         this._stopTimers();
         if (this._rec) this._rec.release();
         if (this.clusterSub === 'cal') {

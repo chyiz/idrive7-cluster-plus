@@ -20,7 +20,8 @@ const DEFAULT_MGU_FONT_DIR = '/mnt/dataro/dataro2/hmi/common/font';
 const SHARED_FONT_DIR = '/var/opt/cluster-render/fonts';
 const LATIN_PACK_FILENAME = 'latin_auto.pack';
 const CJK_PACK_FILENAME = 'cjk_gothic.pack';
-const GLYPH_CACHE_MAX = 1600;
+const GLYPH_CACHE_MAX = 640;
+const GLYPH_CACHE_LRU_THRESHOLD = 480;
 const EMPTY_ALPHA = new Uint8Array(0);
 const PLAIN_FALLBACK = {
     0x2018: 0x27, 0x2019: 0x27, 0x201c: 0x22, 0x201d: 0x22,
@@ -566,7 +567,9 @@ function warmupCjkAsync(log, cb) {
             if (typeof cb === 'function') cb(null);
             return;
         }
-        zlib.inflate(raw.slice(12), (zErr, ttfBuf) => {
+        const payload = raw.slice(12);
+        raw = null;
+        zlib.inflate(payload, (zErr, ttfBuf) => {
             if (zErr || !ttfBuf) {
                 if (typeof cb === 'function') cb(null);
                 return;
@@ -617,9 +620,11 @@ function getOrRasterizeGlyph(ttf, fontTag, pxSize, emb, cp) {
     const key = fontTag + ':' + pxSize + ':' + cp;
     const hit = glyphCache.get(key);
     if (hit !== undefined) {
-        // True LRU promotion: move recently accessed glyph to the most-recent tail
-        glyphCache.delete(key);
-        glyphCache.set(key, hit);
+        // Avoid Map delete+set churn on hot render ticks until cache approaches cap
+        if (glyphCache.size >= GLYPH_CACHE_LRU_THRESHOLD) {
+            glyphCache.delete(key);
+            glyphCache.set(key, hit);
+        }
         return hit;
     }
 
@@ -757,11 +762,21 @@ function ensureFontsHooked(fontsMod, log) {
     fontsMod.measureMixed = function (f, size, s, spacing) {
         if (!f || s === undefined || s === null) return 0;
         const str = String(s);
+        const len = str.length;
+        if (!len) return 0;
         const sp = spacing || 0;
         let w = 0;
         let count = 0;
-        for (const ch of str) {
-            const rg = fontsMod.resolveGlyph(f, ch.codePointAt(0));
+        for (let i = 0; i < len; i++) {
+            let cp = str.charCodeAt(i);
+            if (cp >= 0xd800 && cp <= 0xdbff && i + 1 < len) {
+                const lo = str.charCodeAt(i + 1);
+                if (lo >= 0xdc00 && lo <= 0xdfff) {
+                    cp = ((cp - 0xd800) << 10) + (lo - 0xdc00) + 0x10000;
+                    i++;
+                }
+            }
+            const rg = fontsMod.resolveGlyph(f, cp);
             if (rg && rg.g) {
                 w += rg.g[6] * (size / rg.font.size);
             }

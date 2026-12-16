@@ -580,6 +580,14 @@ function paintWingMaskPreview(cv, ox, oy, fillRgba) {
 }
 
 const _defaultCoverCache = Object.create(null);
+const _defaultCoverOrder = [];
+// Single global backdrop cache slot (reused across tracks) instead of retaining 1.11 MB per cached cover!
+let _backdropCoverRef = null;
+let _backdropCacheKey = '';
+let _backdropCacheBuf = null;
+let _backdropAltCoverRef = null;
+let _backdropAltCacheKey = '';
+let _backdropAltCacheBuf = null;
 
 // Stock BMW iDrive 7 default album cover: centered 6x6 square equalizer grid.
 // Column 1 is the full-height drive-mode accent bar; columns 0, 2-5 form the symmetric grey waveform.
@@ -708,6 +716,11 @@ function buildStockDefaultCover(driveMode, active) {
 
     const res = { w: side, h: side, d, bg, bgW: bgSide, bgH: bgSide, accent: heroRgb.slice(), isDefault: true };
     _defaultCoverCache[key] = res;
+    _defaultCoverOrder.push(key);
+    while (_defaultCoverOrder.length > 2) {
+        const evictKey = _defaultCoverOrder.shift();
+        if (evictKey !== key) delete _defaultCoverCache[evictKey];
+    }
     return res;
 }
 
@@ -730,9 +743,14 @@ function buildStockBackdrop(cover, cw, ch, opts) {
         ? Math.max(10, Math.min(255, Math.round(o.peakAlpha)))
         : 96;
     const noVignette = Boolean(o.noVignette);
+    const isAlt = Boolean(noVignette || peakArtAlpha !== 96);
     const cacheKey = [cw, ch, ox, oy, vx, vy, peakArtAlpha, noVignette ? 1 : 0, wingGeomRev].join(':');
-    if (cover._backdrop && cover._backdropKey === cacheKey) return cover._backdrop;
-    if (cover._backdropAlt && cover._backdropAltKey === cacheKey) return cover._backdropAlt;
+    if (!isAlt && _backdropCoverRef === cover && _backdropCacheKey === cacheKey && _backdropCacheBuf) {
+        return _backdropCacheBuf;
+    }
+    if (isAlt && _backdropAltCoverRef === cover && _backdropAltCacheKey === cacheKey && _backdropAltCacheBuf) {
+        return _backdropAltCacheBuf;
+    }
 
     // Sample directly from sharp high-res RGB backdrop source (or cover.d) with ZERO blur pass,
     // matching BMW iDrive 7's clear, zoomed & dimmed right-wing artwork presentation.
@@ -742,7 +760,17 @@ function buildStockBackdrop(cover, cw, ch, opts) {
     const srcBuf = useBg ? cover.bg : cover.d;
     const stride = useBg ? 3 : 4;
 
-    const out = Buffer.alloc(cw * ch * 4);
+    const neededBytes = cw * ch * 4;
+    let out;
+    if (!isAlt && _backdropCacheBuf && _backdropCacheBuf.length === neededBytes) {
+        out = _backdropCacheBuf;
+        out.fill(0);
+    } else if (isAlt && _backdropAltCacheBuf && _backdropAltCacheBuf.length === neededBytes) {
+        out = _backdropAltCacheBuf;
+        out.fill(0);
+    } else {
+        out = Buffer.alloc(neededBytes);
+    }
     // Span zoomed artwork generously over the whole Power % gauge face centered at world (1552, 344)
     const artW = 524;
     const artH = 524;
@@ -844,12 +872,18 @@ function buildStockBackdrop(cover, cw, ch, opts) {
         }
     }
 
-    if (noVignette || peakArtAlpha !== 96) {
-        cover._backdropAlt = out;
-        cover._backdropAltKey = cacheKey;
+    if (isAlt) {
+        _backdropAltCoverRef = cover;
+        _backdropAltCacheKey = cacheKey;
+        _backdropAltCacheBuf = out;
     } else {
-        cover._backdrop = out;
-        cover._backdropKey = cacheKey;
+        _backdropCoverRef = cover;
+        _backdropCacheKey = cacheKey;
+        _backdropCacheBuf = out;
+        // Release alt calibration backdrop buffer once back in normal media display
+        _backdropAltCoverRef = null;
+        _backdropAltCacheKey = '';
+        _backdropAltCacheBuf = null;
     }
     return out;
 }

@@ -580,7 +580,7 @@ class MediaTracker {
 
     _cachePut(key, cover) {
         this.coverCache.unshift({ key, cover });
-        if (this.coverCache.length > 8) this.coverCache.length = 8;
+        if (this.coverCache.length > 3) this.coverCache.length = 3;
     }
 
     _activeTrackKey() {
