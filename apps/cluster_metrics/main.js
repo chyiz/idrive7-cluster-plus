@@ -642,7 +642,7 @@ mgu.run({
                 'SET_CORNERLEFTDISPLAY',
                 'SET_CORNERRIGHTDISPLAY',
                 'BTN_BACKDROP_CAL',
-                'SET_GAUGECALGRID',
+                'SET_GEARDIGITX',
             ];
             for (let i = 0; i < anyClusterComps.length; i++) {
                 if (ui.comp(anyClusterComps[i])) ui.visible(anyClusterComps[i], anyCluster);

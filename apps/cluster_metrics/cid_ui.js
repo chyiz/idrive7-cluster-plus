@@ -178,6 +178,8 @@ class CidUi {
         this.alertsSub = 'monitors'; // 'monitors' | 'previews'
         this.picker = null;          // { key, title, opts: [[val, label], ...] }
         this.creditsOpen = false;
+        this.confirmModal = null;    // { title, body, dontShowLabel, dontShowAgain, confirmLabel, onConfirm }
+        this._gearWarnSessionAck = false;
         this.toastText = null;
         this.toastTimer = null;
 
@@ -586,6 +588,7 @@ class CidUi {
         this.view = v;
         this.picker = null;
         this.creditsOpen = false;
+        this.confirmModal = null;
         this.detailScroll = 0;
         this.focusIdx = -1;
         const nowDiag = this.view === 'diag';
@@ -622,12 +625,53 @@ class CidUi {
         const opts = this._settingChoices(key, lang);
         this.picker = { key, title, opts, desc: desc || '' };
         this.creditsOpen = false;
+        this.confirmModal = null;
         this.drawerScroll = 0;
         this.focusIdx = -1;
         this.requestRedraw();
     }
 
+    _isGearDigitUnlocked() {
+        return Boolean(this._gearWarnSessionAck || (this.settings && this.settings.get('gearDigitWarnAck') === true));
+    }
+
+    openGearDigitWarning(langArg) {
+        const lang = langArg || this.getLang();
+        this.picker = null;
+        this.creditsOpen = false;
+        this.confirmModal = {
+            title: tr(lang, 'cid.warn.gearTitle', 'Gear Position Notice'),
+            body: tr(
+                lang,
+                'cid.warn.gearBody1',
+                'On some BMW clusters (such as plug-in hybrids), moving the gear number left of 1461 px can trigger a black safety box over the right gauge.'
+            ) + '\n\n' + tr(
+                lang,
+                'cid.warn.gearBody2',
+                'If a black box appears, move this slider back to 1461 px (or switch gear display off Next to D), then shift to Park (P) and back to Drive (D) to clear it.'
+            ),
+            dontShowLabel: tr(lang, 'cid.warn.dontShow', 'Do not show this warning again'),
+            dontShowAgain: true,
+            confirmLabel: tr(lang, 'cid.warn.confirm', 'I Understand, Unlock'),
+            cancelLabel: tr(lang, 'cid.act.cancel', 'Cancel'),
+            onConfirm: (persist) => {
+                this._gearWarnSessionAck = true;
+                if (persist && this.settings && typeof this.settings.set === 'function') {
+                    this.settings.set('gearDigitWarnAck', true, 'user');
+                }
+            },
+        };
+        this.focusIdx = -1;
+        this.requestRedraw();
+    }
+
     closeOverlay() {
+        if (this.confirmModal) {
+            this.confirmModal = null;
+            this.focusIdx = -1;
+            this.requestRedraw();
+            return true;
+        }
         if (this.picker) {
             this.picker = null;
             this.drawerScroll = 0;
@@ -648,6 +692,7 @@ class CidUi {
     openCredits() {
         this.creditsOpen = true;
         this.picker = null;
+        this.confirmModal = null;
         this.drawerScroll = 0;
         this.focusIdx = -1;
         this.requestRedraw();
@@ -762,6 +807,7 @@ class CidUi {
     }
 
     _findScrollTarget(x, y) {
+        if (this.confirmModal) return null;
         if (this.picker && x >= this.w - DRAWER_W && y >= 86) return 'drawer';
         if (this.creditsOpen && x >= this.w - CREDITS_W && y >= 86) return 'drawer';
         if (!this.picker && !this.creditsOpen && this.scrollBox && pointInRect(x, y, this.scrollBox)) {
@@ -908,7 +954,7 @@ class CidUi {
     }
 
     _focusableHits() {
-        const overlay = Boolean(this.picker || this.creditsOpen);
+        const overlay = Boolean(this.picker || this.creditsOpen || this.confirmModal);
         const out = [];
         for (let i = 0; i < this.hits.length; i++) {
             const h = this.hits[i];
@@ -1220,8 +1266,10 @@ class CidUi {
             this._renderDetailShell(c, model, lang, accent, s, modes);
         }
 
-        // Right-side cascading choice drawer or Open-Source Credits popup
-        if (this.picker) {
+        // Right-side cascading choice drawer, Credits drawer, or confirmation modal
+        if (this.confirmModal) {
+            this._renderConfirmModal(c, lang, accent);
+        } else if (this.picker) {
             this._renderPickerDrawer(c, lang, accent);
         } else if (this.creditsOpen) {
             this._renderCreditsDrawer(c, lang, accent);
@@ -1777,6 +1825,17 @@ class CidUi {
                 ['standard', tr(lang, 'cid.short.standard', 'Standard')],
                 ['m_compat', tr(lang, 'cid.short.mSport', 'M Sport')],
             ], accent, clip);
+            const clDesc = tr(
+                lang,
+                'cid.desc.clusterLayout',
+                'Matches your BMW\'s factory gauge style so Cluster+ shifts readouts around M gauges and indicators cleanly (does not change BMW\'s cluster theme).'
+            );
+            const clLines = c.wrapText(clDesc, 18, colW - 28, { font: 'label' }, 3);
+            for (let li = 0; li < clLines.length; li++) {
+                c.text(clLines[li], x + 14, y1 + 22 + li * 23, 18, COL.textMute, { font: 'label' });
+            }
+            y1 += clLines.length * 23 + 14;
+            c.fillRect(x, y1 - 1, colW, 1, COL.hairline);
             y1 = this._drawCheckRow(c, x, y1, colW, trRhmi(lang, 'Hide cluster overlay during phone calls'), null,
                 s.clusterCallYield === true, () => this._toggleSetting('clusterCallYield'), accent, clip);
             y1 = this._drawSectionHeader(c, x, y1 + 8, colW, trRhmi(lang, 'Position & Calibration'), null, null, clip);
@@ -1787,8 +1846,6 @@ class CidUi {
                 () => this.setClusterSub('cal'),
                 clip
             );
-            y1 = this._drawCheckRow(c, x, y1, colW, trRhmi(lang, 'Gauge border alignment grid'), null,
-                s.gaugeCalGrid === true, () => this._toggleSetting('gaugeCalGrid'), accent, clip);
 
             let y2 = bodyY - this.detailScroll;
             y2 = this._drawSectionHeader(c, col2X, y2, colW, trRhmi(lang, 'Position'), tr(lang, 'cid.act.resetZero', 'Reset 0 px'), () => {
@@ -1798,6 +1855,33 @@ class CidUi {
             }, clip);
             y2 = this._drawSliderRow(c, col2X, y2, colW, trRhmi(lang, 'Cluster readout X offset'), 'clusterNudgeX', -12, 12, 4, fmtSignedPx(s.clusterNudgeX), accent, clip);
             y2 = this._drawSliderRow(c, col2X, y2, colW, trRhmi(lang, 'Cluster readout Y offset'), 'clusterNudgeY', -12, 12, 4, fmtSignedPx(s.clusterNudgeY), accent, clip);
+
+            // Gear digit 1px position adjustment (gated by first-time risk & recovery confirmation modal)
+            const curGearX = (s.gearDigitX !== undefined && s.gearDigitX !== null && isFinite(Number(s.gearDigitX)))
+                ? Math.round(Number(s.gearDigitX))
+                : 1461;
+            const gearUnlocked = this._isGearDigitUnlocked();
+            y2 = this._drawSectionHeader(
+                c, col2X, y2 + 8, colW,
+                trRhmi(lang, 'Gear digit position (Next to D)'),
+                curGearX !== 1461 ? tr(lang, 'cid.act.reset1461', 'Reset 1461 px') : null,
+                curGearX !== 1461 ? () => {
+                    this._setSetting('gearDigitX', 1461);
+                    this.showToast(tr(lang, 'cid.toast.gearReset', 'Gear digit position reset to 1461 px'));
+                } : null,
+                clip
+            );
+            if (gearUnlocked) {
+                y2 = this._drawSliderRow(c, col2X, y2, colW, tr(lang, 'cid.gear.posLbl', 'Horizontal position (1 px step)'), 'gearDigitX', 1429, 1463, 1, curGearX + ' px', accent, clip);
+            } else {
+                y2 = this._drawPickerRow(
+                    c, col2X, y2, colW,
+                    tr(lang, 'cid.gear.unlockLbl', 'Adjust gear digit position ({0} px)', curGearX),
+                    tr(lang, 'cid.gear.unlockSub', 'Tap to review safety notice & unlock 1 px adjustment'),
+                    () => this.openGearDigitWarning(lang),
+                    clip
+                );
+            }
             maxBottom = Math.max(y1, y2) + this.detailScroll;
         }
 
@@ -2518,6 +2602,93 @@ class CidUi {
         const totalH = OPEN_SOURCE_CREDITS.length * rowH;
         this.drawerMaxScroll = Math.max(0, totalH - listH);
         if (this.drawerScroll > this.drawerMaxScroll) this.drawerScroll = this.drawerMaxScroll;
+    }
+
+    // ==================== CENTERED CONFIRMATION / WARNING MODAL ====================
+
+    _renderConfirmModal(c, lang, accent) {
+        const m = this.confirmModal;
+        if (!m) return;
+        // Full-screen dim scrim — tap outside to cancel
+        c.fillRect(0, 0, this.w, this.h, [0, 0, 0, 200]);
+        this._addHit(0, 0, this.w, this.h, () => this.closeOverlay(), { focusable: false, overlay: true });
+
+        const mw = Math.min(1020, this.w - 160);
+        const bodyParas = String(m.body || '').split('\n');
+        const wrapped = [];
+        for (let p = 0; p < bodyParas.length; p++) {
+            const para = bodyParas[p].trim();
+            if (!para) {
+                wrapped.push('');
+                continue;
+            }
+            const ls = c.wrapText(para, 22, mw - 76, { font: 'label' }, 5);
+            for (let k = 0; k < ls.length; k++) wrapped.push(ls[k]);
+        }
+        const hasDontShow = Boolean(m.dontShowLabel);
+        const mh = Math.min(this.h - 60, 186 + wrapped.length * 30 + (hasDontShow ? 66 : 0));
+        const mx = Math.round((this.w - mw) / 2);
+        const my = Math.round((this.h - mh) / 2);
+
+        // Absorb taps inside modal card so they don't hit outer scrim
+        this._addHit(mx, my, mw, mh, () => {}, { focusable: false, overlay: true });
+
+        c.fillGradV(mx, my, mw, mh, COL.drawerTop, COL.drawerBot);
+        c.strokeRect(mx, my, mw, mh, 1, COL.borderBright);
+        c.fillRect(mx, my, mw, 4, COL.amber);
+
+        // Header with warning icon
+        this._drawIcon(c, 'alerts', mx + 44, my + 48, COL.amber);
+        c.textClipped(m.title || '', mx + 72, my + 56, 28, '#ffffff', mw - 108, { font: 'bold' });
+        c.fillRect(mx + 28, my + 82, mw - 56, 1, COL.hairlineStrong);
+
+        // Body text
+        let ty = my + 114;
+        for (let i = 0; i < wrapped.length; i++) {
+            if (wrapped[i]) {
+                c.text(wrapped[i], mx + 38, ty, 22, COL.textSec, { font: 'label' });
+            }
+            ty += wrapped[i] ? 30 : 18;
+        }
+
+        // Optional "Do not show again" checkbox row
+        if (hasDontShow) {
+            const ckY = my + mh - 148;
+            c.fillRect(mx + 28, ckY, mw - 56, 1, COL.hairline);
+            const ckRowH = 58;
+            this._drawCheckbox(c, mx + 38, ckY + 14, Boolean(m.dontShowAgain), accent, false);
+            c.textClipped(m.dontShowLabel, mx + 84, ckY + 37, 22, COL.textPri, mw - 130, { font: 'label' });
+            this._addHit(mx + 28, ckY + 2, mw - 56, ckRowH, () => {
+                m.dontShowAgain = !m.dontShowAgain;
+                this.requestRedraw();
+            }, { overlay: true });
+        }
+
+        // Bottom action buttons: Cancel + Confirm
+        const btnY = my + mh - 74;
+        const btnH = 52;
+        const btnGap = 18;
+        const cancelW = 220;
+        const confirmW = 340;
+        const confirmX = mx + mw - 32 - confirmW;
+        const cancelX = confirmX - btnGap - cancelW;
+
+        c.fillRect(cancelX, btnY, cancelW, btnH, COL.btnBg);
+        c.strokeRect(cancelX, btnY, cancelW, btnH, 1, COL.btnBorder);
+        c.textClipped(m.cancelLabel || tr(lang, 'cid.act.cancel', 'Cancel'), cancelX + cancelW / 2, btnY + 34, 22, COL.textPri, cancelW - 18, { font: 'label', align: 'center' });
+        this._addHit(cancelX, btnY, cancelW, btnH, () => this.closeOverlay(), { overlay: true });
+
+        c.fillRect(confirmX, btnY, confirmW, btnH, accent.fillStrong);
+        c.strokeRect(confirmX, btnY, confirmW, btnH, 1, accent.hex);
+        c.textClipped(m.confirmLabel || tr(lang, 'cid.warn.confirm', 'I Understand, Unlock'), confirmX + confirmW / 2, btnY + 34, 22, '#ffffff', confirmW - 18, { font: 'bold', align: 'center' });
+        this._addHit(confirmX, btnY, confirmW, btnH, () => {
+            const cb = m.onConfirm;
+            const persist = Boolean(m.dontShowAgain);
+            this.confirmModal = null;
+            this.focusIdx = -1;
+            if (typeof cb === 'function') cb(persist);
+            this.requestRedraw();
+        }, { overlay: true, selected: true });
     }
 }
 

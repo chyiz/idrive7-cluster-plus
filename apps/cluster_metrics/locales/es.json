@@ -123,7 +123,8 @@
     "Cabin temperature": "Temperatura del habitáculo",
     "HV battery % on gauge (PHEV)": "% batería HV en indicador (PHEV)",
     "Engine battery-charge bar (PHEV)": "Barra de carga por motor (PHEV)",
-    "Gauge border alignment grid": "Cuadrícula de alineación",
+    "Gear digit position (Next to D)": "Posición del número de marcha (Junto a D)",
+    "Gear digit warning acknowledged": "Aviso de posición de marcha confirmado",
     "Cluster readout X offset": "Desplazamiento X en cuadro",
     "Cluster readout Y offset": "Desplazamiento Y en cuadro",
     "Backdrop curve calibration": "Calibración de curvas de fondo",
@@ -776,6 +777,18 @@
     "cid.hud.offsetX": "Desplazamiento horizontal",
     "cid.hud.offsetY": "Desplazamiento vertical",
     "cid.hud.noBadge": "Sin indicador",
-    "cid.notice.mapOnly": "Las superposiciones de Solo mapa solo aparecen mientras el mapa se muestra en el centro del cuadro. Se ocultan cuando se muestran las indicaciones paso a paso de BMW en el cuadro."
+    "cid.notice.mapOnly": "Las superposiciones de Solo mapa solo aparecen mientras el mapa se muestra en el centro del cuadro. Se ocultan cuando se muestran las indicaciones paso a paso de BMW en el cuadro.",
+    "cid.desc.clusterLayout": "Indica el estilo de cuadro de fábrica de tu BMW para que Cluster+ coloque las lecturas sin tapar los indicadores M (no cambia el tema del cuadro).",
+    "cid.gear.posLbl": "Posición horizontal (paso de 1 px)",
+    "cid.gear.unlockLbl": "Ajustar posición del dígito de marcha ({0} px)",
+    "cid.gear.unlockSub": "Toca para leer el aviso y desbloquear el ajuste de 1 px",
+    "cid.act.reset1461": "Restablecer 1461 px",
+    "cid.act.cancel": "Cancelar",
+    "cid.toast.gearReset": "Posición del dígito de marcha restablecida a 1461 px",
+    "cid.warn.gearTitle": "Aviso de posición de marcha",
+    "cid.warn.gearBody1": "En algunos cuadros BMW (como híbridos enchufables), mover el número de marcha a la izquierda de 1461 px puede mostrar un recuadro negro en el indicador derecho.",
+    "cid.warn.gearBody2": "Si aparece, mueve este control de nuevo a 1461 px (o desactiva Junto a D) y luego cambia a P y de nuevo a D para borrarlo.",
+    "cid.warn.dontShow": "No volver a mostrar este aviso",
+    "cid.warn.confirm": "Entiendo, desbloquear"
   }
 }

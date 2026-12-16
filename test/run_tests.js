@@ -2389,29 +2389,6 @@ function inBox(x, y, box) {
         assert.strictEqual(alphaAt(1400, 600), 0, 'backdrop must NOT spill onto bottom-left map at (1400, 600)');
         assert(alphaAt(1560, 592) > 20, 'backdrop must reach bottom-right gauge curve at (1560, 592)');
         assert.strictEqual(alphaAt(1560, 606), 0, 'backdrop must stop cleanly above Power % / 100% strip at y>=604');
-
-        // Verify gaugeCalGrid renders transparent coordinate grid + magenta/yellow boundary contour without widget clutter
-        const rCal = new OverlayRenderer({ allowPanel: true });
-        const calModel = {
-            units: unitsMod.US_PRESET,
-            profile: { vehicleType: 'phev', engineOn: false, mode: 'ev_drive', isEv: true, isCold: false, coldCeilingRpm: null, alert: null },
-            efficiency: { evKmPerKwh: 5.5, fuelLPer100km: null, isDfco: false },
-            telemetry: { speedKmh: 0, rpm: 0, hvKw: 0, soc: 70, stage: 'P', program: 'D', gear: null, frictionG: 0, media: { active: true, title: 'Song', artist: 'Art', page: 'media', bcStep: 0 } },
-        };
-        rCal.render(calModel, { enabled: true, gaugeCalGrid: true, widgetMedia: false, widgetTrip: false, widgetTpms: false }, 20000);
-        assert.strictEqual(rCal.lastSummary.rightWidgetPage, 'cal_grid', 'gaugeCalGrid must switch right_widget into cal_grid mode');
-        assert.strictEqual(rCal.layers.right_widget.visible, true);
-        const gcv = rCal.layers.right_widget.cv;
-        let magPx = 0, yelPx = 0, transPx = 0;
-        for (let i = 0; i < gcv.d.length; i += 4) {
-            const r0 = gcv.d[i], g0 = gcv.d[i + 1], b0 = gcv.d[i + 2], a0 = gcv.d[i + 3];
-            if (a0 === 0) transPx++;
-            else if (a0 > 200 && r0 > 220 && b0 > 180 && g0 < 120) magPx++;
-            else if (a0 > 200 && r0 > 220 && g0 > 190 && b0 < 100) yelPx++;
-        }
-        assert(magPx > 400, 'calibration grid must draw magenta outer gauge contour, got ' + magPx);
-        assert(yelPx > 250, 'calibration grid must draw yellow left seam contour, got ' + yelPx);
-        assert(transPx > gcv.w * gcv.h * 0.75, 'calibration grid must stay mostly transparent so stock gauge shows through');
     });
 
     /* 22. v0.8.6: Two-Level Stacked HUD Lane Guidance & Promotion Slide-Down Animation */
@@ -6554,7 +6531,7 @@ function inBox(x, y, box) {
         const uiDesc = JSON.parse(fs.readFileSync(path.join(id7Dir, 'uiDescription.json'), 'utf8'));
 
         const sliderMatches = xml.match(/type="slider" widget="LT_Slider_LeftJustified_Fill_Steps"/g) || [];
-        assert.strictEqual(sliderMatches.length, 8, 'Expected all 8 numeric settings as native LT_Slider_LeftJustified_Fill_Steps');
+        assert.strictEqual(sliderMatches.length, 9, 'Expected all 9 numeric settings as native LT_Slider_LeftJustified_Fill_Steps');
 
         const byName = {};
         Object.values(uiDesc.containers).forEach((cont) => {
@@ -6569,6 +6546,7 @@ function inBox(x, y, box) {
             ['SET_HUDNUDGEY', 8, true],
             ['SET_CLUSTERNUDGEX', 6, true],
             ['SET_CLUSTERNUDGEY', 6, true],
+            ['SET_GEARDIGITX', 34, false],
         ].forEach((row) => {
             const c = byName[row[0]];
             assert(c && c.type === 'slider', row[0] + ' must be native slider in uiDescription.json');
@@ -7486,8 +7464,15 @@ function inBox(x, y, box) {
         }
     });
 
-    /* 63. Legacy saved gearDigitX < 1461 cannot encroach into KOMBI4 GEAR_WIN (<= 1460) */
-    await test('Gear digit stays strictly locked >= 1461 even if legacy settings contain gearDigitX < 1461', () => {
+    /* 63. 1px gearDigitX adjustment: safe default 1461 + explicit 1px calibration + first-time warning modal */
+    await test('Gear digit defaults safely to 1461 px, supports 1px gearDigitX adjustment, and gates CID UI behind first-time warning modal', () => {
+        const appSpec = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'app.json'), 'utf8'));
+        const { CidUi } = require(path.join(APP_DIR, 'cid_ui'));
+        const gdSet = appSpec.settings.find((x) => x.key === 'gearDigitX');
+        assert(gdSet && gdSet.default === 1461 && gdSet.steps.length === 35 && gdSet.steps[0] === 1429 && gdSet.steps[1] === 1430,
+            'gearDigitX must use 1px steps from 1429 to 1463 with default 1461');
+        assert(!appSpec.settings.some((x) => x.key === 'gaugeCalGrid'), 'gaugeCalGrid must be removed from settings');
+
         const r = new OverlayRenderer({ allowPanel: true });
         const model = {
             units: unitsMod.US_PRESET,
@@ -7495,8 +7480,42 @@ function inBox(x, y, box) {
             efficiency: { evKmPerKwh: 5.8, fuelLPer100km: null, isDfco: false },
             telemetry: { speedKmh: 0, rpm: 0, hvKw: 0, soc: 70, soc12: 86, cabinTempC: 22, oilTempC: 50, coolantTempC: 72, stage: 'D', program: 'D', gear: 1 },
         };
-        r.render(model, { enabled: true, gearDisplay: 'next_to_d', gearDigitX: 1429, clusterNudgeX: -12 }, 1000);
-        assert.strictEqual(r.layers.gear_d.rect.x, 1461, 'gear_d must stay strictly >= 1461 clear of GEAR_WIN');
+        // Default 1461 never drifts below 1461 on general clusterNudgeX=-12
+        r.render(model, { enabled: true, gearDisplay: 'next_to_d', gearDigitX: 1461, clusterNudgeX: -12 }, 1000);
+        assert.strictEqual(r.layers.gear_d.rect.x, 1461, 'default gearDigitX=1461 must never drift left on clusterNudgeX=-12');
+        // Explicit 1px gearDigitX adjustment moves smoothly by 1px
+        r.render(model, { enabled: true, gearDisplay: 'next_to_d', gearDigitX: 1445, clusterNudgeX: 0 }, 1500);
+        assert.strictEqual(r.layers.gear_d.rect.x, 1445, 'explicit gearDigitX=1445 must position gear_d at x=1445');
+        r.render(model, { enabled: true, gearDisplay: 'next_to_d', gearDigitX: 1444, clusterNudgeX: 0 }, 2000);
+        assert.strictEqual(r.layers.gear_d.rect.x, 1444, '1px step from 1445 to 1444 must shift by exactly 1px');
+
+        // First-time warning modal in CID UI gates slider until confirmed
+        const vals = {};
+        appSpec.settings.forEach((x) => { vals[x.key] = x.default; });
+        const settings = { values: vals, get: (k) => vals[k], set: (k, v) => { vals[k] = v; }, item: (k) => appSpec.settings.find((x) => x.key === k) };
+        const cid = new CidUi({
+            settings, spec: appSpec,
+            getLang: () => 'en',
+            getModel: () => ({ telemetry: { driveMode: 'comfort' }, units: { system: 'us', tempUnit: 'F', pressUnit: 'psi' }, profile: { vehicleType: 'phev', alerts: [] } }),
+        });
+        cid.openView('cluster');
+        cid.setClusterSub('style');
+        cid.renderToSurface(cid._rec);
+        assert.strictEqual(cid._isGearDigitUnlocked(), false, 'Gear digit slider must be locked until warning confirmed');
+        assert(!cid.hits.some((h) => h.slider && h.slider.key === 'gearDigitX'), 'Locked state must not expose gearDigitX slider yet');
+        cid.openGearDigitWarning('en');
+        cid.renderToSurface(cid._rec);
+        assert(cid.confirmModal && cid.confirmModal.dontShowAgain === true, 'Warning modal must be open with dontShowAgain option');
+        const confirmHit = cid.hits.find((h) => h.overlay && h.selected && typeof h.action === 'function');
+        assert(confirmHit, 'Confirm button hit must exist inside warning modal');
+        confirmHit.action();
+        assert.strictEqual(cid.confirmModal, null, 'Confirming warning must close modal');
+        assert.strictEqual(vals.gearDigitWarnAck, true, 'Confirming with dontShowAgain checked must persist gearDigitWarnAck=true');
+        assert.strictEqual(cid._isGearDigitUnlocked(), true, 'Gear digit slider must unlock after confirmation');
+        cid.renderToSurface(cid._rec);
+        const gearSliderHit = cid.hits.find((h) => h.slider && h.slider.key === 'gearDigitX');
+        assert(gearSliderHit && gearSliderHit.slider.step === 1 && gearSliderHit.slider.min === 1429 && gearSliderHit.slider.max === 1463,
+            'Unlocked gearDigitX slider must have 1px step across 1429..1463');
     });
 
     /* 64. BC widget cycling from empty 'off' page to Media uploads pixels BEFORE visible=true (zero stale-page flash) */

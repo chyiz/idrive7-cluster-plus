@@ -123,7 +123,8 @@
     "Cabin temperature": "车内温度",
     "HV battery % on gauge (PHEV)": "表盘高压电池电量 % (插混)",
     "Engine battery-charge bar (PHEV)": "发动机充电状态条 (插混)",
-    "Gauge border alignment grid": "表盘边框对齐网格",
+    "Gear digit position (Next to D)": "挡位数字位置 (D 挡旁)",
+    "Gear digit warning acknowledged": "已确认挡位数字位置提示",
     "Cluster readout X offset": "仪表读数水平偏移",
     "Cluster readout Y offset": "仪表读数垂直偏移",
     "Backdrop curve calibration": "背景弧线校准",
@@ -783,6 +784,18 @@
     "cid.hud.offsetX": "水平偏移",
     "cid.hud.offsetY": "垂直偏移",
     "cid.hud.noBadge": "不显示",
-    "cid.notice.mapOnly": "仅地图模式叠加层仅在仪表盘中央显示地图时可见；当仪表盘显示宝马原厂逐向导航指引时会自动隐藏。"
+    "cid.notice.mapOnly": "仅地图模式叠加层仅在仪表盘中央显示地图时可见；当仪表盘显示宝马原厂逐向导航指引时会自动隐藏。",
+    "cid.desc.clusterLayout": "告知 Cluster+ 您的车辆原厂仪表样式，以便自动避开 M 风格表盘与原车显示区域（不会修改原厂仪表主题）。",
+    "cid.gear.posLbl": "水平位置 (步长 1 px)",
+    "cid.gear.unlockLbl": "调整挡位数字位置 ({0} px)",
+    "cid.gear.unlockSub": "点击查看风险提示并解锁 1 px 精细调整",
+    "cid.act.reset1461": "恢复 1461 px",
+    "cid.act.cancel": "取消",
+    "cid.toast.gearReset": "挡位数字位置已恢复至 1461 px",
+    "cid.warn.gearTitle": "挡位数字位置提示",
+    "cid.warn.gearBody1": "在部分宝马仪表盘（如插电混动车型）上，将挡位数字向左移至 1461 px 以内可能会在右侧表盘触发黑色遮挡框。",
+    "cid.warn.gearBody2": "如出现黑框，请将此滑块调回 1461 px（或关闭“D 挡旁”显示），然后挂入 P 挡再切回 D 挡即可消除。",
+    "cid.warn.dontShow": "不再显示此提示",
+    "cid.warn.confirm": "我已知晓，继续解锁"
   }
 }

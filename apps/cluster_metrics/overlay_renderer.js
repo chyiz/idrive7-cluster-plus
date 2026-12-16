@@ -1426,11 +1426,9 @@ class OverlayRenderer {
         const activeAlert = (rawAlert && !this._alertDismissed) ? rawAlert : null;
         const activeAlertPage = activeAlert ? ('alert:' + domainPageOfAlert(activeAlert)) : null;
         const backdropCal = (panelAllowed && model && model.backdropCal && model.backdropCal.active) ? model.backdropCal : null;
-        const gaugeCalGrid = Boolean(panelAllowed && !backdropCal && s.gaugeCalGrid === true);
         const rightWidgetPage = !panelAllowed ? 'off'
             : (backdropCal ? 'backdrop_cal'
-                : (gaugeCalGrid ? 'cal_grid'
-                    : (activeAlertPage || resolveRightWidgetPage(s, media, isCharging, this._bcBase, alertPages))));
+                : (activeAlertPage || resolveRightWidgetPage(s, media, isCharging, this._bcBase, alertPages)));
 
         // Auto-fading iOS-style widget page indicator dots triggered on BC switch (or new temporary alert pin)
         const enabledWidgetPages = buildRightWidgetCycle(s, isCharging, alertPages);
@@ -1439,16 +1437,16 @@ class OverlayRenderer {
             this._lastBcStepSeen = curBcStep;
         } else if (curBcStep !== this._lastBcStepSeen) {
             this._lastBcStepSeen = curBcStep;
-            if (panelAllowed && !gaugeCalGrid && dotCycle.length > 1) {
+            if (panelAllowed && dotCycle.length > 1) {
                 this._pageDotsStartMs = now;
             }
         }
-        if (alertJustTriggered && panelAllowed && !gaugeCalGrid && dotCycle.length > 1) {
+        if (alertJustTriggered && panelAllowed && dotCycle.length > 1) {
             this._pageDotsStartMs = now;
         }
         let pageDotsAlpha = 0;
         let pageDotsIdx = -1;
-        if (panelAllowed && !gaugeCalGrid && dotCycle.length > 1 && this._pageDotsStartMs > 0) {
+        if (panelAllowed && dotCycle.length > 1 && this._pageDotsStartMs > 0) {
             const dotAge = now - this._pageDotsStartMs;
             if (dotAge >= 0 && dotAge < PAGE_DOTS_HOLD_MS) {
                 pageDotsAlpha = 1;
@@ -1573,9 +1571,17 @@ class OverlayRenderer {
         const bsGearStr = gearDisplay === 'below_speed' ? dGearText : '';
         const showBelowSpeed = showBsLine1 || showBsLine2 || Boolean(bsGearStr);
 
+        const rawGearX = (s.gearDigitX !== undefined && s.gearDigitX !== null && s.gearDigitX !== '')
+            ? Number(s.gearDigitX)
+            : GEAR_D_BASE.x;
+        const gearBaseX = isFinite(rawGearX) ? clamp(Math.round(rawGearX), 1425, 1466) : GEAR_D_BASE.x;
+        const minGearX = gearBaseX < GEAR_D_BASE.x ? 1425 : GEAR_D_BASE.x;
+        const maxGearX = gearBaseX > GEAR_D_BASE.x ? 1466 : 1464;
+        const gearDigitX = clamp(gearBaseX + cx, minGearX, maxGearX);
+
         this.lastSummary = {
             hero, heroCol, heroUnitCol, subText, subCol, subBolt, inNormalD, dGearText,
-            gearDisplay, mClusterSafe,
+            gearDisplay, gearDigitX, mClusterSafe,
             isParked, isCharging, showBrakeRail, brakeHold,
             belowSpeedLine1, belowSpeedLine2, showBelowSpeed,
             iceChargeActive, iceChargeKw, iceChargeLit,
@@ -1620,11 +1626,11 @@ class OverlayRenderer {
                 this._setVisible('below_speed', false, now);
             }
 
-            // 1b. Zone 2: Shift Position Strictly Clear of KOMBI4 GEAR_WIN (1461..1487, 650..706; NEVER <= 1460)
+            // 1b. Zone 2: Shift Position Next to D (default 1461 clear of GEAR_WIN; 1px adjustable via gearDigitX)
             const showGearDigit = gearDisplay === 'next_to_d' && inNormalD;
             if (showGearDigit) {
                 const gdRect = {
-                    x: clamp(GEAR_D_BASE.x + cx, 1461, 1464),
+                    x: gearDigitX,
                     y: clamp(GEAR_D_BASE.y + cy, 648, 654),
                     w: GEAR_D_BASE.w,
                     h: GEAR_D_BASE.h,
@@ -1796,14 +1802,6 @@ class OverlayRenderer {
                     ].join('|');
                     if (this._layerNeedsPaint(lRw, rwKey) || rwKey !== this.lastRightWidgetKey) {
                         this._paintRightBackdropCal(lRw.cv, backdropCal, rwRect.x, rwRect.y, media);
-                        this.lastRightWidgetKey = rwKey;
-                        lRw.paintKey = rwKey;
-                        rwPainted = true;
-                    }
-                } else if (rightWidgetPage === 'cal_grid') {
-                    const rwKey = 'G|' + lang + '|' + rwRect.x + ',' + rwRect.y + '|' + wg.rev;
-                    if (this._layerNeedsPaint(lRw, rwKey) || rwKey !== this.lastRightWidgetKey) {
-                        this._paintRightGaugeGrid(lRw.cv, rwRect.x, rwRect.y);
                         this.lastRightWidgetKey = rwKey;
                         lRw.paintKey = rwKey;
                         rwPainted = true;
