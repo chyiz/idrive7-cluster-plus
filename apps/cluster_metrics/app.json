@@ -1055,40 +1055,40 @@
       "reset": 2,
       "options": [
         [
-          "own_nav_minimap",
-          "Draw HUD nav + yield for intersection mini-map"
+          "own_nav_keep",
+          "Always use Cluster+ HUD"
         ],
         [
-          "own_nav_keep",
-          "Always draw HUD nav + metrics (never yield)"
+          "own_nav_minimap",
+          "Hide Cluster+ HUD for intersection mini-map"
         ],
         [
           "yield_lanes",
-          "Draw HUD nav + yield during lane / mini-map"
+          "Hide Cluster+ HUD for lane guidance"
         ],
         [
           "yield_route",
-          "Hide HUD metrics during entire active route"
+          "Hide Cluster+ HUD for all active routes"
         ]
       ]
     },
     {
       "key": "hudNavAlerts",
-      "label": "HUD road & hazard alerts",
+      "label": "Road & hazard alerts",
       "type": "choice",
       "default": "show_and_yield",
       "options": [
         [
           "show_and_yield",
-          "Show road alerts & yield for BMW warnings"
+          "Show on Cluster+ HUD; hide for BMW alerts"
         ],
         [
           "yield_only",
-          "Yield HUD to BMW for all road alerts"
+          "Hide Cluster+ HUD for all road alerts"
         ],
         [
           "off",
-          "Off (collision warnings still yield)"
+          "Always keep Cluster+ HUD"
         ]
       ]
     },

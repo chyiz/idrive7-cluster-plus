@@ -929,13 +929,13 @@ function inBox(x, y, box) {
             hu.ui.comp('SET_HUDMODE').emit('action', { row: 0 }); // 'on'
             await wait(15);
             assert.strictEqual(hu.settings.get('hudMode'), 'on');
-            hu.ui.comp('SET_HUDNAVMODE').emit('action', { row: 1 }); // 'own_nav_keep'
+            hu.ui.comp('SET_HUDNAVMODE').emit('action', { row: 0 }); // 'own_nav_keep'
             await wait(15);
             assert.strictEqual(hu.settings.get('hudNavMode'), 'own_nav_keep');
             hu.ui.comp('SET_HUDNAVMODE').emit('action', { row: 2 }); // 'yield_lanes'
             await wait(15);
             assert.strictEqual(hu.settings.get('hudNavMode'), 'yield_lanes');
-            hu.ui.comp('SET_HUDNAVMODE').emit('action', { row: 0 }); // 'own_nav_minimap'
+            hu.ui.comp('SET_HUDNAVMODE').emit('action', { row: 1 }); // 'own_nav_minimap'
             await wait(15);
             assert.strictEqual(hu.settings.get('hudNavMode'), 'own_nav_minimap');
             hu.ui.comp('SET_HUDLINE3').emit('action', { row: 1 }); // 'soc'
@@ -7999,6 +7999,40 @@ function inBox(x, y, box) {
             await tap(cid.w - 300, 88 + 74 + 35); // 2nd option ('efficiency')
             assert.strictEqual(settings.get('hudLine1'), 'efficiency', 'Tapping drawer option must persist setting');
             assert.strictEqual(cid.picker, null, 'Picking option must dismiss drawer');
+
+            // Verify iDrive rotary CCU enters detail views focused on right-side content (NOT left nav rail!)
+            cid.goHome();
+            cid.ccuActive = true;
+            cid.openView('hud');
+            await wait(20);
+            const hudFoc = cid._focusableHits();
+            assert(cid.focusIdx >= 0 && cid.focusIdx < hudFoc.length, 'CCU openView must auto-focus a control');
+            assert.strictEqual(hudFoc[cid.focusIdx].rail, false, 'CCU entry into detail view must focus right-side content, not left rail');
+            // Tilt East from left rail jumps focus straight onto right-side content
+            cid.focusIdx = 0; // ‹ Home on left rail
+            sendCcu(99, 0, 0); await wait(10);
+            sendCcu(99, 0, 4); await wait(20);
+            sendCcu(99, 0, 0); await wait(10);
+            assert.strictEqual(hudFoc[cid.focusIdx].rail, false, 'CCU tilt East from left rail must jump focus to right-side content');
+
+            // Verify HUD during navigation picker drawer includes explanation banner + exact 4 options & focuses active choice
+            cid.openPicker('hudNavMode', 'HUD during navigation', "Cluster+ HUD cannot appear alongside BMW's stock navigation display, and intersection mini-maps cannot be rebuilt on Cluster+ HUD.");
+            await wait(20);
+            assert(cid.picker && cid.picker.desc && cid.picker.desc.indexOf('mini-map') >= 0, 'hudNavMode picker must include explanation banner');
+            assert.strictEqual(cid.picker.opts.length, 4, 'hudNavMode must present 4 concise options');
+            assert.strictEqual(cid.picker.opts[0][0], 'own_nav_keep');
+            assert.strictEqual(cid.picker.opts[1][0], 'own_nav_minimap');
+            assert.strictEqual(cid.picker.opts[2][0], 'yield_lanes');
+            assert.strictEqual(cid.picker.opts[3][0], 'yield_route');
+            const pkFoc = cid._focusableHits();
+            assert.strictEqual(pkFoc[cid.focusIdx].selected, true, 'CCU focus in picker drawer must start on the currently selected option');
+            cid.closeOverlay();
+
+            // Verify visual HUD Lead-Car Headway preview cards select Compact on tap
+            const hwHits = cid.hits.filter((h) => !h.rail && h.w >= 190 && h.w <= 240 && h.h === 178);
+            assert.strictEqual(hwHits.length, 3, 'HUD screen must render 3 visual Lead-car headway preview cards');
+            hwHits[1].action();
+            assert.strictEqual(settings.get('hudHeadway'), 'compact', 'Tapping middle headway preview card must select compact');
 
             // Verify Diagnostics lifecycle hook
             cid.openView('diag');

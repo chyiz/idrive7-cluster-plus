@@ -557,10 +557,10 @@ class CidUi {
         this.requestRedraw();
     }
 
-    openPicker(key, title) {
+    openPicker(key, title, desc) {
         const lang = this.getLang();
         const opts = this._settingChoices(key, lang);
-        this.picker = { key, title, opts };
+        this.picker = { key, title, opts, desc: desc || '' };
         this.creditsOpen = false;
         this.drawerScroll = 0;
         this.focusIdx = -1;
@@ -749,8 +749,11 @@ class CidUi {
                 if (diff !== 0 && focusables.length > 0) {
                     this.ccuActive = true;
                     const step = diff > 0 ? 1 : -1;
-                    if (this.focusIdx < 0) this.focusIdx = diff > 0 ? 0 : focusables.length - 1;
-                    else this.focusIdx = (this.focusIdx + step + focusables.length) % focusables.length;
+                    if (this.focusIdx < 0) {
+                        this.focusIdx = this._defaultFocusIndex(focusables);
+                    } else {
+                        this.focusIdx = (this.focusIdx + step + focusables.length) % focusables.length;
+                    }
                     this._ensureFocusedVisible(focusables[this.focusIdx]);
                     changed = true;
                 }
@@ -766,7 +769,7 @@ class CidUi {
                 if (target && typeof target.action === 'function') target.action();
                 changed = false; // action already triggers redraw
             } else if (focusables.length > 0) {
-                this.focusIdx = 0;
+                this.focusIdx = this._defaultFocusIndex(focusables);
                 changed = true;
             }
         }
@@ -789,8 +792,17 @@ class CidUi {
                 }
             } else if ((tilt === 4 || tilt === 5) && this.focusIdx >= 0 && this.focusIdx < focusables.length) {
                 const target = focusables[this.focusIdx];
-                if (target && typeof target.action === 'function') target.action();
-                changed = false;
+                if (target && target.rail && this.view !== null && !this.picker && !this.creditsOpen) {
+                    const contentIdx = this._firstContentFocusIndex(focusables);
+                    if (contentIdx >= 0) {
+                        this.focusIdx = contentIdx;
+                        this._ensureFocusedVisible(focusables[this.focusIdx]);
+                        changed = true;
+                    }
+                } else if (target && typeof target.action === 'function') {
+                    target.action();
+                    changed = false;
+                }
             }
         }
         st.tilt = tilt;
@@ -798,6 +810,30 @@ class CidUi {
         const prevTx = this._lastTxMs;
         if (changed) this.requestRedraw();
         if (this._lastTxMs === prevTx) this._ackInput();
+    }
+
+    _firstContentFocusIndex(focusables) {
+        for (let i = 0; i < focusables.length; i++) {
+            if (!focusables[i].rail) return i;
+        }
+        return -1;
+    }
+
+    _defaultFocusIndex(focusables) {
+        if (!focusables || !focusables.length) return -1;
+        if (this.picker) {
+            // Focus the currently selected choice row (skipping Close button when choices exist)
+            for (let i = 0; i < focusables.length; i++) {
+                if (focusables[i].selected) return i;
+            }
+            return focusables.length > 1 ? 1 : 0;
+        }
+        if (this.creditsOpen) return 0;
+        if (this.view !== null) {
+            const ci = this._firstContentFocusIndex(focusables);
+            if (ci >= 0) return ci;
+        }
+        return 0;
     }
 
     _focusableHits() {
@@ -838,6 +874,8 @@ class CidUi {
             action,
             focusable: opts.focusable !== false,
             overlay: Boolean(opts.overlay),
+            rail: Boolean(opts.rail),
+            selected: Boolean(opts.selected),
             clip: opts.clip || null,
             slider: opts.slider || null,
         });
@@ -1114,9 +1152,12 @@ class CidUi {
             this._renderCreditsDrawer(c, lang, accent);
         }
 
-        // iDrive rotary focus ring (drawn on top of focused hit)
+        // iDrive rotary focus ring (drawn on top of focused hit; auto-focuses right-side content on CCU view entry!)
         if (this.ccuActive) {
             const focusables = this._focusableHits();
+            if (focusables.length > 0 && (this.focusIdx < 0 || this.focusIdx >= focusables.length)) {
+                this.focusIdx = this._defaultFocusIndex(focusables);
+            }
             if (this.focusIdx >= 0 && this.focusIdx < focusables.length) {
                 const fh = focusables[this.focusIdx];
                 if (fh.clip) c.setClip(fh.clip.x, fh.clip.y, fh.clip.w, fh.clip.h);
@@ -1322,7 +1363,7 @@ class CidUi {
         this._drawChevronLeft(c, 30, 35, COL.textSec);
         c.textClipped(tr(lang, 'cid.nav.home', 'Home'), 52, 43, 24, COL.textSec, RAIL_W - 70, { font: 'label' });
         c.fillRect(0, homeH - 1, RAIL_W - 1, 1, COL.hairline);
-        this._addHit(0, 0, RAIL_W - 1, homeH, () => this.goHome());
+        this._addHit(0, 0, RAIL_W - 1, homeH, () => this.goHome(), { rail: true });
 
         const alertCount = [
             s.alertTires !== false, s.alertThermals !== false,
@@ -1376,7 +1417,7 @@ class CidUi {
             c.textClipped(it.label, 68, iy + Math.round(itemH * 0.46), 26, act ? '#ffffff' : [255, 255, 255, 210], RAIL_W - 84, { font: act ? 'bold' : 'label' });
             c.textClipped(it.sub, 68, iy + Math.round(itemH * 0.76), 19, COL.textMute, RAIL_W - 84, { font: 'label' });
             c.fillRect(0, iy + itemH - 1, RAIL_W - 1, 1, COL.hairline);
-            this._addHit(0, iy, RAIL_W - 1, itemH, () => this.openView(it.id));
+            this._addHit(0, iy, RAIL_W - 1, itemH, () => this.openView(it.id), { rail: true });
         }
 
         // Right detail workspace
@@ -1838,36 +1879,135 @@ class CidUi {
         const colW = Math.floor((w - colGap) / 2);
         const col2X = x + colW + colGap;
 
+        const units = (model && model.units) || { system: 'us', tempUnit: 'F' };
         let y1 = bodyY - this.detailScroll;
-        y1 = this._drawSectionHeader(c, x, y1, colW, trRhmi(lang, 'Navigation & Assistance'), null, null, clip);
+        y1 = this._drawSectionHeader(c, x, y1, colW, tr(lang, 'cid.hdr.navAlerts', 'Navigation & Alerts'), null, null, clip);
         y1 = this._drawPickerRow(c, x, y1, colW, trRhmi(lang, 'HUD during navigation'),
             this._settingOptionLabel('hudNavMode', s.hudNavMode || 'own_nav_minimap', lang),
-            () => this.openPicker('hudNavMode', trRhmi(lang, 'HUD during navigation')), clip);
-        y1 = this._drawPickerRow(c, x, y1, colW, trRhmi(lang, 'HUD road & hazard alerts'),
+            () => this.openPicker(
+                'hudNavMode',
+                trRhmi(lang, 'HUD during navigation'),
+                tr(lang, 'cid.desc.hudNavMode', "Cluster+ HUD cannot appear alongside BMW's stock navigation display, and intersection mini-maps cannot be rebuilt on Cluster+ HUD.")
+            ), clip);
+        y1 = this._drawPickerRow(c, x, y1, colW, trRhmi(lang, 'Road & hazard alerts'),
             this._settingOptionLabel('hudNavAlerts', s.hudNavAlerts || 'show_and_yield', lang),
-            () => this.openPicker('hudNavAlerts', trRhmi(lang, 'HUD road & hazard alerts')), clip);
-        y1 = this._drawSegmentRow(c, x, y1, colW, trRhmi(lang, 'Lead-car headway (HUD)'), 'hudHeadway', [
-            ['full', tr(lang, 'cid.mode.full', 'Full')],
-            ['compact', tr(lang, 'cid.short.compact', 'Compact')],
-            ['off', trRhmi(lang, 'Off')],
-        ], accent, clip);
+            () => this.openPicker(
+                'hudNavAlerts',
+                trRhmi(lang, 'Road & hazard alerts'),
+                tr(lang, 'cid.desc.hudNavAlerts', 'Active collision and driver takeover warnings always switch to BMW HUD. Choose how road and hazard alerts are handled.')
+            ), clip);
+        y1 = this._drawSectionHeader(c, x, y1 + 10, colW, trRhmi(lang, 'Lead-car headway'), null, null, clip);
+        y1 = this._drawHeadwayPreviewCards(c, x, y1 + 10, colW, s.hudHeadway || 'full', units, lang, accent, clip);
 
         let y2 = bodyY - this.detailScroll;
         y2 = this._drawSectionHeader(c, col2X, y2, colW, trRhmi(lang, 'HUD Metric Lines'), null, null, clip);
-        y2 = this._drawPickerRow(c, col2X, y2, colW, trRhmi(lang, 'HUD Line 1 (top)'),
+        y2 = this._drawPickerRow(c, col2X, y2, colW, tr(lang, 'cid.hud.line1', 'Line 1 (top)'),
             this._settingOptionLabel('hudLine1', s.hudLine1 || 'efficiency_gear', lang),
             () => this.openPicker('hudLine1', trRhmi(lang, 'HUD Line 1 (top)')), clip);
-        y2 = this._drawPickerRow(c, col2X, y2, colW, trRhmi(lang, 'HUD Line 2 (middle)'),
+        y2 = this._drawPickerRow(c, col2X, y2, colW, tr(lang, 'cid.hud.line2', 'Line 2 (middle)'),
             this._settingOptionLabel('hudLine2', s.hudLine2 || 'power', lang),
             () => this.openPicker('hudLine2', trRhmi(lang, 'HUD Line 2 (middle)')), clip);
-        y2 = this._drawPickerRow(c, col2X, y2, colW, trRhmi(lang, 'HUD Line 3 (bottom)'),
+        y2 = this._drawPickerRow(c, col2X, y2, colW, tr(lang, 'cid.hud.line3', 'Line 3 (bottom)'),
             this._settingOptionLabel('hudLine3', s.hudLine3 || 'brake', lang),
             () => this.openPicker('hudLine3', trRhmi(lang, 'HUD Line 3 (bottom)')), clip);
         y2 = this._drawSectionHeader(c, col2X, y2 + 8, colW, trRhmi(lang, 'Position'), null, null, clip);
-        y2 = this._drawSliderRow(c, col2X, y2, colW, trRhmi(lang, 'HUD horizontal offset'), 'hudNudgeX', -40, 40, 10, fmtSignedPx(s.hudNudgeX), accent, clip);
-        y2 = this._drawSliderRow(c, col2X, y2, colW, trRhmi(lang, 'HUD vertical offset'), 'hudNudgeY', -40, 40, 10, fmtSignedPx(s.hudNudgeY), accent, clip);
+        y2 = this._drawSliderRow(c, col2X, y2, colW, tr(lang, 'cid.hud.offsetX', 'Horizontal offset'), 'hudNudgeX', -40, 40, 10, fmtSignedPx(s.hudNudgeX), accent, clip);
+        y2 = this._drawSliderRow(c, col2X, y2, colW, tr(lang, 'cid.hud.offsetY', 'Vertical offset'), 'hudNudgeY', -40, 40, 10, fmtSignedPx(s.hudNudgeY), accent, clip);
 
         this._endDetailScroll(c, clip, Math.max(y1, y2) + this.detailScroll - bodyY + 12);
+    }
+
+    _drawHeadwayPreviewCards(c, x, y, w, activeVal, units, lang, accent, clip) {
+        const isMetric = Boolean(units && units.system === 'metric');
+        const distTxt = isMetric ? '50 m' : '164 ft';
+        const deltaTxt = isMetric ? '-6 km/h' : '-4 mph';
+        const cards = [
+            { val: 'full', label: tr(lang, 'cid.mode.full', 'Full') },
+            { val: 'compact', label: tr(lang, 'cid.short.compact', 'Compact') },
+            { val: 'off', label: trRhmi(lang, 'Off') },
+        ];
+        const gap = 14;
+        const cardW = Math.floor((w - gap * 2) / 3);
+        const cardH = 178;
+        const prevH = 122;
+
+        for (let i = 0; i < cards.length; i++) {
+            const item = cards[i];
+            const sel = activeVal === item.val;
+            const cx0 = x + i * (cardW + gap);
+
+            // Card frame
+            c.fillGradV(cx0, y, cardW, cardH, sel ? COL.panelHoverTop : COL.panelTop, sel ? COL.panelHoverBot : COL.panelBot);
+            c.strokeRect(cx0, y, cardW, cardH, sel ? 2 : 1, sel ? accent.hex : COL.border);
+            c.fillRect(cx0, y, cardW, 3, sel ? accent.hex : [255, 255, 255, 22]);
+
+            // Dark HUD windshield preview area
+            const px = cx0 + 8, py = y + 10, pw = cardW - 16, ph = prevH - 12;
+            c.fillRect(px, py, pw, ph, '#06090f');
+            c.strokeRect(px, py, pw, ph, 1, [255, 255, 255, 22]);
+
+            // Subtle horizon + muted BMW green ACC car silhouette below (context cue)
+            const accY = py + ph - 22;
+            c.fillRect(px + 12, accY - 7, pw - 24, 1, [255, 255, 255, 16]);
+            const accCx = px + Math.round(pw / 2);
+            const accCol = [52, 211, 153, item.val === 'off' ? 110 : 88];
+            c.fillRect(accCx - 16, accY + 2, 32, 8, accCol);
+            c.polyline([[accCx - 12, accY + 2], [accCx - 8, accY - 4], [accCx + 8, accY - 4], [accCx + 12, accY + 2]], 2, accCol);
+            c.fillRect(accCx - 14, accY + 10, 5, 3, accCol);
+            c.fillRect(accCx + 9, accY + 10, 5, 3, accCol);
+
+            if (item.val === 'off') {
+                c.text(tr(lang, 'cid.hud.noBadge', 'No badge'), accCx, py + 44, 18, COL.textDim, { font: 'label', align: 'center' });
+            } else {
+                // Vector miniature of the real HUD headway badge (rear car + perspective bars + 1.8s + dist [+ closing speed])
+                const cyan = '#38c7ff';
+                const softBlue = '#9ec5eb';
+                const amber = '#ffb347';
+                const timeW = c.textWidth('1.8s', 28, { font: 'bold' });
+                const iconW = 25;
+                const row1Tot = iconW + 10 + timeW;
+                const icX = px + Math.round((pw - row1Tot) / 2);
+                const icY = py + 16;
+                // Rear-car silhouette (scaled 1.35x from real HUD)
+                c.polyline([[icX + 5, icY + 2], [icX + 20, icY + 2], [icX + 24, icY + 10], [icX + 1, icY + 10], [icX + 5, icY + 2]], 2, cyan);
+                c.fillRect(icX + 1, icY + 10, 23, 6, cyan);
+                c.fillRect(icX + 2, icY + 16, 4, 3, cyan);
+                c.fillRect(icX + 19, icY + 16, 4, 3, cyan);
+                // 2 tapered perspective headway range bars
+                c.fillRect(icX + 4, icY + 21, 17, 2, cyan);
+                c.fillRect(icX + 1, icY + 26, 23, 2, cyan);
+
+                // Row 1: headway timer '1.8s'
+                c.text('1.8s', icX + iconW + 10, icY + 25, 28, cyan, { font: 'bold' });
+
+                // Row 2: distance (+ amber closing speed in Full mode)
+                if (item.val === 'full') {
+                    const row2Y = py + 70;
+                    const dW = c.textWidth(distTxt, 17, { font: 'bold' });
+                    const dlW = c.textWidth(deltaTxt, 17, { font: 'bold' });
+                    const tot = dW + 10 + dlW;
+                    const sx = px + Math.round((pw - tot) / 2);
+                    c.text(distTxt, sx, row2Y, 17, softBlue, { font: 'bold' });
+                    c.text(deltaTxt, sx + dW + 10, row2Y, 17, amber, { font: 'bold' });
+                } else {
+                    c.text(distTxt, accCx, py + 70, 17, softBlue, { font: 'bold', align: 'center' });
+                }
+            }
+
+            // Bottom label strip with radio dot
+            const footY = y + prevH;
+            const footH = cardH - prevH;
+            c.fillRect(cx0 + 1, footY, cardW - 2, 1, COL.hairline);
+            const lblW = Math.min(cardW - 56, c.textWidth(item.label, 22, { font: sel ? 'bold' : 'label' }));
+            const grpW = 24 + 12 + lblW;
+            const gx0 = cx0 + Math.round((cardW - grpW) / 2);
+            this._drawRadio(c, gx0 + 12, footY + Math.round(footH / 2), sel, accent);
+            c.textClipped(item.label, gx0 + 34, footY + Math.round(footH / 2) + 8, 22, sel ? '#ffffff' : COL.textSec, cardW - 54, { font: sel ? 'bold' : 'label' });
+
+            this._addHit(cx0, y, cardW, cardH, () => this._setSetting('hudHeadway', item.val), { clip });
+        }
+
+        return y + cardH + 6;
     }
 
     // ---- ALERTS DETAIL ----
@@ -2184,8 +2324,25 @@ class CidUi {
         c.textClipped(tr(lang, 'cid.act.close', 'Close'), closeX + closeW / 2, 52, 21, COL.textPri, closeW - 14, { font: 'label', align: 'center' });
         this._addHit(closeX, 22, closeW, 46, () => this.closeOverlay(), { overlay: true });
 
+        // Optional explanation banner above the choice list
+        let listY = 92;
+        if (pk.desc) {
+            const dLines = c.wrapText(pk.desc, 20, DRAWER_W - 84, { font: 'label' }, 4);
+            const boxX = dx + 26;
+            const boxY = 106;
+            const boxW = DRAWER_W - 52;
+            const boxH = dLines.length * 28 + 26;
+            c.fillRect(boxX, boxY, boxW, boxH, [255, 255, 255, 11]);
+            c.strokeRect(boxX, boxY, boxW, boxH, 1, [255, 255, 255, 34]);
+            c.fillRect(boxX, boxY, 3, boxH, accent.hex);
+            for (let li = 0; li < dLines.length; li++) {
+                c.text(dLines[li], boxX + 18, boxY + 31 + li * 28, 20, COL.textSec, { font: 'label' });
+            }
+            listY = boxY + boxH + 14;
+            c.fillRect(dx + 1, listY - 1, DRAWER_W - 1, 1, COL.hairlineStrong);
+        }
+
         // Scrollable option rows
-        const listY = 92;
         const listH = this.h - listY;
         const clip = { x: dx + 1, y: listY, w: DRAWER_W - 1, h: listH };
         c.setClip(clip.x, clip.y, clip.w, clip.h);
@@ -2207,7 +2364,7 @@ class CidUi {
             this._addHit(dx + 1, y, DRAWER_W - 1, rowH, () => {
                 this._setSetting(pk.key, val);
                 this.closeOverlay();
-            }, { clip, overlay: true });
+            }, { clip, overlay: true, selected: sel });
             y += rowH;
         }
         c.clearClip();
