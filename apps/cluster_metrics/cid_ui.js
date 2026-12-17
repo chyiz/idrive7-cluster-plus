@@ -1023,6 +1023,7 @@ class CidUi {
     }
 
     _findSliderHit(x, y) {
+        if (this.picker || this.creditsOpen || this.confirmModal || this.diagModal) return null;
         for (let i = this.hits.length - 1; i >= 0; i--) {
             const h = this.hits[i];
             if (!h.slider) continue;
@@ -1044,8 +1045,10 @@ class CidUi {
     }
 
     _activateAt(x, y) {
+        const overlay = Boolean(this.picker || this.creditsOpen || this.confirmModal || this.diagModal);
         for (let i = this.hits.length - 1; i >= 0; i--) {
             const h = this.hits[i];
+            if (overlay && !h.overlay) continue;
             if (h.clip && !pointInRect(x, y, h.clip)) continue;
             if (pointInRect(x, y, h)) {
                 if (typeof h.action === 'function') h.action();
