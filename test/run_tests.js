@@ -9255,6 +9255,72 @@ function inBox(x, y, box) {
         fs.rmSync(tmpDir, { recursive: true, force: true });
     });
 
+    /* 77. CID UI: identical-frame skip + ackInput at slider bounds prevents mgu-render deaf watchdog */
+    await test('77. CID UI skips identical GPU frames and acks no-op boundary inputs via CLAIM', () => {
+        const { CidUi } = require(path.join(APP_DIR, 'cid_ui'));
+        const appSpec = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'app.json'), 'utf8'));
+        const vals = {};
+        appSpec.settings.forEach((x) => { vals[x.key] = x.default; });
+        vals.hudNudgeX = 40; // already at max (+40)
+        const settings = {
+            values: vals,
+            get: (k) => vals[k],
+            set: (k, v) => { vals[k] = v; },
+            item: (k) => appSpec.settings.find((x) => x.key === k),
+        };
+        let framesSent = 0;
+        let acksSent = 0;
+        const fakeGpu = {
+            ready: true,
+            native: true,
+            visible: true,
+            waiting: false,
+            info: { modes: ['embed'], touch: true, controller: true, embedBox: { x: 108, y: 82, w: 1796, h: 632 } },
+            on() {},
+            connect() {},
+            close() {},
+            mode() {},
+            place() {},
+            fps() {},
+            claim() {},
+            show() {},
+            grab() {},
+            alive() {},
+            atlas() {},
+            frameWords() { framesSent++; },
+            ackInput() { acksSent++; },
+        };
+        const cid = new CidUi({
+            settings,
+            spec: appSpec,
+            gpu: fakeGpu,
+            getLang: () => 'en',
+            getModel: () => ({ telemetry: { driveMode: 'comfort' }, units: unitsMod.US_PRESET, profile: { vehicleType: 'phev', alerts: [] } }),
+        });
+        cid._gpuReady = true;
+        cid.mode = 'embed';
+        cid.shown = true;
+        cid.openView('hud');
+        const initialFrames = framesSent;
+        assert.strictEqual(initialFrames, 1, 'Initial openView should emit 1 GPU frame');
+
+        // Enter slider edit mode on hudNudgeX (already at max +40) and rotate +1 four times
+        const focusables = cid._focusableHits();
+        const hudXIdx = focusables.findIndex((h) => h.sliderRow && h.sliderRow.key === 'hudNudgeX');
+        cid.ccuActive = true;
+        cid.focusIdx = hudXIdx;
+        cid.handleCcu({ knob: 10, press: 0, tilt: 0 });
+        cid.handleCcu({ knob: 10, press: 1, tilt: 0 });
+        cid.handleCcu({ knob: 10, press: 0, tilt: 0 });
+        const beforeBoundaryFrames = framesSent;
+        const beforeBoundaryAcks = acksSent;
+        for (let k = 1; k <= 4; k++) {
+            cid.handleCcu({ knob: 10 + k, press: 0, tilt: 0 });
+        }
+        assert.strictEqual(framesSent, beforeBoundaryFrames, 'No-op boundary turns must not send duplicate identical M_FRAMEs');
+        assert.strictEqual(acksSent, beforeBoundaryAcks + 4, 'Every no-op boundary turn must call ackInput() to reset mgu-render deaf watchdog');
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {

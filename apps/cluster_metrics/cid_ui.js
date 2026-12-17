@@ -210,6 +210,9 @@ class CidUi {
         this._aliveTimer = null;
         this._refreshTimer = null;
         this._lastTxMs = 0;
+        this._frameSeq = 0;
+        this._lastFrameHash = 0;
+        this._lastFrameLen = -1;
         this._lastLiveRedrawMs = 0;
         this._started = false;
         this._lastDriveMode = 'comfort';
@@ -295,6 +298,8 @@ class CidUi {
             }
 
             this._atlasCache.reset();
+            this._lastFrameHash = 0;
+            this._lastFrameLen = -1;
             gpu.mode(mode);
             gpu.place({ x: placeBox.x, y: placeBox.y, w: placeBox.w, h: placeBox.h, scale, ox: 0, oy: 0 });
             if (typeof gpu.fps === 'function') gpu.fps(60);
@@ -461,6 +466,8 @@ class CidUi {
         this.focusIdx = -1;
         this.editingSlider = null;
         this._stopTimers();
+        this._lastFrameHash = 0;
+        this._lastFrameLen = -1;
         if (this._rec) this._rec.release();
         if (this.clusterSub === 'cal') {
             this.clusterSub = 'style';
@@ -524,12 +531,25 @@ class CidUi {
         rec.reset();
         this.renderToSurface(rec);
         const out = rec.finish();
+        const words = out.words;
+        let h = 2166136261 >>> 0;
+        for (let i = 0; i < words.length; i++) {
+            h = Math.imul((h ^ words[i]) >>> 0, 16777619) >>> 0;
+        }
+        if (!out.newAtlas && words.length === this._lastFrameLen && h === this._lastFrameHash) {
+            // Identical GPU frame (e.g., slider already at min/max): skip sending a duplicate M_FRAME so
+            // _ackInput() sends M_CLAIM and resets mgu-render's 4-input identical-frame deaf watchdog.
+            return out;
+        }
+        this._lastFrameLen = words.length;
+        this._lastFrameHash = h;
         if (out.newAtlas && typeof this.gpu.atlas === 'function') {
             this.gpu.atlas(out.newAtlas.id, out.newAtlas.w, out.newAtlas.h, out.newAtlas.alpha);
         }
         if (typeof this.gpu.frameWords === 'function') {
-            this.gpu.frameWords(out.words);
+            this.gpu.frameWords(words);
         }
+        this._frameSeq++;
         this._lastTxMs = Date.now();
         return out;
     }
@@ -746,10 +766,14 @@ class CidUi {
     }
 
     _setSetting(key, val) {
+        if (this.settings && typeof this.settings.get === 'function' && this.settings.get(key) === val) {
+            return false;
+        }
         if (this.settings && typeof this.settings.set === 'function') {
             this.settings.set(key, val, 'user');
         }
         this.requestRedraw();
+        return true;
     }
 
     _toggleSetting(key) {
@@ -843,13 +867,13 @@ class CidUi {
         if (phase === 'up') {
             const t = this._touch;
             this._touch = null;
-            const prevTx = this._lastTxMs;
+            const prevSeq = this._frameSeq;
             if (t && t.dragged) {
                 if (this._dirty) this.requestRedraw(true);
             } else if (t && !t.sliderHit && !t.dragged) {
                 this._activateAt(x, y);
             }
-            if (this._lastTxMs === prevTx) this._ackInput();
+            if (this._frameSeq === prevSeq) this._ackInput();
             return;
         }
         if (phase === 'cancel') {
@@ -986,9 +1010,9 @@ class CidUi {
         }
         st.tilt = tilt;
 
-        const prevTx = this._lastTxMs;
+        const prevSeq = this._frameSeq;
         if (changed) this.requestRedraw();
-        if (this._lastTxMs === prevTx) this._ackInput();
+        if (this._frameSeq === prevSeq) this._ackInput();
     }
 
     _firstContentFocusIndex(focusables) {
