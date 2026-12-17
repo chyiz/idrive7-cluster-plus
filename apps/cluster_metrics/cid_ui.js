@@ -1082,6 +1082,7 @@ class CidUi {
             clip: opts.clip || null,
             slider: opts.slider || null,
             sliderRow: opts.sliderRow || null,
+            segmentBar: Boolean(opts.segmentBar),
         });
     }
 
@@ -1180,6 +1181,15 @@ class CidUi {
         if (!n) return;
         const cellW = w / n;
         const fontSize = h >= 54 ? 24 : 21;
+        let curIdx = -1;
+        for (let i = 0; i < n; i++) {
+            if (opts[i][0] === curVal) curIdx = i;
+        }
+        // Single CCU focus stop wrapping the whole toggle/segmented control:
+        //   - 1 rotary click advances past the entire toggle (no multi-click On/Off slog)
+        //   - Pressing CCU toggles 2-option switches or cycles multi-option controls to the next option
+        const nextVal = opts[(curIdx >= 0 ? (curIdx + 1) : 0) % n][0];
+        this._addHit(x, y, w, h, () => onPick(nextVal), { clip, focusable: true, segmentBar: true });
         for (let i = 0; i < n; i++) {
             const cx0 = Math.round(x + i * cellW);
             const cx1 = Math.round(x + (i + 1) * cellW);
@@ -1204,7 +1214,8 @@ class CidUi {
                 cw - 14,
                 { font: sel ? 'bold' : 'label', align: 'center' }
             );
-            this._addHit(cx0, y, cw, h, () => onPick(val), { clip });
+            // Touch-only direct segment hit (listed after whole-bar hit so touch taps the exact option)
+            this._addHit(cx0, y, cw, h, () => onPick(val), { clip, focusable: false });
         }
     }
 

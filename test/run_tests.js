@@ -8953,17 +8953,38 @@ function inBox(x, y, box) {
             }),
         });
 
-        // 1. Overview (Home Hub) CCU focus order: skip top card containers; focus switch + bottom settings link per card + 2 bottom cards
+        // 1. Overview (Home Hub) CCU focus order: skip top card containers; focus ONE whole toggle + bottom settings link per card + 2 bottom cards
         cid.goHome();
         cid.renderToSurface(cid._rec);
         const fHits = cid._focusableHits();
-        // Card 1: 3 switch segments + 1 footer = 4; Card 2: 2 + 1 = 3; Card 3: 2 + 1 = 3; Bottom row: 2 => 12 total
-        assert.strictEqual(fHits.length, 12, 'Overview must have 12 CCU focus targets (switches + bottom links + 2 utility cards), got ' + fHits.length);
+        // Card 1: 1 whole toggle + 1 footer = 2; Card 2: 2; Card 3: 2; Bottom row: 2 => 8 total
+        assert.strictEqual(fHits.length, 8, 'Overview must have 8 CCU focus targets (whole toggle + bottom link per card + 2 utility cards), got ' + fHits.length);
         // None of the 3 top cards' full-height container (h > 250) may be focusable
         assert(!fHits.some((h) => h.h > 250), 'Top shelf card containers must NOT be focusable via iDrive CCU');
-        // Card 1 footer link is index 3 (right after Full / Map Only / Off), and clicking it opens 'cluster'
-        assert(fHits[3].h <= 70 && fHits[3].y >= 300, 'Index 3 must be Card 1 bottom settings link');
-        fHits[3].action();
+        // Pressing CCU on whole 3-option Cluster toggle (index 0) cycles panel_only -> map_only -> off -> panel_only
+        assert.strictEqual(fHits[0].segmentBar, true, 'Index 0 must be whole Cluster mode toggle');
+        fHits[0].action();
+        assert.strictEqual(vals.clusterSlotMode, 'map_only', 'Pressing whole Cluster toggle once must cycle Full -> Map Only');
+        cid.renderToSurface(cid._rec);
+        cid._focusableHits()[0].action();
+        assert.strictEqual(vals.clusterSlotMode, 'off', 'Pressing whole Cluster toggle again must cycle Map Only -> Off');
+        // Touching the first segment directly still picks Full immediately (touch hits remain per-cell!)
+        const segBar = cid._focusableHits()[0];
+        cid.handleTouch('down', segBar.x + 20, segBar.y + 20);
+        cid.handleTouch('up', segBar.x + 20, segBar.y + 20);
+        assert.strictEqual(vals.clusterSlotMode, 'panel_only', 'Direct touch tap on Full cell must still select Full directly');
+        // Pressing CCU on whole 2-option HUD toggle (index 2) toggles on -> off -> on in a single click
+        cid.renderToSurface(cid._rec);
+        const f2 = cid._focusableHits();
+        assert.strictEqual(f2[2].segmentBar, true, 'Index 2 must be whole HUD On/Off toggle');
+        f2[2].action();
+        assert.strictEqual(vals.hudMode, 'off', 'Pressing whole HUD toggle must switch On -> Off');
+        cid.renderToSurface(cid._rec);
+        cid._focusableHits()[2].action();
+        assert.strictEqual(vals.hudMode, 'on', 'Pressing whole HUD toggle again must switch Off -> On');
+        // Card 1 footer link is index 1 (right after whole Cluster toggle), and clicking it opens 'cluster'
+        assert(f2[1].h <= 80 && f2[1].y >= 300, 'Index 1 must be Card 1 bottom settings link');
+        f2[1].action();
         assert.strictEqual(cid.view, 'cluster', 'Activating Card 1 bottom settings link must open Cluster view');
         // Touching the top card header area still opens the view even though card container is non-focusable
         cid.goHome();
