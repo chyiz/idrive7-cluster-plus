@@ -54,6 +54,12 @@ const RENDERED_CONTENT_TYPES = [
     'SIGN_POST_INFO', 'SAPA', 'TUNNEL', 'SCREENSHOT', 'NOTIFY',
 ];
 const DISPLAY_TYPES = ['NONE', 'CID', 'IC', 'HUD'];
+const GUIDING_STEPS = ['GS0', 'GS1', 'GS2', 'GS31', 'GS32'];
+
+function isHighGuidingStep(m) {
+    if (!m || m.passive || straightOn(m)) return false;
+    return m.guidingStep === 'GS31' || m.guidingStep === 'GS32';
+}
 
 const isObj = (v) => Boolean(v && typeof v === 'object' && !Array.isArray(v));
 function mono() { const t = process.hrtime(); return t[0] * 1000 + t[1] / 1e6; }
@@ -235,6 +241,7 @@ function decodeEvent(e) {
             shields: desc.shields,
             unreliable: b.unreliable === true,
             dtd: isFinite(dtd) && dtd >= 0 ? dtd : null,
+            guidingStep: null,
         };
     }
 
@@ -246,6 +253,7 @@ function decodeEvent(e) {
     base.road = desc.road;
     base.exitBadge = desc.exitBadge;
     base.shields = desc.shields;
+    base.guidingStep = enumName(GUIDING_STEPS, b.guidingStep);
     return base;
 }
 
@@ -791,6 +799,10 @@ class NavTracker {
         this.hudRenderedMiniMapClearedAt = 0;
         this.hudRenderedNotify = null;
         this.rcEventCount = 0;
+        this.guidingStep = null;
+        this.guidingStepMiniMap = false;
+        this.guidingStepLastReason = '';
+        this.guidingStepClearedAt = 0;
         this.navAlerts = [];
         this.navAlertsAt = -Infinity;
         this.flowItems = [];
@@ -882,6 +894,10 @@ class NavTracker {
         this.hudRenderedReason = '';
         this.hudRenderedLastReason = '';
         this.hudRenderedMiniMapClearedAt = 0;
+        this.guidingStep = null;
+        this.guidingStepMiniMap = false;
+        this.guidingStepLastReason = '';
+        this.guidingStepClearedAt = 0;
         this.navAlerts = [];
         this.navAlertsAt = -Infinity;
         this.flowItems = [];
@@ -1133,9 +1149,32 @@ class NavTracker {
             });
             this.turnAt = now;
             this._noteManeuver(this.turn, now);
+            const gs = this.turn.guidingStep || null;
+            this.guidingStep = gs;
+            if (isHighGuidingStep(this.turn)) {
+                this.guidingStepMiniMap = true;
+                this.guidingStepClearedAt = 0;
+                this.guidingStepLastReason = 'bmw_' + gs.toLowerCase();
+            } else if (gs === 'GS0' || gs === 'GS1' || gs === 'GS2') {
+                // BMW explicitly transitioned to a distant/non-minimap maneuver: exit immediately
+                this.guidingStepMiniMap = false;
+                this.guidingStepClearedAt = 0;
+                if (!this.hudRenderedMiniMap && this.hudRenderedMiniMapClearedAt > 0) {
+                    this.hudRenderedMiniMapClearedAt = 0;
+                }
+            } else if (this.guidingStepMiniMap) {
+                this.guidingStepMiniMap = false;
+                this.guidingStepClearedAt = now;
+            }
         } else {
             this.turn = null;
             this.turnAt = now;
+            this.guidingStep = null;
+            if (this.guidingStepMiniMap) {
+                // Bridge brief 1s empty-list gaps between consecutive turns or recalculations
+                this.guidingStepMiniMap = false;
+                this.guidingStepClearedAt = now;
+            }
         }
         this.navAlerts = r.alerts || [];
         this.navAlertsAt = now;
@@ -1238,11 +1277,34 @@ class NavTracker {
         if (this.hudRenderedMiniMapClearedAt > 0 && !holdRenderedMiniMap) {
             this.hudRenderedMiniMapClearedAt = 0;
         }
+        // While Cluster+ holds HUD slot 0x323, KOMBI locks slot 0x302 and BMW empties HUD.RB.All's
+        // viewConfig.options, so GuidanceRenderedContent never pushes HIGH_GUIDING until we release 0x323.
+        // BMW's own GuidanceEventList guidingStep (GS31/GS32) is unaffected by slot 0x323 and matches
+        // HUD.RB.All HIGH_GUIDING 1:1 across road classes and speeds (Pass 1 & Pass 2 G30 traces).
+        const gsFresh = this.turnAt > 0 && (mNow - this.turnAt <= STALE_MS);
+        const gsActive = Boolean(guide === 'BMW' && ((gsFresh && this.guidingStepMiniMap) || isHighGuidingStep(show)));
+        const gsClearAge = this.guidingStepClearedAt > 0 ? (mNow - this.guidingStepClearedAt) : -1;
+        const holdGuidingStep = Boolean(
+            guide === 'BMW' &&
+            !gsActive &&
+            this.guidingStepClearedAt > 0 &&
+            this.miniMapExitHoldMs > 0 &&
+            gsClearAge >= 0 &&
+            gsClearAge < this.miniMapExitHoldMs
+        );
+        if (this.guidingStepClearedAt > 0 && !holdGuidingStep) {
+            this.guidingStepClearedAt = 0;
+        }
         if (!this.wocHudShowing && routeActive && (this.hudRenderedMiniMap || holdRenderedMiniMap)) {
             miniMapActive = true;
             miniMapReason = this.hudRenderedMiniMap
                 ? (this.hudRenderedReason || 'bmw_minimap')
                 : (this.hudRenderedLastReason || 'bmw_minimap');
+        } else if (!this.wocHudShowing && routeActive && (gsActive || holdGuidingStep)) {
+            miniMapActive = true;
+            miniMapReason = (show && isHighGuidingStep(show))
+                ? ('bmw_' + String(show.guidingStep).toLowerCase())
+                : (this.guidingStepLastReason || 'bmw_gs31');
         } else if (!this.wocHudShowing && routeActive && this.dcsmMiniMap) {
             miniMapActive = true;
             miniMapReason = 'dcsm_0x1000200';
@@ -1300,14 +1362,17 @@ class NavTracker {
                 if (this.viewTargets[tKeys[i]] === 'HUD') grcParts.push(tKeys[i] + '=NONE');
             }
         }
-        const grcDiag = grcParts.length
+        const grcBase = grcParts.length
             ? (grcParts.join(',') + ' (ev=' + this.rcEventCount + ')')
             : (this.rcEventCount > 0 ? ('ev=' + this.rcEventCount) : '');
+        const gsTag = this.guidingStep ? ('GS=' + this.guidingStep) : '';
+        const grcDiag = grcBase && gsTag ? (grcBase + ' ' + gsTag) : (grcBase || gsTag);
 
         return {
             routeActive,
             guide,
             show,
+            guidingStep: this.guidingStep,
             hasLanes,
             hasStackedLanes,
             laneAnimating,

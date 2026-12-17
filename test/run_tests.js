@@ -9488,6 +9488,70 @@ function inBox(x, y, box) {
         assert.strictEqual(vals.hudNudgeY, 10, '_hideNow() must flush pending debounced settings synchronously');
     });
 
+    /* 79. NavTracker: BMW GuidingStep (GS31/GS32) mini-map yield while slot 0x323 silences HUD.RB.All */
+    await test('79. NavTracker yields HUD mini-map on BMW GuidingStep GS31/GS32 when HUD.RB.All options are empty', () => {
+        const { NavTracker } = require(path.join(APP_DIR, 'nav_tracker'));
+        const nt = new NavTracker({ crStatusPath: '/nonexistent', wazeStatusPath: '/nonexistent', miniMapExitHoldMs: 1200 });
+        nt.feedField('guidance', 'guidanceState', 'ACTIVE', 1000);
+        // Simulate Pass 2 real car behavior: while Cluster+ holds 0x323, BMW sends options: [] and 0 HUD.RB.All events
+        nt.feedRenderedConfig('HUD.RB.All', { viewConfig: { targetUI: 'HUD', options: [] } });
+
+        const mkTurn = (uid, gs, dir, dist, unit) => ({
+            viewContent: [{
+                eventsInView: [{
+                    intersection: {
+                        uid: String(uid),
+                        guidingStep: gs,
+                        direction: dir || 'LEFT',
+                        formattedDistance: { distance: String(dist || '600'), unit: unit || 'FEET', rawDistance: 180 },
+                        description: { elements: [{ text: 'Main St' }] },
+                    },
+                }],
+            }],
+        });
+
+        // GS0 / GS1 / GS2 keep Cluster+ HUD active
+        nt.feedEvents(mkTurn(1, 'GS0', 'RIGHT', '4.5', 'MILE_US'), 2000, 2000);
+        assert.strictEqual(nt.snapshot(2000, 2000).miniMapActive, false, 'GS0 must not yield HUD');
+        nt.feedEvents(mkTurn(1, 'GS1', 'RIGHT', '1.2', 'MILE_US'), 3000, 3000);
+        assert.strictEqual(nt.snapshot(3000, 3000).miniMapActive, false, 'GS1 must not yield HUD');
+        nt.feedEvents(mkTurn(1, 'GS2', 'RIGHT', '0.3', 'MILE_US'), 4000, 4000);
+        assert.strictEqual(nt.snapshot(4000, 4000).miniMapActive, false, 'GS2 must not yield HUD');
+
+        // GS31 -> yields immediately even though HUD.RB.All never pushed HIGH_GUIDING
+        nt.feedEvents(mkTurn(1, 'GS31', 'RIGHT', '600', 'FEET'), 5000, 5000);
+        let snap = nt.snapshot(5000, 5000);
+        assert.strictEqual(snap.miniMapActive, true, 'BMW GS31 must yield HUD for intersection mini-map');
+        assert.strictEqual(snap.miniMapReason, 'bmw_gs31');
+        assert.strictEqual(snap.guidingStep, 'GS31');
+        assert(snap.grcDiag.indexOf('GS=GS31') >= 0, 'Diagnostics grcDiag must include GS=GS31: ' + snap.grcDiag);
+
+        // GS32 continues seamlessly
+        nt.feedEvents(mkTurn(1, 'GS32', 'RIGHT', '200', 'FEET'), 6000, 6000);
+        snap = nt.snapshot(6000, 6000);
+        assert.strictEqual(snap.miniMapActive, true, 'BMW GS32 must stay yielded');
+        assert.strictEqual(snap.miniMapReason, 'bmw_gs32');
+
+        // Brief 1s empty-list gap between consecutive turns stays yielded during 1200ms hold (no flicker)
+        nt.feedEvents({ viewContent: [{ eventsInView: [] }] }, 7000, 7000);
+        assert.strictEqual(nt.snapshot(7800, 7800).miniMapActive, true, '1s empty-list gap between consecutive turns must stay yielded');
+        nt.feedEvents(mkTurn(2, 'GS31', 'LEFT', '400', 'FEET'), 8000, 8000);
+        assert.strictEqual(nt.snapshot(8000, 8000).miniMapActive, true, 'Back-to-back GS31 turn resumes without flicker');
+
+        // Explicit transition to GS1 after finishing turn restores Cluster+ HUD immediately
+        nt.feedEvents(mkTurn(3, 'GS1', 'LEFT', '0.6', 'MILE_US'), 9000, 9000);
+        assert.strictEqual(nt.snapshot(9000, 9000).miniMapActive, false, 'Explicit GS1 after turn must restore Cluster+ HUD immediately');
+
+        // STRAIGHT_ON and CarPlay must never trigger BMW GuidingStep mini-map yield
+        nt.feedEvents(mkTurn(4, 'GS31', 'STRAIGHT_ON', '200', 'FEET'), 10000, 10000);
+        assert.strictEqual(nt.snapshot(10000, 10000).miniMapActive, false, 'STRAIGHT_ON must not trigger mini-map yield');
+
+        const ntCp = new NavTracker({ crStatusPath: '/nonexistent', wazeStatusPath: '/nonexistent' });
+        ntCp.feedField('carplay', 'projectedGuidanceActive', true, 1000);
+        ntCp.feedEvents(mkTurn(5, 'GS32', 'LEFT', '200', 'FEET'), 2000, 2000);
+        assert.strictEqual(ntCp.snapshot(2000, 2000).miniMapActive, false, 'CarPlay must never yield on BMW GuidingStep');
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {
