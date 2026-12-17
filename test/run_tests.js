@@ -8074,7 +8074,7 @@ function inBox(x, y, box) {
             cid.closeOverlay();
 
             // Verify visual HUD Lead-Car Headway preview cards select Compact on tap
-            const hwHits = cid.hits.filter((h) => !h.rail && h.w >= 190 && h.w <= 240 && h.h === 178);
+            const hwHits = cid.hits.filter((h) => !h.rail && h.w >= 190 && h.w <= 240 && h.h === 192);
             assert.strictEqual(hwHits.length, 3, 'HUD screen must render 3 visual Lead-car headway preview cards');
             hwHits[1].action();
             assert.strictEqual(cid._getSetting('hudHeadway'), 'compact', 'Optimistic UI state must reflect compact immediately');
@@ -9452,7 +9452,9 @@ function inBox(x, y, box) {
         assert.strictEqual(setCalls, 1, 'Exiting slider edit mode must commit final value right away');
         assert.strictEqual(vals.hudNudgeX, 20);
 
-        // 4) Touch slider drag debounces during move and flushes immediately on touch up
+        // 4) Touch slider drag debounces during move and flushes immediately on touch up (scroll hudNudgeY into view first)
+        cid.detailScroll = cid.detailMaxScroll;
+        cid.requestRedraw();
         const hudYSlider = cid.hits.find((h) => h.slider && h.slider.key === 'hudNudgeY');
         assert(hudYSlider, 'HUD view must expose touch slider hit for hudNudgeY');
         setCalls = 0;

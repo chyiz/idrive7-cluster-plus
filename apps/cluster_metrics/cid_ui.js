@@ -21,9 +21,9 @@ const {
 
 const W = 1796;
 const H = 632;
-const RAIL_W = 344;
-const DRAWER_W = 740;
-const CREDITS_W = 1040;
+const RAIL_W = 368;
+const DRAWER_W = 820;
+const CREDITS_W = 1120;
 const CLOSED_RESHOW_MS = 700;
 const TICK_FALLBACK_MS = 500;
 const LIVE_THROTTLE_MS = 500;
@@ -1014,8 +1014,8 @@ class CidUi {
 
     _findScrollTarget(x, y) {
         if (this.confirmModal || this.diagModal) return null;
-        if (this.picker && x >= this.w - DRAWER_W && y >= 86) return 'drawer';
-        if (this.creditsOpen && x >= this.w - CREDITS_W && y >= 86) return 'drawer';
+        if (this.picker && x >= this.w - DRAWER_W && y >= 94) return 'drawer';
+        if (this.creditsOpen && x >= this.w - CREDITS_W && y >= 94) return 'drawer';
         if (!this.picker && !this.creditsOpen && this.scrollBox && pointInRect(x, y, this.scrollBox)) {
             return this.scrollBox.target;
         }
@@ -1275,13 +1275,13 @@ class CidUi {
     }
 
     _drawCheckbox(c, x, y, checked, accent, disabled) {
-        const s = 30;
+        const s = 34;
         if (checked) {
             c.fillRect(x, y, s, s, disabled ? [255, 255, 255, 22] : accent.fill);
             c.strokeRect(x, y, s, s, 2, disabled ? [255, 255, 255, 80] : accent.hex);
             const ckCol = disabled ? [255, 255, 255, 150] : '#ffffff';
-            c.line(x + 7, y + 15, x + 13, y + 21, 2.8, ckCol);
-            c.line(x + 13, y + 21, x + 23, y + 9, 2.8, ckCol);
+            c.line(x + 8, y + 17, x + 15, y + 24, 3.0, ckCol);
+            c.line(x + 15, y + 24, x + 26, y + 10, 3.0, ckCol);
         } else {
             c.fillRect(x, y, s, s, [0, 0, 0, 120]);
             c.strokeRect(x, y, s, s, 1, disabled ? [255, 255, 255, 50] : [255, 255, 255, 110]);
@@ -1289,23 +1289,27 @@ class CidUi {
     }
 
     _drawRadio(c, cx, cy, selected, accent) {
-        c.arc(cx, cy, 11, 13, 0, 360, selected ? accent.hex : [255, 255, 255, 92]);
-        if (selected) c.circle(cx, cy, 5.5, accent.hex);
+        c.arc(cx, cy, 12, 14.5, 0, 360, selected ? accent.hex : [255, 255, 255, 92]);
+        if (selected) c.circle(cx, cy, 6.5, accent.hex);
     }
 
     _drawSectionHeader(c, x, y, w, title, rightLabel, rightAction, clip) {
-        c.textClipped(String(title || '').toUpperCase(), x, y + 25, 19, COL.textMute, rightLabel ? w - 280 : w, { font: 'bold' });
+        let rw = 0;
+        let tw = 0;
         if (rightLabel && rightAction) {
-            const tw = c.textWidth(rightLabel, 19, { font: 'label' });
-            const rw = Math.min(270, Math.ceil(tw) + 20);
-            const rx = x + w - rw;
-            c.textClipped(rightLabel, x + w, y + 25, 19, [255, 255, 255, 195], rw, { font: 'label', align: 'right' });
-            const uw = Math.min(rw - 12, tw);
-            c.fillRect(x + w - uw, y + 30, uw, 1, [255, 255, 255, 110]);
-            this._addHit(rx, y + 2, rw, 36, rightAction, { clip });
+            tw = c.textWidth(rightLabel, 22, { font: 'label' });
+            rw = Math.min(410, Math.ceil(tw) + 22);
         }
-        c.fillRect(x, y + 38, w, 1, COL.hairlineStrong);
-        return y + 42;
+        c.textClipped(String(title || '').toUpperCase(), x, y + 29, 22, COL.textMute, rw ? (w - rw - 16) : w, { font: 'bold' });
+        if (rightLabel && rightAction) {
+            const rx = x + w - rw;
+            c.textClipped(rightLabel, x + w, y + 29, 22, [255, 255, 255, 195], rw, { font: 'label', align: 'right' });
+            const uw = Math.min(rw - 12, tw);
+            c.fillRect(x + w - uw, y + 35, uw, 1, [255, 255, 255, 110]);
+            this._addHit(rx, y + 2, rw, 40, rightAction, { clip });
+        }
+        c.fillRect(x, y + 44, w, 1, COL.hairlineStrong);
+        return y + 48;
     }
 
     _drawSegmentBar(c, x, y, w, h, curVal, opts, onPick, accent, clip) {
@@ -1314,7 +1318,7 @@ class CidUi {
         const n = opts.length;
         if (!n) return;
         const cellW = w / n;
-        const fontSize = h >= 54 ? 24 : 21;
+        const fontSize = h >= 58 ? 27 : 24;
         let curIdx = -1;
         for (let i = 0; i < n; i++) {
             if (opts[i][0] === curVal) curIdx = i;
@@ -1339,14 +1343,19 @@ class CidUi {
             if (i > 0) {
                 c.fillRect(cx0, y + 1, 1, h - 2, [255, 255, 255, 40]);
             }
+            const fnt = sel ? 'bold' : 'label';
+            let cellFont = fontSize;
+            while (cellFont > 18 && c.textWidth(lbl, cellFont, { font: fnt }) > cw - 12) {
+                cellFont -= 2;
+            }
             c.textClipped(
                 lbl,
                 cx0 + cw / 2,
-                y + Math.round(h / 2) + Math.round(fontSize * 0.34),
-                fontSize,
+                y + Math.round(h / 2) + Math.round(cellFont * 0.34),
+                cellFont,
                 sel ? '#ffffff' : COL.textMute,
-                cw - 14,
-                { font: sel ? 'bold' : 'label', align: 'center' }
+                cw - 12,
+                { font: fnt, align: 'center' }
             );
             // Touch-only direct segment hit (listed after whole-bar hit so touch taps the exact option)
             this._addHit(cx0, y, cw, h, () => onPick(val), { clip, focusable: false });
@@ -1354,13 +1363,13 @@ class CidUi {
     }
 
     _drawCheckRow(c, x, y, w, label, sub, checked, onToggle, accent, clip, disabled) {
-        const rowH = sub ? 88 : 68;
-        const textMax = w - 66;
-        c.textClipped(label, x + 14, y + (sub ? 36 : 42), 24, disabled ? COL.textMute : COL.textPri, textMax, { font: 'label' });
+        const rowH = sub ? 100 : 78;
+        const textMax = w - 70;
+        c.textClipped(label, x + 14, y + (sub ? 41 : 48), 27, disabled ? COL.textMute : COL.textPri, textMax, { font: 'label' });
         if (sub) {
-            c.textClipped(sub, x + 14, y + 66, 19, COL.textMute, textMax, { font: 'label' });
+            c.textClipped(sub, x + 14, y + 76, 22, COL.textMute, textMax, { font: 'label' });
         }
-        this._drawCheckbox(c, x + w - 44, y + Math.round((rowH - 30) / 2), checked, accent, disabled);
+        this._drawCheckbox(c, x + w - 48, y + Math.round((rowH - 34) / 2), checked, accent, disabled);
         c.fillRect(x, y + rowH - 1, w, 1, COL.hairline);
         if (!disabled && onToggle) {
             this._addHit(x, y, w, rowH, onToggle, { clip });
@@ -1369,10 +1378,10 @@ class CidUi {
     }
 
     _drawPickerRow(c, x, y, w, label, valText, onOpen, clip) {
-        const rowH = 76;
-        const textMax = w - 54;
-        c.textClipped(label, x + 14, y + 32, 24, COL.textPri, textMax, { font: 'label' });
-        c.textClipped(valText, x + 14, y + 59, 20, COL.textSec, textMax, { font: 'label' });
+        const rowH = 88;
+        const textMax = w - 56;
+        c.textClipped(label, x + 14, y + 37, 27, COL.textPri, textMax, { font: 'label' });
+        c.textClipped(valText, x + 14, y + 69, 23, COL.textSec, textMax, { font: 'label' });
         this._drawChevronRight(c, x + w - 22, y + Math.round(rowH / 2), COL.textMute);
         c.fillRect(x, y + rowH - 1, w, 1, COL.hairline);
         this._addHit(x, y, w, rowH, onOpen, { clip });
@@ -1380,10 +1389,10 @@ class CidUi {
     }
 
     _drawSegmentRow(c, x, y, w, label, key, opts, accent, clip) {
-        const rowH = 102;
-        c.textClipped(label, x + 14, y + 31, 23, COL.textPri, w - 28, { font: 'label' });
+        const rowH = 116;
+        c.textClipped(label, x + 14, y + 34, 26, COL.textPri, w - 28, { font: 'label' });
         this._drawSegmentBar(
-            c, x + 14, y + 43, w - 28, 46,
+            c, x + 14, y + 48, w - 28, 54,
             this.settings ? this._getSetting(key) : opts[0][0],
             opts,
             (v) => this._setSetting(key, v),
@@ -1395,7 +1404,7 @@ class CidUi {
     }
 
     _drawSliderRow(c, x, y, w, label, key, min, max, step, valText, accent, clip) {
-        const rowH = 92;
+        const rowH = 106;
         const raw = this.settings ? Number(this._getSetting(key)) : min;
         const val = isFinite(raw) ? clamp(raw, min, max) : min;
         const frac = (val - min) / Math.max(1, max - min);
@@ -1409,40 +1418,40 @@ class CidUi {
         }
 
         // Top row: label on left, live value (flanked by subtle rotary chevrons while editing) on right
-        c.textClipped(label, x + 14, y + 31, 23, isEditing ? '#ffffff' : COL.textPri, w - 196, { font: isEditing ? 'bold' : 'label' });
+        c.textClipped(label, x + 14, y + 36, 26, isEditing ? '#ffffff' : COL.textPri, w - 210, { font: isEditing ? 'bold' : 'label' });
         const valRightX = isEditing ? (x + w - 28) : (x + w - 14);
-        c.textClipped(valText, valRightX, y + 31, 23, isEditing ? '#ffffff' : COL.textPri, 150, { font: 'bold', align: 'right' });
+        c.textClipped(valText, valRightX, y + 36, 26, isEditing ? '#ffffff' : COL.textPri, 166, { font: 'bold', align: 'right' });
         if (isEditing) {
-            const vw = Math.min(150, Math.ceil(c.textWidth(valText, 23, { font: 'bold' })));
-            const ay = y + 23;
+            const vw = Math.min(166, Math.ceil(c.textWidth(valText, 26, { font: 'bold' })));
+            const ay = y + 27;
             // Mini left/right arrows signaling knob rotation adjusts value
             const lx = valRightX - vw - 12;
-            c.line(lx + 4, ay - 5, lx - 2, ay, 2.0, accent.hex);
-            c.line(lx - 2, ay, lx + 4, ay + 5, 2.0, accent.hex);
+            c.line(lx + 4, ay - 6, lx - 3, ay, 2.2, accent.hex);
+            c.line(lx - 3, ay, lx + 4, ay + 6, 2.2, accent.hex);
             const rx = valRightX + 12;
-            c.line(rx - 4, ay - 5, rx + 2, ay, 2.0, accent.hex);
-            c.line(rx + 2, ay, rx - 4, ay + 5, 2.0, accent.hex);
+            c.line(rx - 4, ay - 6, rx + 3, ay, 2.2, accent.hex);
+            c.line(rx + 3, ay, rx - 4, ay + 6, 2.2, accent.hex);
         }
 
         // Stock BMW OS7 recessed horizontal bar slider with subtle - / + end symbols
-        const barHitY = y + 44;
-        const barHitH = 40;
-        const cy = y + 64;
-        const symCol = isEditing ? [255, 255, 255, 215] : [255, 255, 255, 128];
+        const barHitY = y + 50;
+        const barHitH = 48;
+        const cy = y + 74;
+        const symCol = isEditing ? [255, 255, 255, 215] : [255, 255, 255, 138];
 
         // Subtle minus symbol (touchable 1-step down; never focused individually by CCU!)
-        const minusCx = x + 26;
-        c.fillRect(minusCx - 6, cy - 1, 12, 2, symCol);
+        const minusCx = x + 28;
+        c.fillRect(minusCx - 7, cy - 1, 14, 2, symCol);
 
         // Subtle plus symbol (touchable 1-step up; never focused individually by CCU!)
-        const plusCx = x + w - 26;
-        c.fillRect(plusCx - 6, cy - 1, 12, 2, symCol);
-        c.fillRect(plusCx - 1, cy - 6, 2, 12, symCol);
+        const plusCx = x + w - 28;
+        c.fillRect(plusCx - 7, cy - 1, 14, 2, symCol);
+        c.fillRect(plusCx - 1, cy - 7, 2, 14, symCol);
 
         // Horizontal bar trough
-        const trackX = x + 52;
-        const trackW = w - 104;
-        const trackH = 10;
+        const trackX = x + 56;
+        const trackW = w - 112;
+        const trackH = 12;
         const trackY = cy - Math.round(trackH / 2);
         c.fillRect(trackX, trackY, trackW, trackH, [0, 0, 0, 155]);
         c.strokeRect(trackX, trackY, trackW, trackH, 1, isEditing ? [255, 255, 255, 118] : [255, 255, 255, 62]);
@@ -1454,17 +1463,17 @@ class CidUi {
             const fx0 = Math.min(midX, thumbCx);
             const fw = Math.abs(thumbCx - midX);
             if (fw > 0) c.fillRect(fx0, trackY + 1, fw, trackH - 2, fillCol);
-            c.fillRect(midX - 1, cy - 11, 2, 22, [255, 255, 255, 130]);
+            c.fillRect(midX - 1, cy - 12, 2, 24, [255, 255, 255, 130]);
         } else {
             const fw = Math.max(0, Math.min(trackW - 2, Math.round(frac * (trackW - 2))));
             if (fw > 0) c.fillRect(trackX + 1, trackY + 1, fw, trackH - 2, fillCol);
         }
 
         // Crisp stock BMW OS7 vertical bar indicator thumb
-        c.fillRect(thumbCx - 5, cy - 13, 10, 26, '#080a0e');
-        c.fillRect(thumbCx - 3, cy - 11, 6, 22, '#ffffff');
+        c.fillRect(thumbCx - 5, cy - 14, 10, 28, '#080a0e');
+        c.fillRect(thumbCx - 3, cy - 12, 6, 24, '#ffffff');
         if (isEditing) {
-            c.strokeRect(thumbCx - 4, cy - 12, 8, 24, 1.5, accent.hex);
+            c.strokeRect(thumbCx - 4, cy - 13, 8, 26, 1.5, accent.hex);
         }
 
         // Hit #1 (focusable): entire slider row — CCU focuses the slider as a single unit!
@@ -1474,8 +1483,8 @@ class CidUi {
         }, { clip, focusable: true, sliderRow: { key, min, max, step } });
 
         // Hit #2 & #3 (touch-only): subtle - / + end nudges
-        this._addHit(x + 8, barHitY, 40, barHitH, () => this._stepSetting(key, -step, min, max, { debounceMs: this.sliderDebounceMs }), { clip, focusable: false });
-        this._addHit(x + w - 48, barHitY, 40, barHitH, () => this._stepSetting(key, step, min, max, { debounceMs: this.sliderDebounceMs }), { clip, focusable: false });
+        this._addHit(x + 8, barHitY, 44, barHitH, () => this._stepSetting(key, -step, min, max, { debounceMs: this.sliderDebounceMs }), { clip, focusable: false });
+        this._addHit(x + w - 52, barHitY, 44, barHitH, () => this._stepSetting(key, step, min, max, { debounceMs: this.sliderDebounceMs }), { clip, focusable: false });
 
         // Hit #4 (touch-only): direct touch tap & drag across the full bar
         this._addHit(trackX - 4, barHitY, trackW + 8, barHitH, () => {}, {
@@ -1490,17 +1499,17 @@ class CidUi {
 
     _drawSubTabs(c, x, y, tabs, activeId, onPick, accent) {
         let curX = x;
-        const h = 52;
+        const h = 54;
         for (let i = 0; i < tabs.length; i++) {
             const id = tabs[i][0];
             const lbl = tabs[i][1];
             const act = id === activeId;
-            const tw = Math.max(130, Math.ceil(c.textWidth(lbl, 22, { font: act ? 'bold' : 'label' })) + 38);
+            const tw = Math.max(134, Math.ceil(c.textWidth(lbl, 24, { font: act ? 'bold' : 'label' })) + 34);
             if (act) {
                 c.fillRect(curX, y, tw, h, [255, 255, 255, 12]);
                 c.fillRect(curX, y + h - 3, tw, 3, accent.hex);
             }
-            c.text(lbl, curX + tw / 2, y + 34, 22, act ? '#ffffff' : COL.textMute, { font: act ? 'bold' : 'label', align: 'center' });
+            c.text(lbl, curX + tw / 2, y + 36, 24, act ? '#ffffff' : COL.textMute, { font: act ? 'bold' : 'label', align: 'center' });
             this._addHit(curX, y, tw, h, () => onPick(id));
             curX += tw + 4;
         }
@@ -1563,13 +1572,13 @@ class CidUi {
 
         // Brief toast banner (bottom-right)
         if (this.toastText) {
-            const tw = Math.min(780, Math.ceil(c.textWidth(this.toastText, 23, { font: 'label' })) + 52);
+            const tw = Math.min(840, Math.ceil(c.textWidth(this.toastText, 26, { font: 'label' })) + 56);
             const tx = this.w - 36 - tw;
-            const ty = this.h - 76;
-            c.fillRect(tx, ty, tw, 52, '#14171c');
-            c.strokeRect(tx, ty, tw, 52, 1, COL.borderBright);
-            c.fillRect(tx, ty, 4, 52, accent.hex);
-            c.textClipped(this.toastText, tx + 24, ty + 34, 23, COL.textPri, tw - 40, { font: 'label' });
+            const ty = this.h - 82;
+            c.fillRect(tx, ty, tw, 58, '#14171c');
+            c.strokeRect(tx, ty, tw, 58, 1, COL.borderBright);
+            c.fillRect(tx, ty, 4, 58, accent.hex);
+            c.textClipped(this.toastText, tx + 24, ty + 38, 26, COL.textPri, tw - 40, { font: 'label' });
         }
 
         return c;
@@ -1622,9 +1631,9 @@ class CidUi {
             : tr(lang, 'cid.home.alOffSub', 'All alerts paused · {0} monitor preferences saved', savedAlertCount);
 
         // Top Row: 3 uniform BMW panels filling exact native width & height
-        const padX = 32, topY = 24, gap = 22, botH = 166;
+        const padX = 28, topY = 20, gap = 20, botH = 174;
         const cardW = Math.floor((this.w - padX * 2 - gap * 2) / 3);
-        const cardH = this.h - topY - gap - botH - 24;
+        const cardH = this.h - topY - gap - botH - 20;
         const cards = [
             {
                 id: 'cluster',
@@ -1686,26 +1695,33 @@ class CidUi {
             // Touch-only whole-card click target (iDrive rotary skips the card frame and focuses the switch + bottom link!)
             this._addHit(x, topY, cardW, cardH, () => this.openView(card.id), { focusable: false });
 
-            // Header: icon + title + status tag
-            this._drawIcon(c, card.icon, x + 42, topY + 50, card.isOn ? '#ffffff' : COL.textMute);
-            c.textClipped(card.title, x + 70, topY + 60, 30, '#ffffff', cardW - 190, { font: 'label' });
-            c.textClipped(String(card.status).toUpperCase(), x + cardW - 26, topY + 58, 19, card.isOn ? [255, 255, 255, 210] : COL.textDim, 118, { font: 'bold', align: 'right' });
+            // Header: icon + title + status tag (auto-fits long localized titles cleanly next to status)
+            this._drawIcon(c, card.icon, x + 40, topY + 46, card.isOn ? '#ffffff' : COL.textMute);
+            const stStr = String(card.status).toUpperCase();
+            const stW = Math.min(146, Math.ceil(c.textWidth(stStr, 20, { font: 'bold' })));
+            const titleMaxW = cardW - 68 - 24 - stW - 16;
+            let titleFont = 33;
+            while (titleFont > 26 && c.textWidth(card.title, titleFont, { font: 'label' }) > titleMaxW) {
+                titleFont -= 2;
+            }
+            c.textClipped(card.title, x + 68, topY + 58, titleFont, '#ffffff', titleMaxW, { font: 'label' });
+            c.textClipped(stStr, x + cardW - 24, topY + 56, 20, card.isOn ? [255, 255, 255, 210] : COL.textDim, 146, { font: 'bold', align: 'right' });
 
             // Uniform BMW flat segmented bar
-            this._drawSegmentBar(c, x + 26, topY + 94, cardW - 52, 60, card.curVal, card.opts, card.onPick, accent, null);
+            this._drawSegmentBar(c, x + 24, topY + 86, cardW - 48, 64, card.curVal, card.opts, card.onPick, accent, null);
 
             // 2-3 line live summary
-            const lines = c.wrapText(card.summary, 22, cardW - 52, { font: 'label' }, 3);
+            const lines = c.wrapText(card.summary, 26, cardW - 48, { font: 'label' }, 3);
             for (let li = 0; li < lines.length; li++) {
-                c.text(lines[li], x + 26, topY + 200 + li * 34, 22, COL.textSec, { font: 'label' });
+                c.text(lines[li], x + 24, topY + 190 + li * 37, 26, COL.textSec, { font: 'label' });
             }
 
             // Footer separator + label + chevron (focused right after the card's mode switch via iDrive CCU)
-            const footY = topY + cardH - 68;
-            c.fillRect(x + 26, footY, cardW - 52, 1, COL.hairline);
-            c.textClipped(card.foot, x + 26, topY + cardH - 26, 23, card.isOn ? [255, 255, 255, 235] : COL.textMute, cardW - 88, { font: 'label' });
-            this._drawChevronRight(c, x + cardW - 34, topY + cardH - 35, card.isOn ? COL.textSec : COL.textDim);
-            this._addHit(x + 1, footY, cardW - 2, 67, () => this.openView(card.id), { focusable: true });
+            const footY = topY + cardH - 74;
+            c.fillRect(x + 24, footY, cardW - 48, 1, COL.hairline);
+            c.textClipped(card.foot, x + 24, topY + cardH - 27, 27, card.isOn ? [255, 255, 255, 235] : COL.textMute, cardW - 86, { font: 'label' });
+            this._drawChevronRight(c, x + cardW - 34, topY + cardH - 37, card.isOn ? COL.textSec : COL.textDim);
+            this._addHit(x + 1, footY, cardW - 2, 73, () => this.openView(card.id), { focusable: true });
         }
 
         // Bottom Row: 2 wide BMW utility panels
@@ -1717,12 +1733,12 @@ class CidUi {
         c.fillGradV(sx, botY, botW, botH, COL.panelTop, COL.panelBot);
         c.strokeRect(sx, botY, botW, botH, 1, COL.border);
         this._drawIcon(c, 'system', sx + 48, botY + Math.round(botH / 2), [255, 255, 255, 195]);
-        c.textClipped(trRhmi(lang, 'Units, Language & Vehicle'), sx + 88, botY + 74, 29, '#ffffff', botW - 140, { font: 'label' });
+        c.textClipped(trRhmi(lang, 'Units, Language & Vehicle'), sx + 88, botY + 76, 32, '#ffffff', botW - 140, { font: 'label' });
         const langDisplay = this._settingOptionLabel('language', s.language || 'auto', lang);
         const unitDisplay = units.system === 'metric' ? tr(lang, 'cid.unit.metric', 'Metric') : units.system.toUpperCase();
         const sysSummary = unitDisplay + ' · ' + langDisplay + ' · ' +
             this._settingOptionLabel('vehicle', s.vehicle || 'auto', lang);
-        c.textClipped(sysSummary, sx + 88, botY + 116, 22, COL.textMute, botW - 140, { font: 'label' });
+        c.textClipped(sysSummary, sx + 88, botY + 124, 26, COL.textMute, botW - 140, { font: 'label' });
         this._drawChevronRight(c, sx + botW - 36, botY + Math.round(botH / 2), COL.textMute);
         this._addHit(sx, botY, botW, botH, () => this.openView('system'));
 
@@ -1732,18 +1748,18 @@ class CidUi {
         c.strokeRect(dx, botY, botW, botH, 1, COL.border);
         this._drawIcon(c, 'diag', dx + 48, botY + Math.round(botH / 2), [255, 255, 255, 195]);
         const diagTitle = trRhmi(lang, 'Live Telemetry & Diagnostics');
-        const diagTitleW = Math.min(botW - 250, c.textWidth(diagTitle, 29, { font: 'label' }));
-        c.textClipped(diagTitle, dx + 88, botY + 74, 29, '#ffffff', botW - 240, { font: 'label' });
+        const diagTitleW = Math.min(botW - 260, c.textWidth(diagTitle, 32, { font: 'label' }));
+        c.textClipped(diagTitle, dx + 88, botY + 76, 32, '#ffffff', botW - 252, { font: 'label' });
         if (t.demo) {
             const bx = dx + 88 + Math.round(diagTitleW) + 18;
-            c.fillRect(bx, botY + 48, 84, 32, COL.amberFill);
-            c.strokeRect(bx, botY + 48, 84, 32, 1, [245, 158, 11, 140]);
-            c.text(tr(lang, 'ui.main.demo', 'Demo').toUpperCase(), bx + 42, botY + 71, 17, COL.amberText, { font: 'bold', align: 'center' });
+            c.fillRect(bx, botY + 46, 96, 36, COL.amberFill);
+            c.strokeRect(bx, botY + 46, 96, 36, 1, [245, 158, 11, 140]);
+            c.text(tr(lang, 'ui.main.demo', 'Demo').toUpperCase(), bx + 48, botY + 72, 20, COL.amberText, { font: 'bold', align: 'center' });
         }
         const diagSub = modes.anyDisplayOn
             ? tr(lang, 'cid.home.diagLiveSub', '13 live sensors · UDS read & 30s probe')
             : tr(lang, 'cid.home.diagIdleSub', 'Displays off · Tap to inspect sensors or run Demo');
-        c.textClipped(diagSub, dx + 88, botY + 116, 22, COL.textMute, botW - 140, { font: 'label' });
+        c.textClipped(diagSub, dx + 88, botY + 124, 26, COL.textMute, botW - 140, { font: 'label' });
         this._drawChevronRight(c, dx + botW - 36, botY + Math.round(botH / 2), COL.textMute);
         this._addHit(dx, botY, botW, botH, () => this.openView('diag'));
     }
@@ -1756,9 +1772,9 @@ class CidUi {
         c.fillRect(RAIL_W - 1, 0, 1, this.h, [255, 255, 255, 42]);
 
         // ‹ Home row
-        const homeH = 70;
-        this._drawChevronLeft(c, 30, 35, COL.textSec);
-        c.textClipped(tr(lang, 'cid.nav.home', 'Home'), 52, 43, 24, COL.textSec, RAIL_W - 70, { font: 'label' });
+        const homeH = 74;
+        this._drawChevronLeft(c, 30, 37, COL.textSec);
+        c.textClipped(tr(lang, 'cid.nav.home', 'Home'), 54, 46, 27, COL.textSec, RAIL_W - 72, { font: 'label' });
         c.fillRect(0, homeH - 1, RAIL_W - 1, 1, COL.hairline);
         this._addHit(0, 0, RAIL_W - 1, homeH, () => this.goHome(), { rail: true });
 
@@ -1811,16 +1827,16 @@ class CidUi {
                 c.fillRect(0, iy, 4, itemH, accent.hex);
             }
             this._drawIcon(c, it.icon, 36, iy + Math.round(itemH / 2), act ? '#ffffff' : COL.textMute);
-            c.textClipped(it.label, 68, iy + Math.round(itemH * 0.46), 26, act ? '#ffffff' : [255, 255, 255, 210], RAIL_W - 84, { font: act ? 'bold' : 'label' });
-            c.textClipped(it.sub, 68, iy + Math.round(itemH * 0.76), 19, COL.textMute, RAIL_W - 84, { font: 'label' });
+            c.textClipped(it.label, 68, iy + Math.round(itemH * 0.45), 28, act ? '#ffffff' : [255, 255, 255, 210], RAIL_W - 84, { font: act ? 'bold' : 'label' });
+            c.textClipped(it.sub, 68, iy + Math.round(itemH * 0.77), 22, COL.textMute, RAIL_W - 84, { font: 'label' });
             c.fillRect(0, iy + itemH - 1, RAIL_W - 1, 1, COL.hairline);
             this._addHit(0, iy, RAIL_W - 1, itemH, () => this.openView(it.id), { rail: true });
         }
 
         // Right detail workspace
         c.fillRect(RAIL_W, 0, this.w - RAIL_W, this.h, COL.detailBg);
-        const rx = RAIL_W + 34;
-        const rw = this.w - RAIL_W - 68;
+        const rx = RAIL_W + 32;
+        const rw = this.w - RAIL_W - 64;
 
         if (this.view === 'cluster') this._renderClusterDetail(c, rx, rw, model, lang, accent, s, modes);
         else if (this.view === 'hud') this._renderHudDetail(c, rx, rw, model, lang, accent, s, modes);
@@ -1849,11 +1865,11 @@ class CidUi {
     }
 
     _renderPausedPane(c, x, y, w, h, title, desc) {
-        const cy = y + Math.round(h / 2) - 28;
-        c.text(title, x + w / 2, cy, 32, '#ffffff', { font: 'label', align: 'center' });
-        const lines = c.wrapText(desc, 24, Math.min(860, w - 80), { font: 'label' }, 3);
+        const cy = y + Math.round(h / 2) - 34;
+        c.text(title, x + w / 2, cy, 36, '#ffffff', { font: 'label', align: 'center' });
+        const lines = c.wrapText(desc, 27, Math.min(920, w - 80), { font: 'label' }, 3);
         for (let i = 0; i < lines.length; i++) {
-            c.text(lines[i], x + w / 2, cy + 48 + i * 36, 24, COL.textSec, { font: 'label', align: 'center' });
+            c.text(lines[i], x + w / 2, cy + 54 + i * 40, 27, COL.textSec, { font: 'label', align: 'center' });
         }
     }
 
@@ -1867,9 +1883,11 @@ class CidUi {
 
         // Top Mode Bar
         const topY = 16;
-        c.text(tr(lang, 'cid.mode.label', 'MODE').toUpperCase(), x, topY + 34, 18, COL.textMute, { font: 'bold' });
+        const modeLbl = tr(lang, 'cid.mode.label', 'MODE').toUpperCase();
+        const modeBarX = x + Math.max(84, Math.ceil(c.textWidth(modeLbl, 21, { font: 'bold' })) + 18);
+        c.text(modeLbl, x, topY + 36, 21, COL.textMute, { font: 'bold' });
         this._drawSegmentBar(
-            c, x + 84, topY + 2, 460, 50,
+            c, modeBarX, topY + 1, 512, 54,
             modes.clusterMode,
             [
                 ['panel_only', tr(lang, 'cid.mode.fullCluster', 'Full Cluster')],
@@ -1888,17 +1906,17 @@ class CidUi {
             ];
             let totalW = 0;
             for (let i = 0; i < tabs.length; i++) {
-                totalW += Math.max(130, Math.ceil(c.textWidth(tabs[i][1], 22, { font: 'bold' })) + 38) + 4;
+                totalW += Math.max(134, Math.ceil(c.textWidth(tabs[i][1], 24, { font: 'bold' })) + 34) + 4;
             }
-            this._drawSubTabs(c, x + w - totalW, topY, tabs, this.clusterSub, (id) => this.setClusterSub(id), accent);
+            this._drawSubTabs(c, x + w - totalW, topY + 1, tabs, this.clusterSub, (id) => this.setClusterSub(id), accent);
         } else if (modes.clusterMode === 'map_only') {
             const rstLbl = tr(lang, 'cid.act.resetMapPos', 'Reset Map Positions');
-            const tw = c.textWidth(rstLbl, 20, { font: 'label' });
-            const rw = Math.min(320, Math.ceil(tw) + 20);
-            c.textClipped(rstLbl, x + w, topY + 34, 20, [255, 255, 255, 195], rw, { font: 'label', align: 'right' });
+            const tw = c.textWidth(rstLbl, 22, { font: 'label' });
+            const rw = Math.min(360, Math.ceil(tw) + 22);
+            c.textClipped(rstLbl, x + w, topY + 36, 22, [255, 255, 255, 195], rw, { font: 'label', align: 'right' });
             const uw = Math.min(rw - 12, tw);
-            c.fillRect(x + w - uw, topY + 39, uw, 1, [255, 255, 255, 110]);
-            this._addHit(x + w - rw, topY + 4, rw, 46, () => {
+            c.fillRect(x + w - uw, topY + 42, uw, 1, [255, 255, 255, 110]);
+            this._addHit(x + w - rw, topY + 2, rw, 50, () => {
                 this._setSetting('mapLeftX', 0, { noRedraw: true });
                 this._setSetting('mapLeftY', 0, { noRedraw: true });
                 this._setSetting('mapRightX', 0, { noRedraw: true });
@@ -1906,9 +1924,9 @@ class CidUi {
                 this.showToast(tr(lang, 'cid.toast.mapReset', 'Map left & right positions reset to 0 px'));
             });
         }
-        c.fillRect(x, 82, w, 1, COL.hairlineStrong);
+        c.fillRect(x, 84, w, 1, COL.hairlineStrong);
 
-        const bodyY = 92;
+        const bodyY = 94;
         const bodyH = this.h - bodyY - 14;
 
         if (modes.clusterMode === 'off') {
@@ -1938,13 +1956,13 @@ class CidUi {
                 'cid.notice.mapOnly',
                 'Map Only overlays only appear while the map is displayed in the center of the instrument cluster. They are hidden while stock BMW turn-by-turn navigation guidance is shown on the cluster.'
             );
-            const noticeLines = c.wrapText(noticeText, 19, w - 42, { font: 'label' }, 3);
-            const noticeH = Math.max(58, 22 + noticeLines.length * 25);
+            const noticeLines = c.wrapText(noticeText, 22, w - 42, { font: 'label' }, 3);
+            const noticeH = Math.max(66, 26 + noticeLines.length * 30);
             c.fillRect(x, topNoticeY + 4, w, noticeH, [255, 255, 255, 10]);
             c.fillRect(x, topNoticeY + 4, 3, noticeH, accent.hex);
             c.strokeRect(x, topNoticeY + 4, w, noticeH, 1, COL.hairlineStrong);
             for (let nl = 0; nl < noticeLines.length; nl++) {
-                c.text(noticeLines[nl], x + 20, topNoticeY + 29 + nl * 25, 19, COL.textSec, { font: 'label' });
+                c.text(noticeLines[nl], x + 20, topNoticeY + 33 + nl * 30, 22, COL.textSec, { font: 'label' });
             }
             const colsStartY = topNoticeY + noticeH + 16;
 
@@ -1990,10 +2008,10 @@ class CidUi {
 
             // 4 BMW architectural widget tiles
             const order = normalizeWidgetOrder(s.widgetOrder);
-            const tileGap = 18;
+            const tileGap = 16;
             const tileW = Math.floor((w - tileGap * 3) / 4);
-            const tileH = 242;
-            const tileY = y + 14;
+            const tileH = 264;
+            const tileY = y + 12;
             for (let i = 0; i < order.length; i++) {
                 const wid = order[i];
                 const meta = WIDGET_META[wid];
@@ -2004,37 +2022,42 @@ class CidUi {
                 c.fillRect(tx, tileY, tileW, 3, on ? accent.hex : [255, 255, 255, 20]);
 
                 // Top toggle body
-                const bodyHitH = tileH - 50;
+                const bodyHitH = tileH - 54;
                 this._addHit(tx, tileY, tileW, bodyHitH, () => this._toggleSetting(meta.setting), { clip });
-                c.text('0' + (i + 1), tx + 20, tileY + 40, 19, COL.textMute, { font: 'bold' });
-                this._drawCheckbox(c, tx + tileW - 50, tileY + 18, on, accent, false);
-                c.textClipped(tr(lang, meta.titleKey, meta.titleDef), tx + 20, tileY + 96, 25, on ? '#ffffff' : COL.textMute, tileW - 36, { font: 'label' });
-                const subLines = c.wrapText(tr(lang, meta.subKey, meta.subDef), 20, tileW - 36, { font: 'label' }, 2);
+                c.text('0' + (i + 1), tx + 20, tileY + 42, 22, COL.textMute, { font: 'bold' });
+                this._drawCheckbox(c, tx + tileW - 52, tileY + 18, on, accent, false);
+                const wTitle = tr(lang, meta.titleKey, meta.titleDef);
+                let wTitleFont = 28;
+                while (wTitleFont > 22 && c.textWidth(wTitle, wTitleFont, { font: 'label' }) > tileW - 36) {
+                    wTitleFont -= 2;
+                }
+                c.textClipped(wTitle, tx + 20, tileY + 100, wTitleFont, on ? '#ffffff' : COL.textMute, tileW - 36, { font: 'label' });
+                const subLines = c.wrapText(tr(lang, meta.subKey, meta.subDef), 22, tileW - 36, { font: 'label' }, 2);
                 for (let sl = 0; sl < subLines.length; sl++) {
-                    c.text(subLines[sl], tx + 20, tileY + 130 + sl * 27, 20, on ? COL.textMute : COL.textDim, { font: 'label' });
+                    c.text(subLines[sl], tx + 20, tileY + 136 + sl * 30, 22, on ? COL.textMute : COL.textDim, { font: 'label' });
                 }
 
                 // Bottom [ ‹ | › ] reorder buttons
-                const barY = tileY + tileH - 48;
+                const barY = tileY + tileH - 52;
                 const halfW = Math.floor(tileW / 2);
-                c.fillRect(tx + 1, barY, tileW - 2, 47, [0, 0, 0, 100]);
+                c.fillRect(tx + 1, barY, tileW - 2, 51, [0, 0, 0, 100]);
                 c.fillRect(tx, barY, tileW, 1, COL.hairlineStrong);
-                c.fillRect(tx + halfW, barY, 1, 48, COL.hairlineStrong);
+                c.fillRect(tx + halfW, barY, 1, 52, COL.hairlineStrong);
 
                 const canL = i > 0;
                 const canR = i < order.length - 1;
-                this._drawChevronLeft(c, tx + Math.round(halfW / 2), barY + 24, canL ? [255, 255, 255, 215] : COL.textDim);
-                this._drawChevronRight(c, tx + halfW + Math.round((tileW - halfW) / 2), barY + 24, canR ? [255, 255, 255, 215] : COL.textDim);
+                this._drawChevronLeft(c, tx + Math.round(halfW / 2), barY + 26, canL ? [255, 255, 255, 215] : COL.textDim);
+                this._drawChevronRight(c, tx + halfW + Math.round((tileW - halfW) / 2), barY + 26, canR ? [255, 255, 255, 215] : COL.textDim);
                 if (canL) {
                     const idxL = i;
-                    this._addHit(tx, barY, halfW, 48, () => {
+                    this._addHit(tx, barY, halfW, 52, () => {
                         const next = moveWidgetInOrder(order, idxL, idxL - 1);
                         this._setSetting('widgetOrder', next.join(','));
                     }, { clip });
                 }
                 if (canR) {
                     const idxR = i;
-                    this._addHit(tx + halfW, barY, tileW - halfW, 48, () => {
+                    this._addHit(tx + halfW, barY, tileW - halfW, 52, () => {
                         const next = moveWidgetInOrder(order, idxR, idxR + 1);
                         this._setSetting('widgetOrder', next.join(','));
                     }, { clip });
@@ -2104,11 +2127,11 @@ class CidUi {
                 'cid.desc.clusterLayout',
                 'Matches your BMW\'s factory gauge style so Cluster+ shifts readouts around M gauges and indicators cleanly (does not change BMW\'s cluster theme).'
             );
-            const clLines = c.wrapText(clDesc, 18, colW - 28, { font: 'label' }, 3);
+            const clLines = c.wrapText(clDesc, 21, colW - 28, { font: 'label' }, 3);
             for (let li = 0; li < clLines.length; li++) {
-                c.text(clLines[li], x + 14, y1 + 22 + li * 23, 18, COL.textMute, { font: 'label' });
+                c.text(clLines[li], x + 14, y1 + 25 + li * 28, 21, COL.textMute, { font: 'label' });
             }
-            y1 += clLines.length * 23 + 14;
+            y1 += clLines.length * 28 + 14;
             c.fillRect(x, y1 - 1, colW, 1, COL.hairline);
             y1 = this._drawCheckRow(c, x, y1, colW, trRhmi(lang, 'Hide cluster overlay during phone calls'), null,
                 s.clusterCallYield === true, () => this._toggleSetting('clusterCallYield'), accent, clip);
@@ -2170,62 +2193,62 @@ class CidUi {
         const topY = 18;
 
         // Back button + Save + Reset
-        const backBtnW = 250;
-        c.fillRect(x, topY + 2, backBtnW, 50, COL.btnBg);
-        c.strokeRect(x, topY + 2, backBtnW, 50, 1, COL.btnBorder);
-        this._drawChevronLeft(c, x + 22, topY + 27, COL.textPri);
-        c.textClipped(tr(lang, 'cid.act.backCluster', 'Back to Cluster'), x + 38, topY + 35, 21, COL.textPri, backBtnW - 48, { font: 'label' });
-        this._addHit(x, topY + 2, backBtnW, 50, () => this.setClusterSub('style'));
+        const backBtnW = 258;
+        c.fillRect(x, topY + 1, backBtnW, 54, COL.btnBg);
+        c.strokeRect(x, topY + 1, backBtnW, 54, 1, COL.btnBorder);
+        this._drawChevronLeft(c, x + 22, topY + 28, COL.textPri);
+        c.textClipped(tr(lang, 'cid.act.backCluster', 'Back to Cluster'), x + 38, topY + 37, 23, COL.textPri, backBtnW - 48, { font: 'label' });
+        this._addHit(x, topY + 1, backBtnW, 54, () => this.setClusterSub('style'));
 
-        c.textClipped(trRhmi(lang, 'Backdrop Calibration'), x + backBtnW + 22, topY + 36, 26, '#ffffff', 380, { font: 'label' });
+        c.textClipped(trRhmi(lang, 'Backdrop Calibration'), x + backBtnW + 20, topY + 38, 28, '#ffffff', 360, { font: 'label' });
 
-        const saveW = 268, resetW = 278;
+        const saveW = 286, resetW = 292;
         const resetX = x + w - resetW;
-        const saveX = resetX - saveW - 14;
-        c.fillRect(saveX, topY + 2, saveW, 50, accent.fill);
-        c.strokeRect(saveX, topY + 2, saveW, 50, 1, accent.hex);
-        c.textClipped(trRhmi(lang, 'Save Calibration to File'), saveX + saveW / 2, topY + 35, 20, '#ffffff', saveW - 16, { font: 'bold', align: 'center' });
-        this._addHit(saveX, topY + 2, saveW, 50, () => {
+        const saveX = resetX - saveW - 12;
+        c.fillRect(saveX, topY + 1, saveW, 54, accent.fill);
+        c.strokeRect(saveX, topY + 1, saveW, 54, 1, accent.hex);
+        c.textClipped(trRhmi(lang, 'Save Calibration to File'), saveX + saveW / 2, topY + 37, 22, '#ffffff', saveW - 16, { font: 'bold', align: 'center' });
+        this._addHit(saveX, topY + 1, saveW, 54, () => {
             if (this.actions.calSave) this.actions.calSave();
             this.showToast(tr(lang, 'ui.cal.fileSaved', 'Calibration file saved'));
         });
 
-        c.fillRect(resetX, topY + 2, resetW, 50, COL.btnBg);
-        c.strokeRect(resetX, topY + 2, resetW, 50, 1, COL.btnBorder);
-        c.textClipped(trRhmi(lang, 'Reset to Default Curves'), resetX + resetW / 2, topY + 35, 20, COL.textPri, resetW - 16, { font: 'label', align: 'center' });
-        this._addHit(resetX, topY + 2, resetW, 50, () => {
+        c.fillRect(resetX, topY + 1, resetW, 54, COL.btnBg);
+        c.strokeRect(resetX, topY + 1, resetW, 54, 1, COL.btnBorder);
+        c.textClipped(trRhmi(lang, 'Reset to Default Curves'), resetX + resetW / 2, topY + 37, 22, COL.textPri, resetW - 16, { font: 'label', align: 'center' });
+        this._addHit(resetX, topY + 1, resetW, 54, () => {
             if (this.actions.calReset) this.actions.calReset();
             this.requestRedraw();
         });
 
-        c.fillRect(x, 82, w, 1, COL.hairlineStrong);
+        c.fillRect(x, 84, w, 1, COL.hairlineStrong);
 
         // Edge selector bar
         const edgeOpts = CAL_CURVES.map((k) => [k, tr(lang, 'calCurve.' + k, CAL_CURVE_LABELS[k] || k)]);
-        this._drawSegmentBar(c, x, 98, w, 52, cal.curve, edgeOpts, (v) => {
+        this._drawSegmentBar(c, x, 98, w, 56, cal.curve, edgeOpts, (v) => {
             if (this.actions.calSetCurve) this.actions.calSetCurve(v);
             this.requestRedraw();
         }, accent, null);
 
         // 2-column control layout
-        const colW = Math.floor((w - 40) / 2);
-        const col2X = x + colW + 40;
-        const py = 170;
+        const colW = Math.floor((w - 36) / 2);
+        const col2X = x + colW + 36;
+        const py = 172;
 
         // Left: Point status + step size + prev/next + add/remove
-        c.fillGradV(x, py, colW, 116, COL.panelTop, COL.panelBot);
-        c.strokeRect(x, py, colW, 116, 1, COL.border);
+        c.fillGradV(x, py, colW, 120, COL.panelTop, COL.panelBot);
+        c.strokeRect(x, py, colW, 120, 1, COL.border);
         const curEdgeLbl = tr(lang, 'calCurve.' + cal.curve, CAL_CURVE_LABELS[cal.curve] || cal.curve);
         const titleLine = curEdgeLbl + (isBottom ? '' : tr(lang, 'ui.cal.pointLabel', '  Point {0}/{1}', cal.pointIdx + 1, cal.count));
         const coordLine = (isBottom ? tr(lang, 'ui.cal.bottomY', 'Bottom Y: {0}', cal.y) : ('X: ' + cal.x + '   Y: ' + cal.y)) +
             (cal.saved ? tr(lang, 'ui.cal.savedBadge', '   [Saved]') : tr(lang, 'ui.cal.unsavedBadge', '   [Unsaved]'));
-        c.textClipped(titleLine, x + 22, py + 44, 25, '#ffffff', colW - 44, { font: 'bold' });
-        c.textClipped(coordLine, x + 22, py + 86, 23, COL.textSec, colW - 44, { font: 'label' });
+        c.textClipped(titleLine, x + 22, py + 46, 28, '#ffffff', colW - 44, { font: 'bold' });
+        c.textClipped(coordLine, x + 22, py + 90, 25, COL.textSec, colW - 44, { font: 'label' });
 
         // Step size bar
-        c.text(tr(lang, 'cid.cal.stepSize', 'STEP SIZE').toUpperCase(), x, py + 148, 18, COL.textMute, { font: 'bold' });
+        c.text(tr(lang, 'cid.cal.stepSize', 'STEP SIZE').toUpperCase(), x, py + 154, 21, COL.textMute, { font: 'bold' });
         this._drawSegmentBar(
-            c, x, py + 160, colW, 50, cal.step,
+            c, x, py + 166, colW, 54, cal.step,
             CAL_STEPS.map((st) => [st, st + ' px']),
             (st) => { if (this.actions.calSetStep) this.actions.calSetStep(st); this.requestRedraw(); },
             accent, null
@@ -2236,29 +2259,29 @@ class CidUi {
         const drawActionBtn = (bx, by, bw, bh, lbl, enabled, fn) => {
             c.fillRect(bx, by, bw, bh, enabled ? COL.btnBg : '#0b0c0f');
             c.strokeRect(bx, by, bw, bh, 1, enabled ? COL.btnBorder : [255, 255, 255, 24]);
-            c.textClipped(lbl, bx + bw / 2, by + Math.round(bh / 2) + 8, 21, enabled ? COL.textPri : COL.textDim, bw - 18, { font: 'label', align: 'center' });
+            c.textClipped(lbl, bx + bw / 2, by + Math.round(bh / 2) + 8, 23, enabled ? COL.textPri : COL.textDim, bw - 18, { font: 'label', align: 'center' });
             if (enabled) this._addHit(bx, by, bw, bh, fn);
         };
-        drawActionBtn(x, py + 228, bw2, 56, trRhmi(lang, 'Previous Point'), !isBottom && cal.count > 1, () => {
+        drawActionBtn(x, py + 236, bw2, 58, trRhmi(lang, 'Previous Point'), !isBottom && cal.count > 1, () => {
             if (this.actions.calPrev) this.actions.calPrev();
             this.requestRedraw();
         });
-        drawActionBtn(x + bw2 + 16, py + 228, bw2, 56, trRhmi(lang, 'Next Point'), !isBottom && cal.count > 1, () => {
+        drawActionBtn(x + bw2 + 16, py + 236, bw2, 58, trRhmi(lang, 'Next Point'), !isBottom && cal.count > 1, () => {
             if (this.actions.calNext) this.actions.calNext();
             this.requestRedraw();
         });
-        drawActionBtn(x, py + 298, bw2, 56, trRhmi(lang, 'Add Control Point'), !isBottom && cal.count < 40, () => {
+        drawActionBtn(x, py + 308, bw2, 58, trRhmi(lang, 'Add Control Point'), !isBottom && cal.count < 40, () => {
             if (this.actions.calAdd) this.actions.calAdd();
             this.requestRedraw();
         });
-        drawActionBtn(x + bw2 + 16, py + 298, bw2, 56, trRhmi(lang, 'Remove Selected Point'), !isBottom && cal.count > 2, () => {
+        drawActionBtn(x + bw2 + 16, py + 308, bw2, 58, trRhmi(lang, 'Remove Selected Point'), !isBottom && cal.count > 2, () => {
             if (this.actions.calDel) this.actions.calDel();
             this.requestRedraw();
         });
-        c.textClipped(cal.path || '', x, py + 394, 18, COL.textMute, colW, { font: 'label' });
+        c.textClipped(cal.path || '', x, py + 404, 20, COL.textMute, colW, { font: 'label' });
 
         // Right: Tactile directional nudge pad
-        const padW = 240, padH = 96;
+        const padW = 256, padH = 98;
         const padCx = col2X + Math.floor(colW / 2);
         const padCy = py + 195;
         drawActionBtn(padCx - padW / 2, padCy - padH - 60, padW, padH, tr(lang, 'ui.cal.upBtn', 'Move Up (Y -{0})', cal.step), true, () => {
@@ -2283,9 +2306,11 @@ class CidUi {
 
     _renderHudDetail(c, x, w, model, lang, accent, s, modes) {
         const topY = 16;
-        c.text(tr(lang, 'cid.mode.hudLabel', 'HUD MODE').toUpperCase(), x, topY + 34, 18, COL.textMute, { font: 'bold' });
+        const hudLbl = tr(lang, 'cid.mode.hudLabel', 'HUD MODE').toUpperCase();
+        const hudBarX = x + Math.max(140, Math.ceil(c.textWidth(hudLbl, 21, { font: 'bold' })) + 20);
+        c.text(hudLbl, x, topY + 36, 21, COL.textMute, { font: 'bold' });
         this._drawSegmentBar(
-            c, x + 136, topY + 2, 280, 50,
+            c, hudBarX, topY + 1, 290, 54,
             modes.hudMode,
             [['on', trRhmi(lang, 'On')], ['off', trRhmi(lang, 'Off')]],
             (v) => this._setSetting('hudMode', v),
@@ -2293,20 +2318,20 @@ class CidUi {
         );
         if (modes.wantHud) {
             const lbl = tr(lang, 'cid.act.centerPos', 'Center Position (0, 0)');
-            const tw = c.textWidth(lbl, 20, { font: 'label' });
-            const rw = Math.min(320, Math.ceil(tw) + 20);
-            c.textClipped(lbl, x + w, topY + 34, 20, [255, 255, 255, 195], rw, { font: 'label', align: 'right' });
+            const tw = c.textWidth(lbl, 22, { font: 'label' });
+            const rw = Math.min(360, Math.ceil(tw) + 22);
+            c.textClipped(lbl, x + w, topY + 36, 22, [255, 255, 255, 195], rw, { font: 'label', align: 'right' });
             const uw = Math.min(rw - 12, tw);
-            c.fillRect(x + w - uw, topY + 39, uw, 1, [255, 255, 255, 110]);
-            this._addHit(x + w - rw, topY + 4, rw, 46, () => {
+            c.fillRect(x + w - uw, topY + 42, uw, 1, [255, 255, 255, 110]);
+            this._addHit(x + w - rw, topY + 2, rw, 50, () => {
                 this._setSetting('hudNudgeX', 0, { noRedraw: true });
                 this._setSetting('hudNudgeY', 0, { noRedraw: true });
                 this.showToast(tr(lang, 'cid.toast.hudReset', 'HUD position centered'));
             });
         }
-        c.fillRect(x, 82, w, 1, COL.hairlineStrong);
+        c.fillRect(x, 84, w, 1, COL.hairlineStrong);
 
-        const bodyY = 92;
+        const bodyY = 94;
         const bodyH = this.h - bodyY - 14;
         if (!modes.wantHud) {
             this._renderPausedPane(
@@ -2371,8 +2396,8 @@ class CidUi {
         ];
         const gap = 14;
         const cardW = Math.floor((w - gap * 2) / 3);
-        const cardH = 178;
-        const prevH = 122;
+        const cardH = 192;
+        const prevH = 128;
 
         for (let i = 0; i < cards.length; i++) {
             const item = cards[i];
@@ -2391,7 +2416,7 @@ class CidUi {
             c.strokeRect(px, py, pw, ph, 1, [255, 255, 255, 22]);
 
             if (item.val === 'off') {
-                c.text(tr(lang, 'cid.hud.noBadge', 'No badge'), boxCx, py + Math.round(ph / 2) + 7, 19, COL.textDim, { font: 'label', align: 'center' });
+                c.text(tr(lang, 'cid.hud.noBadge', 'No badge'), boxCx, py + Math.round(ph / 2) + 8, 22, COL.textDim, { font: 'label', align: 'center' });
             } else {
                 // Vector miniature of the real HUD headway badge:
                 //   Full: 2 lines ([car icon] 1.8s + distance & closing speed)
@@ -2399,7 +2424,7 @@ class CidUi {
                 const cyan = '#38c7ff';
                 const softBlue = '#9ec5eb';
                 const amber = '#ffb347';
-                const timeW = c.textWidth('1.8s', 28, { font: 'bold' });
+                const timeW = c.textWidth('1.8s', 30, { font: 'bold' });
                 const iconW = 25;
                 const row1Tot = iconW + 10 + timeW;
                 const icX = px + Math.round((pw - row1Tot) / 2);
@@ -2414,17 +2439,17 @@ class CidUi {
                 c.fillRect(icX + 1, icY + 26, 23, 2, cyan);
 
                 // Row 1: headway timer '1.8s'
-                c.text('1.8s', icX + iconW + 10, icY + 25, 28, cyan, { font: 'bold' });
+                c.text('1.8s', icX + iconW + 10, icY + 26, 30, cyan, { font: 'bold' });
 
                 // Row 2: distance + amber closing speed (Full mode only)
                 if (item.val === 'full') {
-                    const row2Y = py + 82;
-                    const dW = c.textWidth(distTxt, 17, { font: 'bold' });
-                    const dlW = c.textWidth(deltaTxt, 17, { font: 'bold' });
+                    const row2Y = py + 88;
+                    const dW = c.textWidth(distTxt, 20, { font: 'bold' });
+                    const dlW = c.textWidth(deltaTxt, 20, { font: 'bold' });
                     const tot = dW + 10 + dlW;
                     const sx = px + Math.round((pw - tot) / 2);
-                    c.text(distTxt, sx, row2Y, 17, softBlue, { font: 'bold' });
-                    c.text(deltaTxt, sx + dW + 10, row2Y, 17, amber, { font: 'bold' });
+                    c.text(distTxt, sx, row2Y, 20, softBlue, { font: 'bold' });
+                    c.text(deltaTxt, sx + dW + 10, row2Y, 20, amber, { font: 'bold' });
                 }
             }
 
@@ -2432,11 +2457,11 @@ class CidUi {
             const footY = y + prevH;
             const footH = cardH - prevH;
             c.fillRect(cx0 + 1, footY, cardW - 2, 1, COL.hairline);
-            const lblW = Math.min(cardW - 56, c.textWidth(item.label, 22, { font: sel ? 'bold' : 'label' }));
-            const grpW = 24 + 12 + lblW;
+            const lblW = Math.min(cardW - 56, c.textWidth(item.label, 25, { font: sel ? 'bold' : 'label' }));
+            const grpW = 28 + 10 + lblW;
             const gx0 = cx0 + Math.round((cardW - grpW) / 2);
-            this._drawRadio(c, gx0 + 12, footY + Math.round(footH / 2), sel, accent);
-            c.textClipped(item.label, gx0 + 34, footY + Math.round(footH / 2) + 8, 22, sel ? '#ffffff' : COL.textSec, cardW - 54, { font: sel ? 'bold' : 'label' });
+            this._drawRadio(c, gx0 + 13, footY + Math.round(footH / 2), sel, accent);
+            c.textClipped(item.label, gx0 + 36, footY + Math.round(footH / 2) + 9, 25, sel ? '#ffffff' : COL.textSec, cardW - 54, { font: sel ? 'bold' : 'label' });
 
             this._addHit(cx0, y, cardW, cardH, () => this._setSetting('hudHeadway', item.val), { clip });
         }
@@ -2449,9 +2474,11 @@ class CidUi {
     _renderAlertsDetail(c, x, w, model, lang, accent, s, modes) {
         const units = (model && model.units) || { system: 'us', tempUnit: 'F' };
         const topY = 16;
-        c.text(trRhmi(lang, 'Alerts').toUpperCase(), x, topY + 34, 18, COL.textMute, { font: 'bold' });
+        const alLbl = trRhmi(lang, 'Alerts').toUpperCase();
+        const alBarX = x + Math.max(122, Math.ceil(c.textWidth(alLbl, 21, { font: 'bold' })) + 20);
+        c.text(alLbl, x, topY + 36, 21, COL.textMute, { font: 'bold' });
         this._drawSegmentBar(
-            c, x + 116, topY + 2, 280, 50,
+            c, alBarX, topY + 1, 290, 54,
             modes.alertsEnabled ? 'on' : 'off',
             [['on', trRhmi(lang, 'On')], ['off', trRhmi(lang, 'Off')]],
             (v) => this._setSetting('alertsEnabled', v === 'on'),
@@ -2464,16 +2491,16 @@ class CidUi {
             ];
             let totalW = 0;
             for (let i = 0; i < tabs.length; i++) {
-                totalW += Math.max(130, Math.ceil(c.textWidth(tabs[i][1], 22, { font: 'bold' })) + 38) + 4;
+                totalW += Math.max(134, Math.ceil(c.textWidth(tabs[i][1], 24, { font: 'bold' })) + 34) + 4;
             }
-            this._drawSubTabs(c, x + w - totalW, topY, tabs, this.alertsSub, (id) => this.setAlertsSub(id), accent);
+            this._drawSubTabs(c, x + w - totalW, topY + 1, tabs, this.alertsSub, (id) => this.setAlertsSub(id), accent);
         } else {
             c.textClipped(tr(lang, 'cid.paused.prefsSaved', 'Paused · Preferences saved'),
-                x + w, topY + 34, 19, COL.textMute, w - 420, { font: 'label', align: 'right' });
+                x + w, topY + 36, 22, COL.textMute, w - 440, { font: 'label', align: 'right' });
         }
-        c.fillRect(x, 82, w, 1, COL.hairlineStrong);
+        c.fillRect(x, 84, w, 1, COL.hairlineStrong);
 
-        const bodyY = 92;
+        const bodyY = 94;
         const bodyH = this.h - bodyY - 14;
         if (!modes.alertsEnabled) {
             const cnt = [
@@ -2528,30 +2555,30 @@ class CidUi {
             const hasAny = activeKeys.length > 0 || Boolean(pa);
 
             // Active Preview status row + Clear button
-            c.text(trRhmi(lang, 'Active Alert Preview').toUpperCase(), x + 14, y + 26, 17, COL.textMute, { font: 'bold' });
+            c.text(trRhmi(lang, 'Active Alert Preview').toUpperCase(), x + 14, y + 28, 20, COL.textMute, { font: 'bold' });
             const stText = activeKeys.length > 1
                 ? tr(lang, 'ui.alertPrev.multiLeft', '{0} alerts cycling ({1}s left)', activeKeys.length, rem)
                 : (pa
                     ? tr(lang, 'ui.alertPrev.left', '{0} ({1}s left)', (pa.hudText || pa.label), rem)
                     : tr(lang, 'cid.alertPrev.multiHint', 'Select one or more alerts to cycle on cluster & HUD'));
-            c.textClipped(stText, x + 14, y + 58, 23, hasAny ? COL.amberText : COL.textMute, w - 330, { font: 'label' });
+            c.textClipped(stText, x + 14, y + 64, 26, hasAny ? COL.amberText : COL.textMute, w - 348, { font: 'label' });
 
-            const clrW = 276;
+            const clrW = 304;
             const clrX = x + w - clrW - 10;
-            c.fillRect(clrX, y + 18, clrW, 46, hasAny ? accent.fill : '#0d0f13');
-            c.strokeRect(clrX, y + 18, clrW, 46, 1, hasAny ? accent.hex : [255, 255, 255, 32]);
-            c.textClipped(trRhmi(lang, 'Clear Active Preview'), clrX + clrW / 2, y + 48, 20, hasAny ? '#ffffff' : COL.textDim, clrW - 16, { font: 'label', align: 'center' });
+            c.fillRect(clrX, y + 18, clrW, 50, hasAny ? accent.fill : '#0d0f13');
+            c.strokeRect(clrX, y + 18, clrW, 50, 1, hasAny ? accent.hex : [255, 255, 255, 32]);
+            c.textClipped(trRhmi(lang, 'Clear Active Preview'), clrX + clrW / 2, y + 51, 23, hasAny ? '#ffffff' : COL.textDim, clrW - 16, { font: 'label', align: 'center' });
             if (hasAny) {
-                this._addHit(clrX, y + 18, clrW, 46, () => {
+                this._addHit(clrX, y + 18, clrW, 50, () => {
                     if (this.actions.clearAlertPreview) this.actions.clearAlertPreview();
                     this.requestRedraw();
                 }, { clip });
             }
-            c.fillRect(x, y + 78, w, 1, COL.hairlineStrong);
-            y += 82;
+            c.fillRect(x, y + 84, w, 1, COL.hairlineStrong);
+            y += 88;
 
             // 2-column grid of all 10 alert triggers (multi-select: tap any combination to cycle together)
-            const rowH = 78;
+            const rowH = 88;
             for (let i = 0; i < ALERT_PREVIEW_ROWS.length; i++) {
                 const row = ALERT_PREVIEW_ROWS[i];
                 const col = i % 2;
@@ -2563,16 +2590,16 @@ class CidUi {
                     c.fillRect(rx, ry, colW, rowH - 1, accent.fill);
                     c.fillRect(rx, ry, 4, rowH - 1, accent.hex);
                 }
-                c.fillRect(rx + 16, ry + 33, 12, 12, row.sev === 'red' ? COL.red : COL.amber);
+                c.fillRect(rx + 16, ry + 37, 14, 14, row.sev === 'red' ? COL.red : COL.amber);
                 const titleTxt = stripPreviewPrefix(trRhmi(lang, row.label));
-                c.textClipped(titleTxt, rx + 42, ry + 36, 23, COL.textPri, colW - 176, { font: 'label' });
+                c.textClipped(titleTxt, rx + 44, ry + 40, 26, COL.textPri, colW - 196, { font: 'label' });
                 const sevTxt = row.sev === 'red' ? tr(lang, 'cid.sev.crit', 'Critical') : tr(lang, 'cid.sev.warn', 'Warning');
-                c.textClipped(sevTxt, rx + 42, ry + 63, 18, COL.textMute, colW - 176, { font: 'label' });
+                c.textClipped(sevTxt, rx + 44, ry + 71, 21, COL.textMute, colW - 196, { font: 'label' });
                 if (isAct) {
                     c.textClipped(tr(lang, 'ui.main.active', 'Active'),
-                        rx + colW - 56, ry + 47, 19, '#ffffff', 96, { font: 'bold', align: 'right' });
+                        rx + colW - 60, ry + 52, 22, '#ffffff', 102, { font: 'bold', align: 'right' });
                 }
-                this._drawCheckbox(c, rx + colW - 42, ry + Math.round((rowH - 26) / 2), isAct, accent);
+                this._drawCheckbox(c, rx + colW - 46, ry + Math.round((rowH - 34) / 2), isAct, accent);
                 c.fillRect(rx, ry + rowH - 1, colW, 1, COL.hairline);
                 this._addHit(rx, ry, colW, rowH, () => {
                     if (this.actions.triggerAlertPreview) this.actions.triggerAlertPreview(row.key);
@@ -2607,16 +2634,16 @@ class CidUi {
 
         y1 = this._drawSectionHeader(c, x, y1 + 12, colW, trRhmi(lang, 'About'), null, null, clip);
         // Cluster+ Version (info row)
-        c.textClipped(trRhmi(lang, 'Cluster+ Version'), x + 14, y1 + 42, 24, COL.textSec, colW - 190, { font: 'label' });
-        c.textClipped('v' + this.appVersion, x + colW - 14, y1 + 42, 24, COL.textPri, 160, { font: 'bold', align: 'right' });
-        c.fillRect(x, y1 + 66, colW, 1, COL.hairline);
-        y1 += 68;
+        c.textClipped(trRhmi(lang, 'Cluster+ Version'), x + 14, y1 + 47, 27, COL.textSec, colW - 196, { font: 'label' });
+        c.textClipped('v' + this.appVersion, x + colW - 14, y1 + 47, 27, COL.textPri, 166, { font: 'bold', align: 'right' });
+        c.fillRect(x, y1 + 74, colW, 1, COL.hairline);
+        y1 += 76;
 
         // GitHub Repository (info row)
-        c.textClipped(trRhmi(lang, 'GitHub Repository'), x + 14, y1 + 42, 24, COL.textSec, colW - 350, { font: 'label' });
-        c.textClipped('github.com/chyiz/mgu-apps', x + colW - 14, y1 + 42, 22, COL.textSec, 340, { font: 'label', align: 'right' });
-        c.fillRect(x, y1 + 66, colW, 1, COL.hairline);
-        y1 += 68;
+        c.textClipped(trRhmi(lang, 'GitHub Repository'), x + 14, y1 + 47, 27, COL.textSec, colW - 368, { font: 'label' });
+        c.textClipped('github.com/chyiz/mgu-apps', x + colW - 14, y1 + 47, 24, COL.textSec, 356, { font: 'label', align: 'right' });
+        c.fillRect(x, y1 + 74, colW, 1, COL.hairline);
+        y1 += 76;
 
         // Open-Source Credits clickable row (opens popup screen!)
         y1 = this._drawPickerRow(
@@ -2664,17 +2691,17 @@ class CidUi {
     _renderDiagDetail(c, x, w, model, lang, accent, s) {
         const t = (model && model.telemetry) || {};
         const topY = 16;
-        const btnH = 50;
+        const btnH = 54;
 
         // Read UDS Sensors Now button
         const readLbl = this.actions.isReadingUds && this.actions.isReadingUds()
             ? tr(lang, 'ui.probe.reading', 'Reading UDS...')
             : trRhmi(lang, 'Read UDS Sensors Now');
-        const readW = Math.min(360, Math.max(250, Math.ceil(c.textWidth(readLbl, 21, { font: 'label' })) + 40));
-        c.fillRect(x, topY + 2, readW, btnH, accent.fill);
-        c.strokeRect(x, topY + 2, readW, btnH, 1, accent.hex);
-        c.textClipped(readLbl, x + readW / 2, topY + 35, 21, '#ffffff', readW - 20, { font: 'label', align: 'center' });
-        this._addHit(x, topY + 2, readW, btnH, () => {
+        const readW = Math.min(360, Math.max(260, Math.ceil(c.textWidth(readLbl, 23, { font: 'label' })) + 38));
+        c.fillRect(x, topY + 1, readW, btnH, accent.fill);
+        c.strokeRect(x, topY + 1, readW, btnH, 1, accent.hex);
+        c.textClipped(readLbl, x + readW / 2, topY + 37, 23, '#ffffff', readW - 20, { font: 'label', align: 'center' });
+        this._addHit(x, topY + 1, readW, btnH, () => {
             if (this.actions.readUdsNow) this.actions.readUdsNow();
             this.showToast(tr(lang, 'ui.probe.reading', 'Reading UDS...'));
         });
@@ -2685,11 +2712,11 @@ class CidUi {
             ? tr(lang, 'ui.probe.recording', 'Recording Probe ({0}s)...', probeRem)
             : trRhmi(lang, 'Record 30s Brake & HUD Nav Probe');
         const probeX = x + readW + 14;
-        const probeW = Math.min(480, Math.max(330, Math.ceil(c.textWidth(probeLbl, 21, { font: 'label' })) + 40));
-        c.fillRect(probeX, topY + 2, probeW, btnH, probeRem > 0 ? COL.amberFill : COL.btnBg);
-        c.strokeRect(probeX, topY + 2, probeW, btnH, 1, probeRem > 0 ? [245, 158, 11, 175] : COL.btnBorder);
-        c.textClipped(probeLbl, probeX + probeW / 2, topY + 35, 21, probeRem > 0 ? COL.amberText : COL.textPri, probeW - 20, { font: 'label', align: 'center' });
-        this._addHit(probeX, topY + 2, probeW, btnH, () => {
+        const probeW = Math.min(490, Math.max(340, Math.ceil(c.textWidth(probeLbl, 23, { font: 'label' })) + 38));
+        c.fillRect(probeX, topY + 1, probeW, btnH, probeRem > 0 ? COL.amberFill : COL.btnBg);
+        c.strokeRect(probeX, topY + 1, probeW, btnH, 1, probeRem > 0 ? [245, 158, 11, 175] : COL.btnBorder);
+        c.textClipped(probeLbl, probeX + probeW / 2, topY + 37, 23, probeRem > 0 ? COL.amberText : COL.textPri, probeW - 20, { font: 'label', align: 'center' });
+        this._addHit(probeX, topY + 1, probeW, btnH, () => {
             if (this.actions.startProbe) this.actions.startProbe();
             this.showToast(tr(lang, 'ui.probe.recording', 'Recording Probe ({0}s)...', 30));
         });
@@ -2698,21 +2725,21 @@ class CidUi {
         const demoVal = s.demo || 'auto';
         const demoLbl = this._settingOptionLabel('demo', demoVal, lang);
         const demoPrefix = tr(lang, 'ui.main.demo', 'Demo') + ': ';
-        const demoW = Math.min(440, Math.max(250, Math.ceil(c.textWidth(demoPrefix + demoLbl, 21, { font: 'label' })) + 64));
+        const demoW = Math.min(450, Math.max(260, Math.ceil(c.textWidth(demoPrefix + demoLbl, 23, { font: 'label' })) + 64));
         const demoX = x + w - demoW;
-        c.fillRect(demoX, topY + 2, demoW, btnH, COL.btnBg);
-        c.strokeRect(demoX, topY + 2, demoW, btnH, 1, COL.btnBorder);
-        const prefW = c.textWidth(demoPrefix, 21, { font: 'label' });
-        c.text(demoPrefix, demoX + 18, topY + 35, 21, COL.textMute, { font: 'label' });
+        c.fillRect(demoX, topY + 1, demoW, btnH, COL.btnBg);
+        c.strokeRect(demoX, topY + 1, demoW, btnH, 1, COL.btnBorder);
+        const prefW = c.textWidth(demoPrefix, 23, { font: 'label' });
+        c.text(demoPrefix, demoX + 18, topY + 37, 23, COL.textMute, { font: 'label' });
         const demoForced = demoVal !== 'auto' && demoVal !== 'off';
-        c.textClipped(demoLbl, demoX + 18 + prefW, topY + 35, 21, demoForced ? COL.amberText : '#ffffff', demoW - prefW - 52, { font: demoForced ? 'bold' : 'label' });
-        this._drawChevronRight(c, demoX + demoW - 18, topY + 27, COL.textMute);
-        this._addHit(demoX, topY + 2, demoW, btnH, () => this.openPicker('demo', trRhmi(lang, 'Demo data')));
+        c.textClipped(demoLbl, demoX + 18 + prefW, topY + 37, 23, demoForced ? COL.amberText : '#ffffff', demoW - prefW - 52, { font: demoForced ? 'bold' : 'label' });
+        this._drawChevronRight(c, demoX + demoW - 18, topY + 28, COL.textMute);
+        this._addHit(demoX, topY + 1, demoW, btnH, () => this.openPicker('demo', trRhmi(lang, 'Demo data')));
 
-        c.fillRect(x, 82, w, 1, COL.hairlineStrong);
+        c.fillRect(x, 84, w, 1, COL.hairlineStrong);
 
         // Scrollable 2-column grouped diagnostic rows
-        const bodyY = 90;
+        const bodyY = 92;
         const bodyH = this.h - bodyY - 14;
         const clip = this._beginDetailScroll(c, x, bodyY, w, bodyH);
         const groups = this.getDiagGroups(model, lang) || [];
@@ -2725,7 +2752,7 @@ class CidUi {
             const grp = groups[g];
             y = this._drawSectionHeader(c, x, y, w, grp.title, null, null, clip);
             const rows = grp.rows || [];
-            const rowH = 82;
+            const rowH = 92;
             for (let i = 0; i < rows.length; i++) {
                 const col = i % 2;
                 const rIdx = Math.floor(i / 2);
@@ -2737,8 +2764,8 @@ class CidUi {
                 if (this.diagModal && this.diagModal.group === rGroup && this.diagModal.title === rTitle) {
                     this.diagModal.detail = rDetail;
                 }
-                c.textClipped(rTitle, rx + 12, ry + 32, 19, COL.textMute, colW - 42, { font: 'label' });
-                c.textClipped(rDetail, rx + 12, ry + 63, 20, COL.textPri, colW - 42, { font: 'label' });
+                c.textClipped(rTitle, rx + 12, ry + 35, 22, COL.textMute, colW - 44, { font: 'label' });
+                c.textClipped(rDetail, rx + 12, ry + 71, 24, COL.textPri, colW - 44, { font: 'label' });
                 this._drawChevronRight(c, rx + colW - 18, ry + Math.round(rowH / 2), [255, 255, 255, 68]);
                 c.fillRect(rx, ry + rowH - 1, colW, 1, COL.hairline);
                 this._addHit(rx, ry, colW, rowH, () => this.openDiagDetail(rGroup, rTitle, rDetail), { clip });
@@ -2765,31 +2792,31 @@ class CidUi {
         c.fillRect(dx, 0, 1, this.h, COL.borderBright);
 
         // Header
-        c.fillRect(dx + 1, 0, DRAWER_W - 1, 90, [0, 0, 0, 95]);
-        c.fillRect(dx + 1, 90, DRAWER_W - 1, 1, COL.hairlineStrong);
-        c.text(tr(lang, 'cid.drawer.select', 'SELECT OPTION').toUpperCase(), dx + 28, 30, 17, COL.textMute, { font: 'bold' });
-        c.textClipped(pk.title, dx + 28, 68, 28, '#ffffff', DRAWER_W - 176, { font: 'label' });
+        c.fillRect(dx + 1, 0, DRAWER_W - 1, 96, [0, 0, 0, 95]);
+        c.fillRect(dx + 1, 96, DRAWER_W - 1, 1, COL.hairlineStrong);
+        c.text(tr(lang, 'cid.drawer.select', 'SELECT OPTION').toUpperCase(), dx + 28, 32, 20, COL.textMute, { font: 'bold' });
+        c.textClipped(pk.title, dx + 28, 74, 32, '#ffffff', DRAWER_W - 196, { font: 'label' });
 
         // Close button
-        const closeW = 118, closeX = this.w - closeW - 24;
-        c.fillRect(closeX, 22, closeW, 46, COL.btnBg);
-        c.strokeRect(closeX, 22, closeW, 46, 1, COL.btnBorder);
-        c.textClipped(tr(lang, 'cid.act.close', 'Close'), closeX + closeW / 2, 52, 21, COL.textPri, closeW - 14, { font: 'label', align: 'center' });
-        this._addHit(closeX, 22, closeW, 46, () => this.closeOverlay(), { overlay: true });
+        const closeW = 132, closeX = this.w - closeW - 24;
+        c.fillRect(closeX, 23, closeW, 50, COL.btnBg);
+        c.strokeRect(closeX, 23, closeW, 50, 1, COL.btnBorder);
+        c.textClipped(tr(lang, 'cid.act.close', 'Close'), closeX + closeW / 2, 56, 24, COL.textPri, closeW - 14, { font: 'label', align: 'center' });
+        this._addHit(closeX, 23, closeW, 50, () => this.closeOverlay(), { overlay: true });
 
         // Optional explanation banner above the choice list
-        let listY = 92;
+        let listY = 98;
         if (pk.desc) {
-            const dLines = c.wrapText(pk.desc, 20, DRAWER_W - 84, { font: 'label' }, 4);
+            const dLines = c.wrapText(pk.desc, 23, DRAWER_W - 84, { font: 'label' }, 4);
             const boxX = dx + 26;
-            const boxY = 106;
+            const boxY = 112;
             const boxW = DRAWER_W - 52;
-            const boxH = dLines.length * 28 + 26;
+            const boxH = dLines.length * 32 + 28;
             c.fillRect(boxX, boxY, boxW, boxH, [255, 255, 255, 11]);
             c.strokeRect(boxX, boxY, boxW, boxH, 1, [255, 255, 255, 34]);
             c.fillRect(boxX, boxY, 3, boxH, accent.hex);
             for (let li = 0; li < dLines.length; li++) {
-                c.text(dLines[li], boxX + 18, boxY + 31 + li * 28, 20, COL.textSec, { font: 'label' });
+                c.text(dLines[li], boxX + 18, boxY + 35 + li * 32, 23, COL.textSec, { font: 'label' });
             }
             listY = boxY + boxH + 14;
             c.fillRect(dx + 1, listY - 1, DRAWER_W - 1, 1, COL.hairlineStrong);
@@ -2800,7 +2827,7 @@ class CidUi {
         const clip = { x: dx + 1, y: listY, w: DRAWER_W - 1, h: listH };
         c.setClip(clip.x, clip.y, clip.w, clip.h);
 
-        const rowH = 78;
+        const rowH = 88;
         const opts = pk.opts || [];
         let y = listY - this.drawerScroll;
         for (let i = 0; i < opts.length; i++) {
@@ -2811,8 +2838,8 @@ class CidUi {
                 c.fillRect(dx + 1, y, DRAWER_W - 1, rowH - 1, accent.fill);
                 c.fillRect(dx + 1, y, 4, rowH - 1, accent.hex);
             }
-            c.textClipped(label, dx + 30, y + 48, 25, sel ? '#ffffff' : [255, 255, 255, 215], DRAWER_W - 102, { font: sel ? 'bold' : 'label' });
-            this._drawRadio(c, this.w - 42, y + Math.round(rowH / 2), sel, accent);
+            c.textClipped(label, dx + 30, y + 54, 28, sel ? '#ffffff' : [255, 255, 255, 215], DRAWER_W - 104, { font: sel ? 'bold' : 'label' });
+            this._drawRadio(c, this.w - 44, y + Math.round(rowH / 2), sel, accent);
             c.fillRect(dx + 1, y + rowH - 1, DRAWER_W - 1, 1, COL.hairline);
             this._addHit(dx + 1, y, DRAWER_W - 1, rowH, () => {
                 this.picker = null;
@@ -2849,37 +2876,37 @@ class CidUi {
         c.fillRect(dx, 0, 1, this.h, COL.borderBright);
 
         // Header
-        c.fillRect(dx + 1, 0, CREDITS_W - 1, 90, [0, 0, 0, 95]);
-        c.fillRect(dx + 1, 90, CREDITS_W - 1, 1, COL.hairlineStrong);
-        c.text(trRhmi(lang, 'Third-party licenses and attributions').toUpperCase(), dx + 32, 30, 17, COL.textMute, { font: 'bold' });
-        c.textClipped(trRhmi(lang, 'Open-Source Credits'), dx + 32, 68, 30, '#ffffff', CREDITS_W - 196, { font: 'label' });
+        c.fillRect(dx + 1, 0, CREDITS_W - 1, 96, [0, 0, 0, 95]);
+        c.fillRect(dx + 1, 96, CREDITS_W - 1, 1, COL.hairlineStrong);
+        c.text(trRhmi(lang, 'Third-party licenses and attributions').toUpperCase(), dx + 32, 32, 20, COL.textMute, { font: 'bold' });
+        c.textClipped(trRhmi(lang, 'Open-Source Credits'), dx + 32, 74, 33, '#ffffff', CREDITS_W - 210, { font: 'label' });
 
         // Close button
-        const closeW = 118, closeX = this.w - closeW - 28;
-        c.fillRect(closeX, 22, closeW, 46, COL.btnBg);
-        c.strokeRect(closeX, 22, closeW, 46, 1, COL.btnBorder);
-        c.textClipped(tr(lang, 'cid.act.close', 'Close'), closeX + closeW / 2, 52, 21, COL.textPri, closeW - 14, { font: 'label', align: 'center' });
-        this._addHit(closeX, 22, closeW, 46, () => this.closeOverlay(), { overlay: true });
+        const closeW = 132, closeX = this.w - closeW - 28;
+        c.fillRect(closeX, 23, closeW, 50, COL.btnBg);
+        c.strokeRect(closeX, 23, closeW, 50, 1, COL.btnBorder);
+        c.textClipped(tr(lang, 'cid.act.close', 'Close'), closeX + closeW / 2, 56, 24, COL.textPri, closeW - 14, { font: 'label', align: 'center' });
+        this._addHit(closeX, 23, closeW, 50, () => this.closeOverlay(), { overlay: true });
 
         // Scrollable attributions list
-        const listY = 94;
+        const listY = 98;
         const listH = this.h - listY;
         const clip = { x: dx + 1, y: listY, w: CREDITS_W - 1, h: listH };
         c.setClip(clip.x, clip.y, clip.w, clip.h);
 
-        const rowH = 118;
+        const rowH = 128;
         let y = listY - this.drawerScroll;
         for (let i = 0; i < OPEN_SOURCE_CREDITS.length; i++) {
             const item = OPEN_SOURCE_CREDITS[i];
             const badgeTxt = item.license;
-            const badgeW = Math.ceil(c.textWidth(badgeTxt, 18, { font: 'bold' })) + 28;
+            const badgeW = Math.ceil(c.textWidth(badgeTxt, 21, { font: 'bold' })) + 30;
             const badgeX = this.w - 32 - badgeW;
-            c.fillRect(badgeX, y + 24, badgeW, 34, [255, 255, 255, 16]);
-            c.strokeRect(badgeX, y + 24, badgeW, 34, 1, [255, 255, 255, 48]);
-            c.text(badgeTxt, badgeX + badgeW / 2, y + 48, 18, COL.textPri, { font: 'bold', align: 'center' });
+            c.fillRect(badgeX, y + 24, badgeW, 38, [255, 255, 255, 16]);
+            c.strokeRect(badgeX, y + 24, badgeW, 38, 1, [255, 255, 255, 48]);
+            c.text(badgeTxt, badgeX + badgeW / 2, y + 51, 21, COL.textPri, { font: 'bold', align: 'center' });
 
-            c.textClipped(trRhmi(lang, item.titleEn), dx + 32, y + 48, 26, '#ffffff', CREDITS_W - badgeW - 92, { font: 'bold' });
-            c.textClipped(trRhmi(lang, item.subEn), dx + 32, y + 88, 21, COL.textSec, CREDITS_W - 64, { font: 'label' });
+            c.textClipped(trRhmi(lang, item.titleEn), dx + 32, y + 52, 29, '#ffffff', CREDITS_W - badgeW - 96, { font: 'bold' });
+            c.textClipped(trRhmi(lang, item.subEn), dx + 32, y + 96, 24, COL.textSec, CREDITS_W - 64, { font: 'label' });
             c.fillRect(dx + 1, y + rowH - 1, CREDITS_W - 1, 1, COL.hairline);
             y += rowH;
         }
@@ -2899,7 +2926,7 @@ class CidUi {
         c.fillRect(0, 0, this.w, this.h, [0, 0, 0, 200]);
         this._addHit(0, 0, this.w, this.h, () => this.closeOverlay(), { focusable: false, overlay: true });
 
-        const mw = Math.min(1020, this.w - 160);
+        const mw = Math.min(1080, this.w - 140);
         const bodyParas = String(m.body || '').split('\n');
         const wrapped = [];
         for (let p = 0; p < bodyParas.length; p++) {
@@ -2908,11 +2935,11 @@ class CidUi {
                 wrapped.push('');
                 continue;
             }
-            const ls = c.wrapText(para, 22, mw - 76, { font: 'label' }, 5);
+            const ls = c.wrapText(para, 25, mw - 76, { font: 'label' }, 5);
             for (let k = 0; k < ls.length; k++) wrapped.push(ls[k]);
         }
         const hasDontShow = Boolean(m.dontShowLabel);
-        const mh = Math.min(this.h - 60, 186 + wrapped.length * 30 + (hasDontShow ? 66 : 0));
+        const mh = Math.min(this.h - 48, 200 + wrapped.length * 34 + (hasDontShow ? 72 : 0));
         const mx = Math.round((this.w - mw) / 2);
         const my = Math.round((this.h - mh) / 2);
 
@@ -2924,26 +2951,26 @@ class CidUi {
         c.fillRect(mx, my, mw, 4, COL.amber);
 
         // Header with warning icon
-        this._drawIcon(c, 'alerts', mx + 44, my + 48, COL.amber);
-        c.textClipped(m.title || '', mx + 72, my + 56, 28, '#ffffff', mw - 108, { font: 'bold' });
-        c.fillRect(mx + 28, my + 82, mw - 56, 1, COL.hairlineStrong);
+        this._drawIcon(c, 'alerts', mx + 44, my + 50, COL.amber);
+        c.textClipped(m.title || '', mx + 74, my + 60, 31, '#ffffff', mw - 110, { font: 'bold' });
+        c.fillRect(mx + 28, my + 86, mw - 56, 1, COL.hairlineStrong);
 
         // Body text
-        let ty = my + 114;
+        let ty = my + 122;
         for (let i = 0; i < wrapped.length; i++) {
             if (wrapped[i]) {
-                c.text(wrapped[i], mx + 38, ty, 22, COL.textSec, { font: 'label' });
+                c.text(wrapped[i], mx + 38, ty, 25, COL.textSec, { font: 'label' });
             }
-            ty += wrapped[i] ? 30 : 18;
+            ty += wrapped[i] ? 35 : 20;
         }
 
         // Optional "Do not show again" checkbox row
         if (hasDontShow) {
-            const ckY = my + mh - 148;
+            const ckY = my + mh - 158;
             c.fillRect(mx + 28, ckY, mw - 56, 1, COL.hairline);
-            const ckRowH = 58;
-            this._drawCheckbox(c, mx + 38, ckY + 14, Boolean(m.dontShowAgain), accent, false);
-            c.textClipped(m.dontShowLabel, mx + 84, ckY + 37, 22, COL.textPri, mw - 130, { font: 'label' });
+            const ckRowH = 64;
+            this._drawCheckbox(c, mx + 38, ckY + 15, Boolean(m.dontShowAgain), accent, false);
+            c.textClipped(m.dontShowLabel, mx + 88, ckY + 41, 25, COL.textPri, mw - 134, { font: 'label' });
             this._addHit(mx + 28, ckY + 2, mw - 56, ckRowH, () => {
                 m.dontShowAgain = !m.dontShowAgain;
                 this.requestRedraw();
@@ -2951,22 +2978,22 @@ class CidUi {
         }
 
         // Bottom action buttons: Cancel + Confirm
-        const btnY = my + mh - 74;
-        const btnH = 52;
+        const btnY = my + mh - 78;
+        const btnH = 56;
         const btnGap = 18;
-        const cancelW = 220;
-        const confirmW = 340;
+        const cancelW = 240;
+        const confirmW = 380;
         const confirmX = mx + mw - 32 - confirmW;
         const cancelX = confirmX - btnGap - cancelW;
 
         c.fillRect(cancelX, btnY, cancelW, btnH, COL.btnBg);
         c.strokeRect(cancelX, btnY, cancelW, btnH, 1, COL.btnBorder);
-        c.textClipped(m.cancelLabel || tr(lang, 'cid.act.cancel', 'Cancel'), cancelX + cancelW / 2, btnY + 34, 22, COL.textPri, cancelW - 18, { font: 'label', align: 'center' });
+        c.textClipped(m.cancelLabel || tr(lang, 'cid.act.cancel', 'Cancel'), cancelX + cancelW / 2, btnY + 37, 25, COL.textPri, cancelW - 18, { font: 'label', align: 'center' });
         this._addHit(cancelX, btnY, cancelW, btnH, () => this.closeOverlay(), { overlay: true });
 
         c.fillRect(confirmX, btnY, confirmW, btnH, accent.fillStrong);
         c.strokeRect(confirmX, btnY, confirmW, btnH, 1, accent.hex);
-        c.textClipped(m.confirmLabel || tr(lang, 'cid.warn.confirm', 'I Understand, Unlock'), confirmX + confirmW / 2, btnY + 34, 22, '#ffffff', confirmW - 18, { font: 'bold', align: 'center' });
+        c.textClipped(m.confirmLabel || tr(lang, 'cid.warn.confirm', 'I Understand, Unlock'), confirmX + confirmW / 2, btnY + 37, 25, '#ffffff', confirmW - 18, { font: 'bold', align: 'center' });
         this._addHit(confirmX, btnY, confirmW, btnH, () => {
             const cb = m.onConfirm;
             const persist = Boolean(m.dontShowAgain);
@@ -2986,22 +3013,22 @@ class CidUi {
         c.fillRect(0, 0, this.w, this.h, [0, 0, 0, 200]);
         this._addHit(0, 0, this.w, this.h, () => this.closeOverlay(), { focusable: false, overlay: true });
 
-        const mw = Math.min(1120, this.w - 140);
-        const titleLines = c.wrapText(m.title || '', 26, mw - 76, { font: 'bold' }, 3);
+        const mw = Math.min(1180, this.w - 120);
+        const titleLines = c.wrapText(m.title || '', 30, mw - 76, { font: 'bold' }, 3);
         const rawDetail = String(m.detail == null ? '--' : m.detail);
         const detailParas = rawDetail.split('\n');
         const detailLines = [];
         for (let p = 0; p < detailParas.length; p++) {
-            const ls = c.wrapText(detailParas[p], 23, mw - 116, { font: 'label' }, 8);
+            const ls = c.wrapText(detailParas[p], 26, mw - 116, { font: 'label' }, 8);
             for (let k = 0; k < ls.length && detailLines.length < 8; k++) {
                 detailLines.push(ls[k]);
             }
         }
         if (!detailLines.length) detailLines.push('--');
 
-        const headH = 54 + titleLines.length * 34;
-        const boxH = Math.max(82, detailLines.length * 34 + 34);
-        const mh = Math.min(this.h - 60, headH + 22 + boxH + 88);
+        const headH = 58 + titleLines.length * 38;
+        const boxH = Math.max(88, detailLines.length * 38 + 38);
+        const mh = Math.min(this.h - 48, headH + 22 + boxH + 92);
         const mx = Math.round((this.w - mw) / 2);
         const my = Math.round((this.h - mh) / 2);
 
@@ -3014,10 +3041,10 @@ class CidUi {
 
         // Group micro-header + untruncated wrapped title
         if (m.group) {
-            c.textClipped(String(m.group).toUpperCase(), mx + 36, my + 38, 17, COL.textMute, mw - 72, { font: 'bold' });
+            c.textClipped(String(m.group).toUpperCase(), mx + 36, my + 40, 20, COL.textMute, mw - 72, { font: 'bold' });
         }
         for (let i = 0; i < titleLines.length; i++) {
-            c.text(titleLines[i], mx + 36, my + 74 + i * 34, 26, '#ffffff', { font: 'bold' });
+            c.text(titleLines[i], mx + 36, my + 80 + i * 38, 30, '#ffffff', { font: 'bold' });
         }
         const divY = my + headH + 6;
         c.fillRect(mx + 32, divY, mw - 64, 1, COL.hairlineStrong);
@@ -3026,23 +3053,23 @@ class CidUi {
         const boxX = mx + 36;
         const boxY = divY + 18;
         const boxW = mw - 72;
-        const availBoxH = Math.max(72, (my + mh - 86) - boxY);
+        const availBoxH = Math.max(76, (my + mh - 90) - boxY);
         c.fillRect(boxX, boxY, boxW, availBoxH, [0, 0, 0, 105]);
         c.strokeRect(boxX, boxY, boxW, availBoxH, 1, [255, 255, 255, 36]);
         for (let i = 0; i < detailLines.length; i++) {
-            const ly = boxY + 40 + i * 34;
+            const ly = boxY + 44 + i * 38;
             if (ly > boxY + availBoxH - 10) break;
-            c.text(detailLines[i], boxX + 20, ly, 23, COL.textPri, { font: 'label' });
+            c.text(detailLines[i], boxX + 20, ly, 26, COL.textPri, { font: 'label' });
         }
 
         // Bottom Close button
-        const btnW = 200;
-        const btnH = 50;
+        const btnW = 220;
+        const btnH = 54;
         const btnX = mx + mw - 36 - btnW;
-        const btnY = my + mh - 70;
+        const btnY = my + mh - 74;
         c.fillRect(btnX, btnY, btnW, btnH, accent.fill);
         c.strokeRect(btnX, btnY, btnW, btnH, 1, accent.hex);
-        c.textClipped(tr(lang, 'cid.act.close', 'Close'), btnX + btnW / 2, btnY + 33, 22, '#ffffff', btnW - 16, { font: 'bold', align: 'center' });
+        c.textClipped(tr(lang, 'cid.act.close', 'Close'), btnX + btnW / 2, btnY + 36, 25, '#ffffff', btnW - 16, { font: 'bold', align: 'center' });
         this._addHit(btnX, btnY, btnW, btnH, () => this.closeOverlay(), { overlay: true, selected: true });
     }
 }
