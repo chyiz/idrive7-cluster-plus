@@ -27,6 +27,20 @@ const CREDITS_W = 1040;
 const CLOSED_RESHOW_MS = 700;
 const TICK_FALLBACK_MS = 500;
 const LIVE_THROTTLE_MS = 500;
+const SLIDER_COMMIT_DEBOUNCE_MS = 220;
+
+// Settings whose commit updates derived model fields (units, language, vehicle, demo)
+// and therefore should still trigger a follow-up CID redraw after settings.set() completes.
+const MODEL_DERIVED_KEYS = {
+    language: true,
+    unitSystem: true,
+    tempUnit: true,
+    pressUnit: true,
+    evEffUnit: true,
+    fuelEffUnit: true,
+    vehicle: true,
+    demo: true,
+};
 
 const ACCENTS = {
     comfort: { hex: '#c82828', rgb: [200, 40, 40], fill: [200, 40, 40, 40], fillStrong: [200, 40, 40, 62] },
@@ -217,6 +231,16 @@ class CidUi {
         this._started = false;
         this._lastDriveMode = 'comfort';
         this._lastLang = null;
+
+        // Async optimistic setting commits + trailing slider debounce so CID GPU UI responds
+        // immediately instead of blocking behind disk persistence, RHMI sync, and Cluster/HUD repaints.
+        this.asyncCommit = typeof opts.asyncCommit === 'boolean' ? opts.asyncCommit : null;
+        this.sliderDebounceMs = typeof opts.sliderDebounceMs === 'number'
+            ? opts.sliderDebounceMs
+            : SLIDER_COMMIT_DEBOUNCE_MS;
+        this._pendingSettings = Object.create(null);
+        this._commitTimers = Object.create(null);
+        this._committingSelf = false;
 
         this._bindGpuEvents();
     }
@@ -429,6 +453,7 @@ class CidUi {
 
     onSettingsChanged() {
         if (!this.shown) return;
+        if (this._committingSelf) return;
         this.requestRedraw(true);
     }
 
@@ -465,6 +490,7 @@ class CidUi {
         this.hits = [];
         this.focusIdx = -1;
         this.editingSlider = null;
+        this._flushAllPendingSettings();
         this._stopTimers();
         this._lastFrameHash = 0;
         this._lastFrameLen = -1;
@@ -613,7 +639,7 @@ class CidUi {
         this.creditsOpen = false;
         this.confirmModal = null;
         this.diagModal = null;
-        this.editingSlider = null;
+        this._exitSliderEdit();
         this.detailScroll = 0;
         this.focusIdx = -1;
         const nowDiag = this.view === 'diag';
@@ -630,7 +656,7 @@ class CidUi {
     setClusterSub(sub) {
         const wasCal = this.clusterSub === 'cal';
         this.clusterSub = sub;
-        this.editingSlider = null;
+        this._exitSliderEdit();
         this.detailScroll = 0;
         this.focusIdx = -1;
         if (wasCal !== (sub === 'cal') && this.actions.setCalActive) {
@@ -641,7 +667,7 @@ class CidUi {
 
     setAlertsSub(sub) {
         this.alertsSub = sub;
-        this.editingSlider = null;
+        this._exitSliderEdit();
         this.detailScroll = 0;
         this.focusIdx = -1;
         this.requestRedraw();
@@ -654,14 +680,14 @@ class CidUi {
         this.creditsOpen = false;
         this.confirmModal = null;
         this.diagModal = null;
-        this.editingSlider = null;
+        this._exitSliderEdit();
         this.drawerScroll = 0;
         this.focusIdx = -1;
         this.requestRedraw();
     }
 
     _isGearDigitUnlocked() {
-        return Boolean(this._gearWarnSessionAck || (this.settings && this.settings.get('gearDigitWarnAck') === true));
+        return Boolean(this._gearWarnSessionAck || this._getSetting('gearDigitWarnAck') === true);
     }
 
     openGearDigitWarning(langArg) {
@@ -669,7 +695,7 @@ class CidUi {
         this.picker = null;
         this.creditsOpen = false;
         this.diagModal = null;
-        this.editingSlider = null;
+        this._exitSliderEdit();
         this.confirmModal = {
             title: tr(lang, 'cid.warn.gearTitle', 'Gear Position Notice'),
             body: tr(
@@ -687,8 +713,8 @@ class CidUi {
             cancelLabel: tr(lang, 'cid.act.cancel', 'Cancel'),
             onConfirm: (persist) => {
                 this._gearWarnSessionAck = true;
-                if (persist && this.settings && typeof this.settings.set === 'function') {
-                    this.settings.set('gearDigitWarnAck', true, 'user');
+                if (persist) {
+                    this._setSetting('gearDigitWarnAck', true, { noRedraw: true });
                 }
             },
         };
@@ -700,7 +726,7 @@ class CidUi {
         this.picker = null;
         this.creditsOpen = false;
         this.confirmModal = null;
-        this.editingSlider = null;
+        this._exitSliderEdit();
         this.diagModal = {
             group: String(group || ''),
             title: String(title || ''),
@@ -710,18 +736,26 @@ class CidUi {
         this.requestRedraw();
     }
 
+    _exitSliderEdit() {
+        if (!this.editingSlider) return false;
+        const key = this.editingSlider.key;
+        this.editingSlider = null;
+        this._flushPendingSoon(key);
+        return true;
+    }
+
     _toggleSliderEdit(key, min, max, step) {
         if (this.editingSlider && this.editingSlider.key === key) {
-            this.editingSlider = null;
+            this._exitSliderEdit();
         } else {
+            this._exitSliderEdit();
             this.editingSlider = { key, min, max, step };
         }
         this.requestRedraw();
     }
 
     closeOverlay() {
-        if (this.editingSlider) {
-            this.editingSlider = null;
+        if (this._exitSliderEdit()) {
             this.requestRedraw();
             return true;
         }
@@ -759,34 +793,126 @@ class CidUi {
         this.picker = null;
         this.confirmModal = null;
         this.diagModal = null;
-        this.editingSlider = null;
+        this._exitSliderEdit();
         this.drawerScroll = 0;
         this.focusIdx = -1;
         this.requestRedraw();
     }
 
-    _setSetting(key, val) {
-        if (this.settings && typeof this.settings.get === 'function' && this.settings.get(key) === val) {
+    _useAsyncCommit() {
+        if (typeof this.asyncCommit === 'boolean') return this.asyncCommit;
+        return Boolean(this.shown && this.gpu && this.gpu.ready && this.gpu.native && this._gpuReady);
+    }
+
+    _hasPending(key) {
+        return Object.prototype.hasOwnProperty.call(this._pendingSettings, key);
+    }
+
+    _getSetting(key) {
+        if (this._hasPending(key)) return this._pendingSettings[key];
+        return this.settings && typeof this.settings.get === 'function' ? this.settings.get(key) : undefined;
+    }
+
+    _effectiveSettings() {
+        const base = (this.settings && this.settings.values) || {};
+        const keys = Object.keys(this._pendingSettings);
+        if (!keys.length) return base;
+        const merged = Object.assign({}, base);
+        for (let i = 0; i < keys.length; i++) {
+            merged[keys[i]] = this._pendingSettings[keys[i]];
+        }
+        return merged;
+    }
+
+    _clearCommitTimer(key) {
+        const t = this._commitTimers[key];
+        if (t) {
+            clearTimeout(t);
+            delete this._commitTimers[key];
+        }
+    }
+
+    _commitSettingNow(key, val) {
+        if (!this.settings || typeof this.settings.set !== 'function') return;
+        const needsDerivedRedraw = Boolean(MODEL_DERIVED_KEYS[key]);
+        const prevCommitting = this._committingSelf;
+        if (!needsDerivedRedraw) this._committingSelf = true;
+        try {
+            this.settings.set(key, val, 'user');
+        } finally {
+            this._committingSelf = prevCommitting;
+        }
+    }
+
+    _flushPendingSetting(key) {
+        this._clearCommitTimer(key);
+        if (!this._hasPending(key)) return false;
+        const val = this._pendingSettings[key];
+        delete this._pendingSettings[key];
+        this._commitSettingNow(key, val);
+        return true;
+    }
+
+    _flushPendingSoon(key) {
+        if (!this._hasPending(key)) return false;
+        if (!this._useAsyncCommit()) {
+            return this._flushPendingSetting(key);
+        }
+        this._clearCommitTimer(key);
+        const t = setTimeout(() => {
+            this._flushPendingSetting(key);
+        }, 0);
+        if (t.unref) t.unref();
+        this._commitTimers[key] = t;
+        return true;
+    }
+
+    _flushAllPendingSettings() {
+        const keys = Object.keys(this._pendingSettings);
+        for (let i = 0; i < keys.length; i++) {
+            this._flushPendingSetting(keys[i]);
+        }
+        const timerKeys = Object.keys(this._commitTimers);
+        for (let i = 0; i < timerKeys.length; i++) {
+            this._clearCommitTimer(timerKeys[i]);
+        }
+    }
+
+    _setSetting(key, val, opts) {
+        if (this._getSetting(key) === val) {
             return false;
         }
-        if (this.settings && typeof this.settings.set === 'function') {
-            this.settings.set(key, val, 'user');
+        const delayMs = opts && typeof opts.debounceMs === 'number' ? opts.debounceMs : 0;
+        const noRedraw = Boolean(opts && opts.noRedraw);
+        if (!this._useAsyncCommit()) {
+            this._clearCommitTimer(key);
+            delete this._pendingSettings[key];
+            this._commitSettingNow(key, val);
+            if (!noRedraw) this.requestRedraw();
+            return true;
         }
-        this.requestRedraw();
+        this._pendingSettings[key] = val;
+        this._clearCommitTimer(key);
+        if (!noRedraw) this.requestRedraw(delayMs === 0);
+        const t = setTimeout(() => {
+            this._flushPendingSetting(key);
+        }, delayMs);
+        if (t.unref) t.unref();
+        this._commitTimers[key] = t;
         return true;
     }
 
     _toggleSetting(key) {
         if (!this.settings) return;
-        this._setSetting(key, !this.settings.get(key));
+        this._setSetting(key, !this._getSetting(key));
     }
 
-    _stepSetting(key, delta, min, max) {
+    _stepSetting(key, delta, min, max, opts) {
         if (!this.settings) return;
-        const cur = Number(this.settings.get(key));
+        const cur = Number(this._getSetting(key));
         const base = isFinite(cur) ? cur : 0;
         const next = clamp(Math.round(base + delta), min, max);
-        this._setSetting(key, next);
+        this._setSetting(key, next, opts);
     }
 
     _settingChoices(key, lang) {
@@ -813,8 +939,7 @@ class CidUi {
     handleTouch(phase, x, y) {
         this.ccuActive = false;
         if (phase === 'down') {
-            if (this.editingSlider) {
-                this.editingSlider = null;
+            if (this._exitSliderEdit()) {
                 this.requestRedraw(false);
             }
             this._touch = {
@@ -868,7 +993,9 @@ class CidUi {
             const t = this._touch;
             this._touch = null;
             const prevSeq = this._frameSeq;
-            if (t && t.dragged) {
+            if (t && t.sliderHit && t.sliderHit.slider) {
+                this._flushPendingSoon(t.sliderHit.slider.key);
+            } else if (t && t.dragged) {
                 if (this._dirty) this.requestRedraw(true);
             } else if (t && !t.sliderHit && !t.dragged) {
                 this._activateAt(x, y);
@@ -877,7 +1004,11 @@ class CidUi {
             return;
         }
         if (phase === 'cancel') {
+            const t = this._touch;
             this._touch = null;
+            if (t && t.sliderHit && t.sliderHit.slider) {
+                this._flushPendingSoon(t.sliderHit.slider.key);
+            }
         }
     }
 
@@ -907,8 +1038,8 @@ class CidUi {
         const raw = sl.min + frac * (sl.max - sl.min);
         const stepped = sl.min + Math.round((raw - sl.min) / sl.step) * sl.step;
         const next = clamp(stepped, sl.min, sl.max);
-        if (this.settings && this.settings.get(sl.key) !== next) {
-            this._setSetting(sl.key, next);
+        if (this.settings && this._getSetting(sl.key) !== next) {
+            this._setSetting(sl.key, next, { debounceMs: this.sliderDebounceMs });
         }
     }
 
@@ -926,6 +1057,7 @@ class CidUi {
 
     handleCcu(ev) {
         if (!ev) return;
+        const prevSeq = this._frameSeq;
         const st = this._ccuState;
         const focusables = this._focusableHits();
         let changed = false;
@@ -943,7 +1075,7 @@ class CidUi {
                     if (this.editingSlider) {
                         // Stock BMW OS7 rotary slider mode: turning the knob adjusts the slider value directly!
                         const es = this.editingSlider;
-                        this._stepSetting(es.key, diff * es.step, es.min, es.max);
+                        this._stepSetting(es.key, diff * es.step, es.min, es.max, { debounceMs: this.sliderDebounceMs });
                         changed = false; // _stepSetting already calls requestRedraw()
                     } else if (focusables.length > 0) {
                         const step = diff > 0 ? 1 : -1;
@@ -964,8 +1096,8 @@ class CidUi {
         if (pressed && !st.press) {
             this.ccuActive = true;
             if (this.editingSlider) {
-                // Second click exits slider edit mode and returns knob to UI item navigation
-                this.editingSlider = null;
+                // Second click exits slider edit mode, flushes final position, and returns knob to UI navigation
+                this._exitSliderEdit();
                 changed = true;
             } else if (this.focusIdx >= 0 && this.focusIdx < focusables.length) {
                 const target = focusables[this.focusIdx];
@@ -1010,7 +1142,6 @@ class CidUi {
         }
         st.tilt = tilt;
 
-        const prevSeq = this._frameSeq;
         if (changed) this.requestRedraw();
         if (this._frameSeq === prevSeq) this._ackInput();
     }
@@ -1250,7 +1381,7 @@ class CidUi {
         c.textClipped(label, x + 14, y + 31, 23, COL.textPri, w - 28, { font: 'label' });
         this._drawSegmentBar(
             c, x + 14, y + 43, w - 28, 46,
-            this.settings ? this.settings.get(key) : opts[0][0],
+            this.settings ? this._getSetting(key) : opts[0][0],
             opts,
             (v) => this._setSetting(key, v),
             accent,
@@ -1262,7 +1393,7 @@ class CidUi {
 
     _drawSliderRow(c, x, y, w, label, key, min, max, step, valText, accent, clip) {
         const rowH = 92;
-        const raw = this.settings ? Number(this.settings.get(key)) : min;
+        const raw = this.settings ? Number(this._getSetting(key)) : min;
         const val = isFinite(raw) ? clamp(raw, min, max) : min;
         const frac = (val - min) / Math.max(1, max - min);
         const centered = min < 0 && max > 0;
@@ -1340,8 +1471,8 @@ class CidUi {
         }, { clip, focusable: true, sliderRow: { key, min, max, step } });
 
         // Hit #2 & #3 (touch-only): subtle - / + end nudges
-        this._addHit(x + 8, barHitY, 40, barHitH, () => this._stepSetting(key, -step, min, max), { clip, focusable: false });
-        this._addHit(x + w - 48, barHitY, 40, barHitH, () => this._stepSetting(key, step, min, max), { clip, focusable: false });
+        this._addHit(x + 8, barHitY, 40, barHitH, () => this._stepSetting(key, -step, min, max, { debounceMs: this.sliderDebounceMs }), { clip, focusable: false });
+        this._addHit(x + w - 48, barHitY, 40, barHitH, () => this._stepSetting(key, step, min, max, { debounceMs: this.sliderDebounceMs }), { clip, focusable: false });
 
         // Hit #4 (touch-only): direct touch tap & drag across the full bar
         this._addHit(trackX - 4, barHitY, trackW + 8, barHitH, () => {}, {
@@ -1383,7 +1514,7 @@ class CidUi {
         const model = this.getModel();
         const lang = this.getLang(model);
         const accent = this._accent(model);
-        const s = (this.settings && this.settings.values) || {};
+        const s = this._effectiveSettings();
         const modes = resolveDisplayModes(s);
 
         this._lastDriveMode = (model && model.telemetry && model.telemetry.driveMode) || 'comfort';
@@ -1765,10 +1896,10 @@ class CidUi {
             const uw = Math.min(rw - 12, tw);
             c.fillRect(x + w - uw, topY + 39, uw, 1, [255, 255, 255, 110]);
             this._addHit(x + w - rw, topY + 4, rw, 46, () => {
-                this._setSetting('mapLeftX', 0);
-                this._setSetting('mapLeftY', 0);
-                this._setSetting('mapRightX', 0);
-                this._setSetting('mapRightY', 0);
+                this._setSetting('mapLeftX', 0, { noRedraw: true });
+                this._setSetting('mapLeftY', 0, { noRedraw: true });
+                this._setSetting('mapRightX', 0, { noRedraw: true });
+                this._setSetting('mapRightY', 0, { noRedraw: true });
                 this.showToast(tr(lang, 'cid.toast.mapReset', 'Map left & right positions reset to 0 px'));
             });
         }
@@ -1989,8 +2120,8 @@ class CidUi {
 
             let y2 = bodyY - this.detailScroll;
             y2 = this._drawSectionHeader(c, col2X, y2, colW, trRhmi(lang, 'Position'), tr(lang, 'cid.act.resetZero', 'Reset 0 px'), () => {
-                this._setSetting('clusterNudgeX', 0);
-                this._setSetting('clusterNudgeY', 0);
+                this._setSetting('clusterNudgeX', 0, { noRedraw: true });
+                this._setSetting('clusterNudgeY', 0, { noRedraw: true });
                 this.showToast(tr(lang, 'cid.toast.clReset', 'Cluster offsets reset to 0 px'));
             }, clip);
             y2 = this._drawSliderRow(c, col2X, y2, colW, trRhmi(lang, 'Cluster readout X offset'), 'clusterNudgeX', -12, 12, 4, fmtSignedPx(s.clusterNudgeX), accent, clip);
@@ -2165,8 +2296,8 @@ class CidUi {
             const uw = Math.min(rw - 12, tw);
             c.fillRect(x + w - uw, topY + 39, uw, 1, [255, 255, 255, 110]);
             this._addHit(x + w - rw, topY + 4, rw, 46, () => {
-                this._setSetting('hudNudgeX', 0);
-                this._setSetting('hudNudgeY', 0);
+                this._setSetting('hudNudgeX', 0, { noRedraw: true });
+                this._setSetting('hudNudgeY', 0, { noRedraw: true });
                 this.showToast(tr(lang, 'cid.toast.hudReset', 'HUD position centered'));
             });
         }
@@ -2620,7 +2751,7 @@ class CidUi {
     _renderPickerDrawer(c, lang, accent) {
         const pk = this.picker;
         const dx = this.w - DRAWER_W;
-        const curVal = this.settings ? this.settings.get(pk.key) : null;
+        const curVal = this.settings ? this._getSetting(pk.key) : null;
 
         // Dim scrim covering left side — tapping outside closes drawer
         c.fillRect(0, 0, dx, this.h, COL.scrim);
@@ -2681,8 +2812,10 @@ class CidUi {
             this._drawRadio(c, this.w - 42, y + Math.round(rowH / 2), sel, accent);
             c.fillRect(dx + 1, y + rowH - 1, DRAWER_W - 1, 1, COL.hairline);
             this._addHit(dx + 1, y, DRAWER_W - 1, rowH, () => {
-                this._setSetting(pk.key, val);
-                this.closeOverlay();
+                this.picker = null;
+                this.drawerScroll = 0;
+                this.focusIdx = -1;
+                if (!this._setSetting(pk.key, val)) this.requestRedraw();
             }, { clip, overlay: true, selected: sel });
             y += rowH;
         }

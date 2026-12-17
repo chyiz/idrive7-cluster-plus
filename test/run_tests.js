@@ -8077,6 +8077,8 @@ function inBox(x, y, box) {
             const hwHits = cid.hits.filter((h) => !h.rail && h.w >= 190 && h.w <= 240 && h.h === 178);
             assert.strictEqual(hwHits.length, 3, 'HUD screen must render 3 visual Lead-car headway preview cards');
             hwHits[1].action();
+            assert.strictEqual(cid._getSetting('hudHeadway'), 'compact', 'Optimistic UI state must reflect compact immediately');
+            await wait(15);
             assert.strictEqual(settings.get('hudHeadway'), 'compact', 'Tapping middle headway preview card must select compact');
 
             // Verify Diagnostics lifecycle hook
@@ -9340,6 +9342,148 @@ function inBox(x, y, box) {
         }
         assert.strictEqual(framesSent, beforeBoundaryFrames, 'No-op boundary turns must not send duplicate identical M_FRAMEs');
         assert.strictEqual(acksSent, beforeBoundaryAcks + 4, 'Every no-op boundary turn must call ackInput() to reset mgu-render deaf watchdog');
+    });
+
+    /* 78. CID UI: async optimistic setting commits + trailing slider debounce */
+    await test('78. CID UI paints GPU frame before async settings commit and debounces continuous sliders', async () => {
+        const { CidUi } = require(path.join(APP_DIR, 'cid_ui'));
+        const appSpec = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'app.json'), 'utf8'));
+        const vals = {};
+        appSpec.settings.forEach((x) => { vals[x.key] = x.default; });
+        vals.hudNudgeX = 0;
+        const events = [];
+        let setCalls = 0;
+        let cidRef = null;
+        const settings = {
+            values: vals,
+            get: (k) => vals[k],
+            set: (k, v) => {
+                setCalls++;
+                vals[k] = v;
+                events.push('set:' + k + '=' + v);
+                if (cidRef) cidRef.onSettingsChanged();
+            },
+            item: (k) => appSpec.settings.find((x) => x.key === k),
+        };
+        let framesSent = 0;
+        const fakeGpu = {
+            ready: true,
+            native: true,
+            visible: true,
+            waiting: false,
+            info: { modes: ['embed'], touch: true, controller: true, embedBox: { x: 108, y: 82, w: 1796, h: 632 } },
+            on() {}, connect() {}, close() {}, mode() {}, place() {}, fps() {},
+            claim() {}, show() {}, grab() {}, alive() {}, atlas() {}, ackInput() {},
+            frameWords() {
+                framesSent++;
+                events.push('frame#' + framesSent);
+            },
+        };
+        const cid = new CidUi({
+            settings,
+            spec: appSpec,
+            gpu: fakeGpu,
+            sliderDebounceMs: 60,
+            getLang: () => (vals.language === 'es' ? 'es' : 'en'),
+            getModel: () => ({ telemetry: { driveMode: 'comfort' }, units: unitsMod.US_PRESET, profile: { vehicleType: 'phev', alerts: [] } }),
+        });
+        cidRef = cid;
+        cid._gpuReady = true;
+        cid.mode = 'embed';
+        cid.shown = true;
+        cid.openView('hud');
+        events.length = 0;
+        setCalls = 0;
+
+        const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+        // 1) Discrete toggle must flush GPU frame synchronously BEFORE settings.set() executes on the next tick,
+        //    and committing a non-derived key must NOT trigger a redundant duplicate redraw.
+        cid._setSetting('hudMode', 'off');
+        assert.strictEqual(cid._getSetting('hudMode'), 'off', 'CID UI must reflect new toggle state immediately');
+        assert.strictEqual(vals.hudMode, 'on', 'settings.set() must be deferred off the UI paint path');
+        assert.strictEqual(setCalls, 0, 'Zero synchronous settings.set() calls before GPU frame');
+        assert.strictEqual(events.length, 1, 'Exactly one immediate GPU frame must be emitted');
+        assert(events[0].startsWith('frame#'), 'GPU frame must precede settings.set()');
+
+        await wait(20);
+        assert.strictEqual(vals.hudMode, 'off', 'Deferred toggle must persist asynchronously');
+        assert.strictEqual(setCalls, 1, 'Toggle must commit exactly once');
+        assert.strictEqual(events.length, 2, 'Self-commit of non-derived key must not trigger redundant redraw');
+        assert.strictEqual(events[1], 'set:hudMode=off');
+
+        // Restore HUD on for slider test
+        cid._setSetting('hudMode', 'on');
+        await wait(20);
+
+        // 2) Rapid rotary slider ticks must update CID GPU frames smoothly with 0 mid-slide commits,
+        //    then commit ONCE after the debounce window settles.
+        const focusables = cid._focusableHits();
+        const hudXIdx = focusables.findIndex((h) => h.sliderRow && h.sliderRow.key === 'hudNudgeX');
+        assert(hudXIdx >= 0, 'HUD view must contain hudNudgeX slider row');
+        cid.ccuActive = true;
+        cid.focusIdx = hudXIdx;
+        cid.handleCcu({ knob: 20, press: 0, tilt: 0 });
+        cid.handleCcu({ knob: 20, press: 1, tilt: 0 });
+        cid.handleCcu({ knob: 20, press: 0, tilt: 0 });
+
+        const framesBeforeSlide = framesSent;
+        setCalls = 0;
+        for (let k = 1; k <= 4; k++) {
+            cid.handleCcu({ knob: 20 + k, press: 0, tilt: 0 });
+        }
+        assert.strictEqual(cid._getSetting('hudNudgeX'), 40, 'Optimistic slider readout must hit +40 immediately across 4 ticks');
+        assert.strictEqual(framesSent, framesBeforeSlide + 4, 'Every distinct slider tick must emit an immediate GPU frame');
+        assert.strictEqual(setCalls, 0, 'Rapid slider ticks must NOT call settings.set() mid-slide');
+        assert.strictEqual(vals.hudNudgeX, 0, 'Underlying settings must remain untouched while sliding');
+
+        await wait(90);
+        assert.strictEqual(setCalls, 1, 'Slider must commit exactly once after debounce settles');
+        assert.strictEqual(vals.hudNudgeX, 40, 'Debounced slider commit must persist final value +40');
+
+        // 3) Rotating again and exiting edit mode via CCU click must flush immediately (well before debounceMs)
+        setCalls = 0;
+        cid.handleCcu({ knob: 23, press: 0, tilt: 0 }); // 40 -> 30
+        cid.handleCcu({ knob: 22, press: 0, tilt: 0 }); // 30 -> 20
+        assert.strictEqual(setCalls, 0, 'Still debounced before edit exit');
+        cid.handleCcu({ knob: 22, press: 1, tilt: 0 }); // click exits edit mode -> reschedules flush to 0ms
+        cid.handleCcu({ knob: 22, press: 0, tilt: 0 });
+        await wait(15);
+        assert.strictEqual(setCalls, 1, 'Exiting slider edit mode must commit final value right away');
+        assert.strictEqual(vals.hudNudgeX, 20);
+
+        // 4) Touch slider drag debounces during move and flushes immediately on touch up
+        const hudYSlider = cid.hits.find((h) => h.slider && h.slider.key === 'hudNudgeY');
+        assert(hudYSlider, 'HUD view must expose touch slider hit for hudNudgeY');
+        setCalls = 0;
+        const framesBeforeDrag = framesSent;
+        cid.handleTouch('down', hudYSlider.slider.trackX + Math.round(hudYSlider.slider.trackW * 0.625), hudYSlider.y + 10);
+        cid.handleTouch('move', hudYSlider.slider.trackX + Math.round(hudYSlider.slider.trackW * 0.75), hudYSlider.y + 10);
+        cid.handleTouch('move', hudYSlider.slider.trackX + Math.round(hudYSlider.slider.trackW * 0.875), hudYSlider.y + 10);
+        assert.strictEqual(cid._getSetting('hudNudgeY'), 30, 'Optimistic touch drag must track finger immediately');
+        assert(framesSent >= framesBeforeDrag + 3, 'Touch slider drag must emit immediate GPU frames');
+        assert.strictEqual(setCalls, 0, 'Touch slider drag must NOT call settings.set() mid-drag');
+        cid.handleTouch('up', hudYSlider.slider.trackX + Math.round(hudYSlider.slider.trackW * 0.875), hudYSlider.y + 10);
+        await wait(15);
+        assert.strictEqual(setCalls, 1, 'Lifting finger after touch slider drag must flush immediately');
+        assert.strictEqual(vals.hudNudgeY, 30);
+
+        // 5) Derived key (language) on System screen updates row optimistically & still redraws in new locale after commit
+        cid.openView('system');
+        const framesBeforeLang = framesSent;
+        cid._setSetting('language', 'es');
+        const framesAfterOptLang = framesSent;
+        assert.strictEqual(framesAfterOptLang, framesBeforeLang + 1, 'Optimistic language row update emits 1 frame');
+        await wait(20);
+        assert.strictEqual(vals.language, 'es');
+        assert.strictEqual(framesSent, framesAfterOptLang + 1, 'Derived model key (language) must redraw once after commit');
+
+        // 6) Hiding CID UI synchronously flushes any pending slider commit so no change is ever dropped
+        cid.sliderDebounceMs = 500;
+        cid._setSetting('hudNudgeY', 10, { debounceMs: 500 });
+        assert.strictEqual(vals.hudNudgeY, 30);
+        cid._hideNow();
+        assert.strictEqual(vals.hudNudgeY, 10, '_hideNow() must flush pending debounced settings synchronously');
     });
 
     console.log('\nAll ' + passed + ' tests passed.');
