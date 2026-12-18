@@ -642,7 +642,16 @@ class VehicleProfile {
         };
         try {
             const dir = path.dirname(this.cachePath);
-            if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+            if (!fs.existsSync(dir)) {
+                const parts = path.resolve(dir).split(path.sep);
+                let cur = parts[0] === '' ? path.sep : parts[0];
+                for (let i = 1; i < parts.length; i++) {
+                    cur = path.join(cur, parts[i]);
+                    if (!fs.existsSync(cur)) {
+                        try { fs.mkdirSync(cur); } catch (mkErr) { /* already exists or parent unready */ }
+                    }
+                }
+            }
             fs.writeFileSync(this.cachePath, JSON.stringify(payload, null, 2) + '\n', 'utf8');
         } catch (e) {
             if (this.log && typeof this.log.warn === 'function') {
