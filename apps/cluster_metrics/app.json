@@ -265,6 +265,10 @@
       "_optional": "road hazard foresight events (bumps, crossings, stop/yield signs) and takeover requests",
       "displayForesight": "s"
     },
+    "de.bmw.dass.driverassistanceapplications.TrafficSignDisplayControl": {
+      "_optional": "driver assistance foresight road hazard events and takeover requests",
+      "displayForesight": "s"
+    },
     "de.bmw.infotainment.navigation.traffic2.TrafficInformation2": {
       "_optional": "BMW traffic and road hazard warning pop-ups for HUD alerts and auto-yield",
       "_instances": "Main_Instance",

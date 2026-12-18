@@ -1336,6 +1336,11 @@ function localizedAlertTitle(alert, langArg) {
         if (fVal) return fVal;
     }
     const raw = prepareHudText(alert.title || '').trim();
+    if (lang !== 'en' && raw) {
+        const up = foldAscii(raw).toUpperCase().trim();
+        const tVal = tr(lang, 'hud.title.' + up, '');
+        if (tVal) return tVal;
+    }
     return raw ? raw.toUpperCase() : tr(lang, 'hud.roadAlert', 'ROAD ALERT');
 }
 

@@ -10401,6 +10401,79 @@ function inBox(x, y, box) {
         rr.close();
     });
 
+    await test('Road hazard alerts (Uneven Surface / 2000 ft / TrafficWidget / ADAS / TrafficSignDisplayControl) redraw on HUD without yielding', () => {
+        const {
+            HudAlertTracker,
+            decodeTrafficWidgetHazards,
+            decodeDisplayForesight,
+            HORIZON_FORESIGHT_M,
+        } = require(path.join(APP_DIR, 'hud_alert_tracker'));
+        const { drawHudAlertStandalonePill, drawHudAlertCard } = require(path.join(APP_DIR, 'hud_nav_renderer'));
+        const { Canvas } = require(path.join(APP_DIR, 'lib', 'canvas'));
+
+        assert(HORIZON_FORESIGHT_M >= 1000, 'HORIZON_FORESIGHT_M must cover 2000 ft (610m) foresight warnings');
+
+        // 1. TrafficWidget cruising trafficSituationAroundPosition ("Uneven road surface" at 2000 ft) redraws on HUD & overrides concurrent 0x321
+        const cruisingPanel = {
+            trafficSituationAroundPosition: {
+                trafficEvents: [{
+                    messageID: 9012,
+                    eventTextCause: 'Uneven road surface',
+                    isWarning: true,
+                    formattedDistance: { rawLengthMeter: 610, displayLength: 2000, unit: 'FEET' },
+                }],
+            },
+        };
+        const twHaz = decodeTrafficWidgetHazards(cruisingPanel);
+        assert.strictEqual(twHaz.length, 1);
+        assert.strictEqual(twHaz[0].icon, 'bump');
+        assert.strictEqual(twHaz[0].presentation, 'pill_only');
+        assert.strictEqual(twHaz[0].dist, '2000');
+        assert.strictEqual(twHaz[0].unit, 'ft');
+
+        const tracker = new HudAlertTracker({ disableFileLog: true });
+        const hudNavWith321 = { routeActive: false, slot321Active: true, slot321Content: '0x1000600', hudSlots: '0x321:2' };
+        tracker.feedTrafficWidgetPanel(cruisingPanel, 10000);
+        const snapCruising = tracker.snapshot(10000, { mode: 'show_and_yield', units: unitsMod.US_PRESET, hudNav: hudNavWith321 });
+        assert.strictEqual(snapCruising.yieldHud, false, 'Uneven surface hazard from TrafficWidget must redraw on Cluster+ HUD instead of yielding on 0x321');
+        assert(snapCruising.activeAlert && snapCruising.activeAlert.icon === 'bump' && snapCruising.activeAlert.dist === '2000');
+
+        // Clearing TrafficWidget events clears the hazard
+        tracker.feedTrafficWidgetPanel({ trafficSituationAroundPosition: { trafficEvents: [] } }, 10500);
+        assert.strictEqual(tracker.snapshot(10500, { mode: 'show_and_yield', units: unitsMod.US_PRESET, hudNav: { routeActive: false } }).activeAlert, null);
+
+        // 2. DisplayForesight / TrafficSignDisplayControl at 650m (~2130 ft) is kept (not dropped at 600m) and redraws as pill
+        const dfUneven = decodeDisplayForesight({ dispForesightEvent: 'UNEVEN_ROAD', dispSpeedForesightDistance: 650 });
+        assert.strictEqual(dfUneven.kind, 'render');
+        assert.strictEqual(dfUneven.spec.icon, 'bump');
+        tracker.feedDisplayForesight({ dispForesightEvent: 'UNEVEN_ROAD', dispSpeedForesightDistance: 650 }, 11000);
+        const snapFs = tracker.snapshot(11000, { mode: 'show_and_yield', units: unitsMod.US_PRESET, hudNav: hudNavWith321 });
+        assert.strictEqual(snapFs.yieldHud, false, 'UNEVEN_ROAD at 650m must NOT yield HUD');
+        assert(snapFs.activeAlert && snapFs.activeAlert.icon === 'bump' && snapFs.activeAlert.title === 'UNEVEN SURFACE');
+
+        // 3. start() subscribes to TrafficSignDisplayControl AND TrafficWidget
+        const watchedIfaces = [];
+        const mockCtx = {
+            signals: {
+                watch(iface) { watchedIfaces.push(iface); return Promise.resolve({ shutdown() {} }); },
+                proxy(iface) { watchedIfaces.push(iface); return Promise.resolve({ shutdown() {} }); },
+                on() {},
+            },
+        };
+        const t2 = new HudAlertTracker({ disableFileLog: true });
+        t2.start(mockCtx, { info() {}, warn() {} }, { skipCallState: true });
+        assert(watchedIfaces.indexOf('de.bmw.dass.driverassistanceapplications.TrafficSignDisplayControl') >= 0, 'must watch TrafficSignDisplayControl');
+        assert(watchedIfaces.indexOf('de.bmw.infotainment.navigation.trafficwidget.TrafficWidget') >= 0, 'must watch TrafficWidget');
+        t2.stop();
+
+        // 4. Smoke render Uneven Surface pill & flash card across EN, ES, ZH-CN
+        const cv = new Canvas(264, 232);
+        ['en', 'es', 'zh-CN'].forEach((lang) => {
+            assert.strictEqual(drawHudAlertStandalonePill(cv, snapFs.activeAlert, { lang }), true);
+            assert.strictEqual(drawHudAlertCard(cv, snapFs.activeAlert, { lang }), true);
+        });
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {
