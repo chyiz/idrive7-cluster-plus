@@ -10505,6 +10505,102 @@ function inBox(x, y, box) {
         assert.strictEqual(tracker.snapshot(4500, { mode: 'always_show', units: unitsMod.US_PRESET, hudNav: nav321 }).yieldReason, 'incoming_call');
     });
 
+    await test('Navigation & road hazard alerts can be previewed from Alert Previews and rendered on HUD', () => {
+        const { OverlayRenderer } = require(path.join(APP_DIR, 'overlay_renderer'));
+        const { CidUi } = require(path.join(APP_DIR, 'cid_ui'));
+        const appSpec = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'app.json'), 'utf8'));
+        const prevScreen = appSpec.screens.find((sc) => sc.name === 'ALERT_PREVIEWS');
+        const btnNames = (prevScreen.items || []).map((it) => it[1]);
+        ['ALERT_NAV_TRAFFIC', 'ALERT_NAV_UNEVEN', 'ALERT_NAV_CAMERA', 'ALERT_NAV_CURVE'].forEach((bn) => {
+            assert(btnNames.indexOf(bn) >= 0, 'ALERT_PREVIEWS must include ' + bn);
+        });
+
+        // 1. CID UI Alert Previews tab renders both Vehicle Alerts and Navigation & Road Alerts (HUD) sections & triggers nav previews
+        const vals = {};
+        appSpec.settings.forEach((x) => { vals[x.key] = x.default; });
+        const settings = {
+            values: vals,
+            get: (k) => vals[k],
+            set: (k, v) => { vals[k] = v; },
+            item: (k) => appSpec.settings.find((x) => x.key === k),
+        };
+        const triggered = [];
+        const cid = new CidUi({
+            settings,
+            spec: appSpec,
+            getLang: () => 'en',
+            getModel: () => ({
+                telemetry: { driveMode: 'comfort' },
+                units: unitsMod.US_PRESET,
+                profile: { vehicleType: 'phev', alerts: [] },
+                previewHudNavAlert: { id: 'preview:nav_uneven:1', icon: 'bump', title: 'UNEVEN SURFACE', hudText: 'Uneven Surface' },
+                previewHudNavAlerts: [{ id: 'preview:nav_uneven:1', icon: 'bump', title: 'UNEVEN SURFACE', hudText: 'Uneven Surface' }],
+                activePreviewKeys: ['nav_uneven'],
+                alertPreviewRemSec: 25,
+            }),
+            actions: { triggerAlertPreview: (k) => triggered.push(k), clearAlertPreview: () => triggered.push(null) },
+        });
+        cid.openView('alerts');
+        cid.setAlertsSub('previews');
+        const seenText = [];
+        cid._rec.reset();
+        const spy = Object.create(cid._rec);
+        spy.text = function (s) { seenText.push(String(s || '')); return cid._rec.text.apply(cid._rec, arguments); };
+        spy.textClipped = function (s) { seenText.push(String(s || '')); return cid._rec.textClipped.apply(cid._rec, arguments); };
+        cid.renderToSurface(spy);
+        assert(seenText.some((t) => /Navigation & Road Alerts/i.test(t)), 'Alert Previews must show Navigation & Road Alerts (HUD) section');
+        assert(seenText.some((t) => /Traffic Jam Ahead/i.test(t)), 'Alert Previews must list Traffic Jam Ahead (HUD)');
+        assert(seenText.some((t) => /Uneven Surface/i.test(t)), 'Alert Previews must list Uneven Surface (HUD)');
+        assert(seenText.some((t) => /Speed Camera/i.test(t)), 'Alert Previews must list Speed Camera (HUD)');
+        assert(seenText.some((t) => /Sharp Curve Ahead/i.test(t)), 'Alert Previews must list Sharp Curve Ahead (HUD)');
+
+        // 2. OverlayRenderer renders previewHudNavAlert directly on hud_nav layer (even when hudNavAlerts='yield_only')
+        const r = new OverlayRenderer({ allowPanel: true, log: { info() {}, warn() {}, error() {} } });
+        const navPreview = {
+            id: 'preview:nav_uneven:1',
+            source: 'preview',
+            icon: 'bump',
+            title: 'UNEVEN SURFACE',
+            dist: '2000',
+            unit: 'ft',
+            metres: 610,
+            severity: 'amber',
+            presentation: 'pill_only',
+            inside: false,
+        };
+        r.render({
+            lang: 'en',
+            units: unitsMod.US_PRESET,
+            profile: { vehicleType: 'phev', mode: 'ev', alerts: [], alertsByPage: {} },
+            efficiency: {},
+            previewHudNavAlert: navPreview,
+            telemetry: {
+                speedKmh: 50,
+                hudAlerts: { yieldHud: false, safetyYield: false, activeAlert: null },
+            },
+        }, { hudMode: 'on', hudNavAlerts: 'yield_only' }, 2000);
+        assert.strictEqual(r.layers.hud_nav.visible, true, 'hud_nav layer must render active HUD nav alert preview');
+        let painted = 0;
+        for (let i = 3; i < r.layers.hud_nav.cv.d.length; i += 4) {
+            if (r.layers.hud_nav.cv.d[i] > 40) painted++;
+        }
+        assert(painted > 200, 'HUD nav alert preview must paint visible pixels on hud_nav canvas');
+
+        // Active safety WBK yield STILL overrides nav alert preview!
+        r.render({
+            lang: 'en',
+            units: unitsMod.US_PRESET,
+            profile: { vehicleType: 'phev', mode: 'ev', alerts: [], alertsByPage: {} },
+            efficiency: {},
+            previewHudNavAlert: navPreview,
+            telemetry: {
+                speedKmh: 50,
+                hudAlerts: { yieldHud: true, safetyYield: true, yieldReason: 'safety_wbk', activeAlert: null },
+            },
+        }, { hudMode: 'on', hudNavAlerts: 'always_show' }, 2500);
+        assert.strictEqual(r.layers.hud_nav.visible, false, 'Active safety WBK yield must ALWAYS override HUD nav preview');
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {

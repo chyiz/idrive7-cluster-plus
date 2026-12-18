@@ -61,6 +61,10 @@ const STATIC_BUTTON_EN_LABELS = {
     ALERT_12V_SOC: 'Preview: 12V Battery Low % (Amber)',
     ALERT_12V_VOLT: 'Preview: 12V Voltage Critical (Red)',
     ALERT_BRAKE_HOT: 'Preview: Downhill Brakes Hot (Red)',
+    ALERT_NAV_TRAFFIC: 'Preview: Traffic Jam Ahead (HUD)',
+    ALERT_NAV_UNEVEN: 'Preview: Uneven Surface (HUD)',
+    ALERT_NAV_CAMERA: 'Preview: Speed Camera (HUD)',
+    ALERT_NAV_CURVE: 'Preview: Sharp Curve Ahead (HUD)',
     ALERT_CLEAR: 'Clear Active Preview',
     WO_MOVE_UP: 'Move Selected Up',
     WO_MOVE_DOWN: 'Move Selected Down',
@@ -276,6 +280,99 @@ function buildPreviewAlertByKey(key, units, seq, liveTpms, lang) {
     return null;
 }
 
+function buildPreviewNavAlertByKey(key, units, seq, lang) {
+    const isMi = Boolean(units && units.distUnit === 'mi');
+    const l = normalizeActiveLang(lang);
+    if (key === 'nav_traffic') {
+        return {
+            id: 'preview:nav_traffic:' + seq,
+            source: 'preview',
+            icon: 'traffic',
+            title: 'TRAFFIC AHEAD',
+            subtitle: '',
+            dist: isMi ? '0.4' : '0.6',
+            unit: isMi ? 'mi' : 'km',
+            metres: 640,
+            severity: 'amber',
+            presentation: 'pill_only',
+            inside: false,
+            traffic: {
+                lengthM: 2900,
+                lengthDist: isMi ? '1.8' : '2.9',
+                lengthUnit: isMi ? 'mi' : 'km',
+                delaySec: 420,
+                delayText: '+7 min',
+                segments: [
+                    { flow: 'yellow', weight: 650 },
+                    { flow: 'orange', weight: 800 },
+                    { flow: 'red', weight: 950 },
+                    { flow: 'dark_red', weight: 500 },
+                ],
+                severityLevel: 'red',
+                progressFrac: 0,
+            },
+            hudText: tr(l, 'cid.navPrev.trafficShort', 'Traffic Jam Ahead'),
+            desc: trRhmi(l, 'Preview: Traffic Jam Ahead (HUD)'),
+            previewKey: key,
+        };
+    }
+    if (key === 'nav_uneven') {
+        return {
+            id: 'preview:nav_uneven:' + seq,
+            source: 'preview',
+            icon: 'bump',
+            title: 'UNEVEN SURFACE',
+            subtitle: '',
+            dist: isMi ? '2000' : '600',
+            unit: isMi ? 'ft' : 'm',
+            metres: 610,
+            severity: 'amber',
+            presentation: 'pill_only',
+            inside: false,
+            hudText: tr(l, 'cid.navPrev.unevenShort', 'Uneven Surface'),
+            desc: trRhmi(l, 'Preview: Uneven Surface (HUD)'),
+            previewKey: key,
+        };
+    }
+    if (key === 'nav_camera') {
+        return {
+            id: 'preview:nav_camera:' + seq,
+            source: 'preview',
+            icon: 'camera',
+            title: 'SPEED CAMERA',
+            subtitle: '',
+            dist: isMi ? '500' : '150',
+            unit: isMi ? 'ft' : 'm',
+            metres: 152,
+            severity: 'red',
+            presentation: 'flash_then_pill',
+            inside: false,
+            hudText: tr(l, 'cid.navPrev.cameraShort', 'Speed Camera'),
+            desc: trRhmi(l, 'Preview: Speed Camera (HUD)'),
+            previewKey: key,
+        };
+    }
+    if (key === 'nav_curve') {
+        return {
+            id: 'preview:nav_curve:' + seq,
+            source: 'preview',
+            icon: 'curve_right',
+            title: 'SHARP RIGHT',
+            subtitle: '',
+            dist: isMi ? '800' : '250',
+            unit: isMi ? 'ft' : 'm',
+            metres: 244,
+            severity: 'amber',
+            presentation: 'flash_then_pill',
+            inside: false,
+            hudText: tr(l, 'cid.navPrev.curveShort', 'Sharp Curve Ahead'),
+            desc: trRhmi(l, 'Preview: Sharp Curve Ahead (HUD)'),
+            previewKey: key,
+        };
+    }
+    return null;
+}
+
 function monoMs() {
     const t = process.hrtime();
     return Math.max(1, Math.floor(t[0] * 1000 + t[1] / 1e6));
@@ -425,11 +522,17 @@ function createBackgroundRuntime(bg) {
                 bcFuelLPer100km: telemetry.bcFuelLPer100km,
             }, now);
             const previewAlerts = [];
+            const previewHudNavAlerts = [];
             let alertPreviewRemSec = 0;
             if (state.alertPreviewKeys.length && state.alertPreviewUntilMs > now) {
                 alertPreviewRemSec = Math.ceil((state.alertPreviewUntilMs - now) / 1000);
                 for (let i = 0; i < state.alertPreviewKeys.length; i++) {
                     const k = state.alertPreviewKeys[i];
+                    const builtNav = buildPreviewNavAlertByKey(k, units, state.alertPreviewSeq, lang);
+                    if (builtNav) {
+                        previewHudNavAlerts.push(builtNav);
+                        continue;
+                    }
                     const built = buildPreviewAlertByKey(k, units, state.alertPreviewSeq, telemetry.tpms, lang);
                     if (built) {
                         built.previewKey = k;
@@ -442,10 +545,18 @@ function createBackgroundRuntime(bg) {
                 state.alertPreviewUntilMs = 0;
             }
             const previewAlert = previewAlerts[0] || null;
+            const navCycleIdx = previewHudNavAlerts.length > 1
+                ? (Math.floor(now / 4000) % previewHudNavAlerts.length)
+                : 0;
+            const previewHudNavAlert = previewHudNavAlerts[navCycleIdx] || null;
+            const anyPreview = Boolean(previewAlerts.length || previewHudNavAlerts.length);
             return {
-                telemetry, units, profile, efficiency, previewAlert, previewAlerts, alertPreviewRemSec,
-                activePreviewKey: previewAlert ? state.alertPreviewKeys[0] : null,
-                activePreviewKeys: previewAlerts.length ? state.alertPreviewKeys.slice() : [],
+                telemetry, units, profile, efficiency,
+                previewAlert, previewAlerts,
+                previewHudNavAlert, previewHudNavAlerts,
+                alertPreviewRemSec,
+                activePreviewKey: anyPreview ? state.alertPreviewKeys[0] : null,
+                activePreviewKeys: anyPreview ? state.alertPreviewKeys.slice() : [],
                 backdropCal: state.backdropCal, lang,
             };
         },
@@ -1016,28 +1127,32 @@ mgu.run({
 
         function syncAlertPreviewStatus(model) {
             const lang = activeLang(model);
-            const pList = (model && Array.isArray(model.previewAlerts) && model.previewAlerts.length)
+            const vehList = (model && Array.isArray(model.previewAlerts) && model.previewAlerts.length)
                 ? model.previewAlerts
                 : (model && model.previewAlert ? [model.previewAlert] : []);
+            const navList = (model && Array.isArray(model.previewHudNavAlerts) && model.previewHudNavAlerts.length)
+                ? model.previewHudNavAlerts
+                : (model && model.previewHudNavAlert ? [model.previewHudNavAlert] : []);
+            const pList = vehList.concat(navList);
             const pa = pList[0] || null;
             const rem = model && model.alertPreviewRemSec ? model.alertPreviewRemSec : 0;
             const dismissed = Boolean(renderer.lastSummary && renderer.lastSummary.alertDismissed);
             const summaryTxt = (pa && rem > 0)
                 ? (pList.length > 1
                     ? tr(lang, 'ui.alertPrev.multiLeft', '{0} alerts cycling ({1}s left)', pList.length, rem)
-                    : tr(lang, 'ui.alertPrev.left', '{0} ({1}s left)', (pa.hudText || pa.label), rem))
+                    : tr(lang, 'ui.alertPrev.left', '{0} ({1}s left)', (pa.hudText || pa.label || pa.title), rem))
                 : '';
             setTwoRow(
                 'BTN_ALERT_PREVIEWS',
                 trRhmi(lang, 'Preview Alerts'),
-                summaryTxt || trRhmi(lang, 'Test tire, thermal, battery and brake alerts')
+                summaryTxt || trRhmi(lang, 'Test vehicle, traffic and road hazard alerts')
             );
             if (pa && rem > 0) {
                 const prefix = dismissed
                     ? tr(lang, 'ui.alertPrev.dismissed', 'Dismissed via BC: ')
                     : tr(lang, 'ui.alertPrev.showing', 'Showing: ');
                 const subDesc = pList.length > 1
-                    ? pList.map((x) => x.hudText || x.label).join(' · ')
+                    ? pList.map((x) => x.hudText || x.label || x.title).join(' · ')
                     : (pa.desc || tr(lang, 'ui.alertPrev.active', 'Preview active'));
                 setTwoRow(
                     'ALERT_PREVIEW_STATUS',
@@ -1737,6 +1852,10 @@ mgu.run({
             ['ALERT_12V_SOC', 'soc12'],
             ['ALERT_12V_VOLT', 'v12'],
             ['ALERT_BRAKE_HOT', 'brake_hot'],
+            ['ALERT_NAV_TRAFFIC', 'nav_traffic'],
+            ['ALERT_NAV_UNEVEN', 'nav_uneven'],
+            ['ALERT_NAV_CAMERA', 'nav_camera'],
+            ['ALERT_NAV_CURVE', 'nav_curve'],
             ['ALERT_CLEAR', null],
         ];
         alertButtons.forEach((pair) => {

@@ -109,6 +109,13 @@ const ALERT_PREVIEW_ROWS = [
     { key: 'brake_hot', label: 'Preview: Downhill Brakes Hot (Red)',   sev: 'red',   grp: 'Brakes' },
 ];
 
+const HUD_NAV_PREVIEW_ROWS = [
+    { key: 'nav_traffic', label: 'Preview: Traffic Jam Ahead (HUD)', sev: 'amber', grp: 'HUD' },
+    { key: 'nav_uneven',  label: 'Preview: Uneven Surface (HUD)',    sev: 'amber', grp: 'HUD' },
+    { key: 'nav_camera',  label: 'Preview: Speed Camera (HUD)',      sev: 'red',   grp: 'HUD' },
+    { key: 'nav_curve',   label: 'Preview: Sharp Curve Ahead (HUD)', sev: 'amber', grp: 'HUD' },
+];
+
 const OPEN_SOURCE_CREDITS = [
     {
         name: 'idrive7-apps',
@@ -1685,7 +1692,9 @@ class CidUi {
                 this._settingOptionLabel('hudLine2', s.hudLine2 || 'power', lang, vt))
             : tr(lang, 'cid.home.hudOffSub', 'Overlays disabled · Showing stock BMW Head-Up Display');
 
-        const pa = model && model.previewAlert && model.alertPreviewRemSec > 0 ? model.previewAlert : null;
+        const pa = model && model.alertPreviewRemSec > 0
+            ? (model.previewAlert || model.previewHudNavAlert || null)
+            : null;
         const hasEngineThresh = isSettingVisibleForVehicle('oilWarnC', vt, vehOpts);
         const alSub = alOn
             ? (pa
@@ -2657,9 +2666,13 @@ class CidUi {
         } else {
             let y = bodyY - this.detailScroll;
             const rem = model && model.alertPreviewRemSec ? model.alertPreviewRemSec : 0;
-            const pList = (model && Array.isArray(model.previewAlerts) && rem > 0)
+            const vehList = (model && Array.isArray(model.previewAlerts) && rem > 0)
                 ? model.previewAlerts
                 : (model && model.previewAlert && rem > 0 ? [model.previewAlert] : []);
+            const navList = (model && Array.isArray(model.previewHudNavAlerts) && rem > 0)
+                ? model.previewHudNavAlerts
+                : (model && model.previewHudNavAlert && rem > 0 ? [model.previewHudNavAlert] : []);
+            const pList = vehList.concat(navList);
             const pa = pList[0] || null;
             const activeKeys = (model && Array.isArray(model.activePreviewKeys) && rem > 0)
                 ? model.activePreviewKeys
@@ -2671,7 +2684,7 @@ class CidUi {
             const stText = activeKeys.length > 1
                 ? tr(lang, 'ui.alertPrev.multiLeft', '{0} alerts cycling ({1}s left)', activeKeys.length, rem)
                 : (pa
-                    ? tr(lang, 'ui.alertPrev.left', '{0} ({1}s left)', (pa.hudText || pa.label), rem)
+                    ? tr(lang, 'ui.alertPrev.left', '{0} ({1}s left)', (pa.hudText || pa.label || pa.title), rem)
                     : tr(lang, 'cid.alertPrev.multiHint', 'Select one or more alerts to cycle on cluster & HUD'));
             c.textClipped(stText, x + 14, y + 64, 26, hasAny ? COL.amberText : COL.textMute, w - 348, { font: 'label' });
 
@@ -2689,37 +2702,49 @@ class CidUi {
             c.fillRect(x, y + 84, w, 1, COL.hairlineStrong);
             y += 88;
 
-            // 2-column grid of vehicle-applicable alert triggers (multi-select: tap any combination to cycle together)
+            const drawPreviewGrid = (rows, startY) => {
+                const rowH = 88;
+                for (let i = 0; i < rows.length; i++) {
+                    const row = rows[i];
+                    const col = i % 2;
+                    const rIdx = Math.floor(i / 2);
+                    const rx = col === 0 ? x : col2X;
+                    const ry = startY + rIdx * rowH;
+                    const isAct = activeKeys.indexOf(row.key) >= 0;
+                    if (isAct) {
+                        c.fillRect(rx, ry, colW, rowH - 1, accent.fill);
+                        c.fillRect(rx, ry, 4, rowH - 1, accent.hex);
+                    }
+                    c.fillRect(rx + 16, ry + 37, 14, 14, row.sev === 'red' ? COL.red : COL.amber);
+                    const titleTxt = stripPreviewPrefix(trRhmi(lang, row.label));
+                    c.textClipped(titleTxt, rx + 44, ry + 40, 26, COL.textPri, colW - 196, { font: 'label' });
+                    const sevTxt = row.grp === 'HUD'
+                        ? (row.sev === 'red' ? tr(lang, 'cid.sev.hudCrit', 'HUD · Critical') : tr(lang, 'cid.sev.hudWarn', 'HUD · Warning'))
+                        : (row.sev === 'red' ? tr(lang, 'cid.sev.crit', 'Critical') : tr(lang, 'cid.sev.warn', 'Warning'));
+                    c.textClipped(sevTxt, rx + 44, ry + 71, 21, COL.textMute, colW - 196, { font: 'label' });
+                    if (isAct) {
+                        c.textClipped(tr(lang, 'ui.main.active', 'Active'),
+                            rx + colW - 60, ry + 52, 22, '#ffffff', 102, { font: 'bold', align: 'right' });
+                    }
+                    this._drawCheckbox(c, rx + colW - 46, ry + Math.round((rowH - 34) / 2), isAct, accent);
+                    c.fillRect(rx, ry + rowH - 1, colW, 1, COL.hairline);
+                    this._addHit(rx, ry, colW, rowH, () => {
+                        if (this.actions.triggerAlertPreview) this.actions.triggerAlertPreview(row.key);
+                        this.requestRedraw();
+                    }, { clip });
+                }
+                return startY + Math.ceil(rows.length / 2) * rowH;
+            };
+
+            // Section 1: Vehicle alert previews (adapted to powertrain)
+            y = this._drawSectionHeader(c, x, y, w, tr(lang, 'cid.hdr.vehAlertsPrev', 'Vehicle Alerts'), null, null, clip);
             const visiblePreviews = ALERT_PREVIEW_ROWS.filter((row) => isAlertPreviewVisibleForVehicle(row.key, vt));
-            const rowH = 88;
-            for (let i = 0; i < visiblePreviews.length; i++) {
-                const row = visiblePreviews[i];
-                const col = i % 2;
-                const rIdx = Math.floor(i / 2);
-                const rx = col === 0 ? x : col2X;
-                const ry = y + rIdx * rowH;
-                const isAct = activeKeys.indexOf(row.key) >= 0;
-                if (isAct) {
-                    c.fillRect(rx, ry, colW, rowH - 1, accent.fill);
-                    c.fillRect(rx, ry, 4, rowH - 1, accent.hex);
-                }
-                c.fillRect(rx + 16, ry + 37, 14, 14, row.sev === 'red' ? COL.red : COL.amber);
-                const titleTxt = stripPreviewPrefix(trRhmi(lang, row.label));
-                c.textClipped(titleTxt, rx + 44, ry + 40, 26, COL.textPri, colW - 196, { font: 'label' });
-                const sevTxt = row.sev === 'red' ? tr(lang, 'cid.sev.crit', 'Critical') : tr(lang, 'cid.sev.warn', 'Warning');
-                c.textClipped(sevTxt, rx + 44, ry + 71, 21, COL.textMute, colW - 196, { font: 'label' });
-                if (isAct) {
-                    c.textClipped(tr(lang, 'ui.main.active', 'Active'),
-                        rx + colW - 60, ry + 52, 22, '#ffffff', 102, { font: 'bold', align: 'right' });
-                }
-                this._drawCheckbox(c, rx + colW - 46, ry + Math.round((rowH - 34) / 2), isAct, accent);
-                c.fillRect(rx, ry + rowH - 1, colW, 1, COL.hairline);
-                this._addHit(rx, ry, colW, rowH, () => {
-                    if (this.actions.triggerAlertPreview) this.actions.triggerAlertPreview(row.key);
-                    this.requestRedraw();
-                }, { clip });
-            }
-            maxBottom = y + Math.ceil(visiblePreviews.length / 2) * rowH + this.detailScroll;
+            y = drawPreviewGrid(visiblePreviews, y);
+
+            // Section 2: Navigation & Road Hazard HUD previews
+            y = this._drawSectionHeader(c, x, y + 12, w, tr(lang, 'cid.hdr.navAlertsPrev', 'Navigation & Road Alerts (HUD)'), null, null, clip);
+            y = drawPreviewGrid(HUD_NAV_PREVIEW_ROWS, y);
+            maxBottom = y + this.detailScroll;
         }
 
         this._endDetailScroll(c, clip, maxBottom - bodyY + 12);

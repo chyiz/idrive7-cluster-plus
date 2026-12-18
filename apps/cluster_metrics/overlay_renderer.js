@@ -1343,7 +1343,9 @@ class OverlayRenderer {
         const fallbackNavOn = Boolean(hn && hn.noTurnFallback);
         const routeOn = Boolean((hn && hn.routeActive) || t.navRouteActive);
         const lanesOn = Boolean((hn && hn.hasLanes) || t.navHasLanes);
-        const hudYieldedToAlert = Boolean(ha && ha.yieldHud);
+        const previewHudNavAlert = (model && model.previewHudNavAlert) ? model.previewHudNavAlert : null;
+        const hudSafetyYield = Boolean(ha && ha.safetyYield);
+        const hudYieldedToAlert = Boolean(ha && ha.yieldHud && (!previewHudNavAlert || hudSafetyYield));
 
         let hudYieldedToNav = false;
         let hudYieldReason = '';
@@ -1353,6 +1355,9 @@ class OverlayRenderer {
         } else if (hudYieldedToAlert) {
             hudYieldedToNav = true;
             hudYieldReason = ha.yieldReason || 'hud_alert';
+        } else if (previewHudNavAlert) {
+            // Active user preview of a HUD navigation/road alert shows directly on Cluster+ HUD
+            hudYieldedToNav = false;
         } else if (hudNavMode === 'yield_route') {
             hudYieldedToNav = routeOn || wocHudOn;
             hudYieldReason = wocHudOn ? 'waze_hud' : (routeOn ? 'route' : '');
@@ -1371,7 +1376,9 @@ class OverlayRenderer {
             (hn.show.exitBadge && hn.show.exitBadge.length > 0) ||
             (Array.isArray(hn.show.shields) && hn.show.shields.length > 0)
         ));
-        const hudNavAlert = (showHud && !wocHudOn && ha && ha.activeAlert) ? ha.activeAlert : null;
+        const hudNavAlert = (showHud && !wocHudOn)
+            ? (previewHudNavAlert || (ha && ha.activeAlert) || null)
+            : null;
 
         // Track onset of each distinct HUD road/nav alert for the 2.5s initial attention flash
         const alertIdentity = hudNavAlert

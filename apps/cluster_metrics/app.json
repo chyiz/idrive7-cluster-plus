@@ -707,6 +707,26 @@
         ],
         [
           "button",
+          "ALERT_NAV_TRAFFIC",
+          "Preview: Traffic Jam Ahead (HUD)"
+        ],
+        [
+          "button",
+          "ALERT_NAV_UNEVEN",
+          "Preview: Uneven Surface (HUD)"
+        ],
+        [
+          "button",
+          "ALERT_NAV_CAMERA",
+          "Preview: Speed Camera (HUD)"
+        ],
+        [
+          "button",
+          "ALERT_NAV_CURVE",
+          "Preview: Sharp Curve Ahead (HUD)"
+        ],
+        [
+          "button",
           "ALERT_CLEAR",
           "Clear Active Preview"
         ]
