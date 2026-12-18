@@ -12,6 +12,21 @@ const { Canvas } = require('./lib/canvas');
 const { MguRenderClient } = require('./lib/mgu_render');
 const { GpuRecorder, GpuAtlasCache } = require('./lib/gpu_recorder');
 const { resolveDisplayModes } = require('./lib/modes');
+const {
+    resolveEffectiveVehicleType,
+    isManualGearbox,
+    isSettingVisibleForVehicle,
+    filterOptionsForVehicle,
+    resolveEffectiveOption,
+    isAlertPreviewVisibleForVehicle,
+    countActiveAlertMonitors,
+    optionLabelForVehicle,
+    belowSpeedSubForVehicle,
+    alertThermalsLabelForVehicle,
+    alertElectricalLabelForVehicle,
+    pressUnitLabelForVehicle,
+    widgetCopyForVehicle,
+} = require('./lib/vehicle_settings');
 const { tr, trRhmi } = require('./i18n');
 const {
     DEFAULT_WIDGET_ORDER,
@@ -231,6 +246,7 @@ class CidUi {
         this._started = false;
         this._lastDriveMode = 'comfort';
         this._lastLang = null;
+        this._lastVehicleType = null;
 
         // Async optimistic setting commits + trailing slider debounce so CID GPU UI responds
         // immediately instead of blocking behind disk persistence, RHMI sync, and Cluster/HUD repaints.
@@ -432,9 +448,11 @@ class CidUi {
         if (!this.shown) return;
         const lang = this.getLang(model);
         const dm = (model && model.telemetry && model.telemetry.driveMode) || 'comfort';
-        if (dm !== this._lastDriveMode || lang !== this._lastLang) {
+        const vt = this._vehicleType(model);
+        if (dm !== this._lastDriveMode || lang !== this._lastLang || vt !== this._lastVehicleType) {
             this._lastDriveMode = dm;
             this._lastLang = lang;
+            this._lastVehicleType = vt;
             this.requestRedraw(false);
             return;
         }
@@ -674,9 +692,12 @@ class CidUi {
     }
 
     openPicker(key, title, desc) {
-        const lang = this.getLang();
-        const opts = this._settingChoices(key, lang);
-        this.picker = { key, title, opts, desc: desc || '' };
+        const model = this.getModel();
+        const s = this._effectiveSettings();
+        const lang = this.getLang(model);
+        const vt = this._vehicleType(model, s);
+        const opts = this._settingChoices(key, lang, vt);
+        this.picker = { key, title, opts, desc: desc || '', vt };
         this.creditsOpen = false;
         this.confirmModal = null;
         this.diagModal = null;
@@ -915,23 +936,41 @@ class CidUi {
         this._setSetting(key, next, opts);
     }
 
-    _settingChoices(key, lang) {
+    _vehicleType(model, s) {
+        const effS = s || this._effectiveSettings();
+        const mod = model || (typeof this.getModel === 'function' ? this.getModel() : null);
+        return resolveEffectiveVehicleType(effS, mod);
+    }
+
+    _vehicleOpts(model, s) {
+        const effS = s || this._effectiveSettings();
+        const mod = model || (typeof this.getModel === 'function' ? this.getModel() : null);
+        return { manualGearbox: isManualGearbox(effS, mod) };
+    }
+
+    _settingChoices(key, lang, vtArg) {
         const item = this.settings && typeof this.settings.item === 'function' ? this.settings.item(key) : null;
         if (item && Array.isArray(item.options)) {
-            return item.options.map((o) => {
-                if (Array.isArray(o)) return [o[0], trRhmi(lang, o[1])];
-                return [o.value, trRhmi(lang, o.label)];
+            const vt = vtArg || this._vehicleType();
+            const filtered = filterOptionsForVehicle(key, item.options, vt);
+            return filtered.map((o) => {
+                const val = Array.isArray(o) ? o[0] : o.value;
+                const rawLbl = Array.isArray(o) ? o[1] : o.label;
+                const baseLbl = trRhmi(lang, rawLbl);
+                return [val, optionLabelForVehicle(key, val, baseLbl, vt, lang, tr, trRhmi)];
             });
         }
         return [];
     }
 
-    _settingOptionLabel(key, val, lang) {
-        const opts = this._settingChoices(key, lang);
+    _settingOptionLabel(key, val, lang, vtArg) {
+        const vt = vtArg || this._vehicleType();
+        const effVal = resolveEffectiveOption(key, val, vt);
+        const opts = this._settingChoices(key, lang, vt);
         for (let i = 0; i < opts.length; i++) {
-            if (opts[i][0] === val) return opts[i][1];
+            if (opts[i][0] === effVal) return opts[i][1];
         }
-        return String(val == null ? '' : val);
+        return String(effVal == null ? '' : effVal);
     }
 
     _vehicleDisplayLabel(model, s, lang) {
@@ -1548,6 +1587,15 @@ class CidUi {
 
         this._lastDriveMode = (model && model.telemetry && model.telemetry.driveMode) || 'comfort';
         this._lastLang = lang;
+        const vtNow = this._vehicleType(model, s);
+        const vehOptsNow = this._vehicleOpts(model, s);
+        this._lastVehicleType = vtNow;
+        if (this.editingSlider && !isSettingVisibleForVehicle(this.editingSlider.key, vtNow, vehOptsNow)) {
+            this.editingSlider = null;
+        }
+        if (this.picker && this.picker.vt && this.picker.vt !== vtNow) {
+            this.picker = null;
+        }
         this.hits = [];
         this.scrollBox = null;
         c.clearClip();
@@ -1606,16 +1654,13 @@ class CidUi {
     _renderHomeHub(c, model, lang, accent, s, modes) {
         const units = (model && model.units) || { system: 'us', tempUnit: 'F' };
         const t = (model && model.telemetry) || {};
+        const vt = this._vehicleType(model, s);
+        const vehOpts = this._vehicleOpts(model, s);
         const order = normalizeWidgetOrder(s.widgetOrder);
         const activeWidgets = order.filter((id) => s[WIDGET_META[id].setting] !== false);
-        const alertFlags = [
-            s.alertTires !== false,
-            s.alertThermals !== false,
-            s.alertElectrical !== false,
-            s.alertBrakes !== false,
-            s.alertColdRpm === true,
-        ];
-        const savedAlertCount = alertFlags.filter(Boolean).length;
+        const alertCounts = countActiveAlertMonitors(s, vt);
+        const savedAlertCount = alertCounts.active;
+        const totalAlertCount = alertCounts.total;
 
         const clOn = modes.clusterMode !== 'off';
         const hudOn = modes.wantHud;
@@ -1624,27 +1669,34 @@ class CidUi {
         const wNames = activeWidgets.map((id) => tr(lang, 'widget.' + id + '.short', WIDGET_META[id].shortDef)).join(', ');
         const mapLeftVal = s.mapLeftDisplay !== undefined ? s.mapLeftDisplay : (s.cornerLeftDisplay || 'auto');
         const mapRightVal = s.mapRightDisplay !== undefined ? s.mapRightDisplay : (s.cornerRightDisplay || 'auto');
-        const mapLeftLbl = this._settingOptionLabel('mapLeftDisplay', mapLeftVal, lang);
-        const mapRightLbl = this._settingOptionLabel('mapRightDisplay', mapRightVal, lang);
+        const mapLeftLbl = this._settingOptionLabel('mapLeftDisplay', mapLeftVal, lang, vt);
+        const mapRightLbl = this._settingOptionLabel('mapRightDisplay', mapRightVal, lang, vt);
+        const showGearInCluster = isSettingVisibleForVehicle('gearDisplay', vt, vehOpts);
         const clSub = modes.clusterMode === 'panel_only'
-            ? tr(lang, 'cid.home.clFullSub', '{0} right widgets ({1}) · Gear, cabin temp & corners', activeWidgets.length, wNames || trRhmi(lang, 'Off'))
+            ? (showGearInCluster
+                ? tr(lang, 'cid.home.clFullSub', '{0} right widgets ({1}) · Gear, cabin temp & corners', activeWidgets.length, wNames || trRhmi(lang, 'Off'))
+                : tr(lang, 'cid.home.clFullSubBev', '{0} right widgets ({1}) · Cabin temp & corners', activeWidgets.length, wNames || trRhmi(lang, 'Off')))
             : (modes.clusterMode === 'map_only'
                 ? tr(lang, 'cid.home.clMapCustSub', 'Left: {0} · Right: {1} · Stock BMW right widgets kept', mapLeftLbl, mapRightLbl)
                 : tr(lang, 'cid.home.clOffSub', 'Overlays disabled · Showing stock BMW instrument cluster'));
 
         const hudSub = hudOn
-            ? (this._settingOptionLabel('hudLine1', s.hudLine1 || 'efficiency_gear', lang) + ' · ' +
-                this._settingOptionLabel('hudLine2', s.hudLine2 || 'power', lang))
+            ? (this._settingOptionLabel('hudLine1', s.hudLine1 || 'efficiency_gear', lang, vt) + ' · ' +
+                this._settingOptionLabel('hudLine2', s.hudLine2 || 'power', lang, vt))
             : tr(lang, 'cid.home.hudOffSub', 'Overlays disabled · Showing stock BMW Head-Up Display');
 
         const pa = model && model.previewAlert && model.alertPreviewRemSec > 0 ? model.previewAlert : null;
+        const hasEngineThresh = isSettingVisibleForVehicle('oilWarnC', vt, vehOpts);
         const alSub = alOn
             ? (pa
                 ? tr(lang, 'ui.alertPrev.showing', 'Showing: ') + (pa.hudText || pa.label)
-                : tr(lang, 'cid.home.alOnSub', '{0} of 5 monitors active · Oil {1} · Gearbox {2}',
-                    savedAlertCount,
-                    fmtTempThresh(s.oilWarnC != null ? s.oilWarnC : 118, units),
-                    fmtTempThresh(s.gearboxWarnC != null ? s.gearboxWarnC : 105, units)))
+                : (hasEngineThresh
+                    ? tr(lang, 'cid.home.alOnSub', '{0} of 5 monitors active · Oil {1} · Gearbox {2}',
+                        savedAlertCount,
+                        fmtTempThresh(s.oilWarnC != null ? s.oilWarnC : 118, units),
+                        fmtTempThresh(s.gearboxWarnC != null ? s.gearboxWarnC : 105, units))
+                    : tr(lang, 'cid.home.alOnSubBev', '{0} of {1} monitors active · Tires, battery & brakes',
+                        savedAlertCount, totalAlertCount)))
             : tr(lang, 'cid.home.alOffSub', 'All alerts paused · {0} monitor preferences saved', savedAlertCount);
 
         // Top Row: 3 uniform BMW panels filling exact native width & height
@@ -1795,10 +1847,8 @@ class CidUi {
         c.fillRect(0, homeH - 1, RAIL_W - 1, 1, COL.hairline);
         this._addHit(0, 0, RAIL_W - 1, homeH, () => this.goHome(), { rail: true });
 
-        const alertCount = [
-            s.alertTires !== false, s.alertThermals !== false,
-            s.alertElectrical !== false, s.alertBrakes !== false, s.alertColdRpm === true,
-        ].filter(Boolean).length;
+        const vt = this._vehicleType(model, s);
+        const alertCount = countActiveAlertMonitors(s, vt).active;
 
         const navItems = [
             {
@@ -1956,6 +2006,8 @@ class CidUi {
         }
 
         const clip = this._beginDetailScroll(c, x, bodyY, w, bodyH);
+        const vt = this._vehicleType(model, s);
+        const vehOpts = this._vehicleOpts(model, s);
         const colGap = 40;
         const colW = Math.floor((w - colGap) / 2);
         const col2X = x + colW + colGap;
@@ -1987,21 +2039,23 @@ class CidUi {
             let y1 = colsStartY;
             y1 = this._drawSectionHeader(c, x, y1, colW, tr(lang, 'cid.hdr.mapLeft', 'Map Left Side'), null, null, clip);
             y1 = this._drawPickerRow(c, x, y1, colW, trRhmi(lang, 'Map left readout'),
-                this._settingOptionLabel('mapLeftDisplay', mapLeftVal, lang),
+                this._settingOptionLabel('mapLeftDisplay', mapLeftVal, lang, vt),
                 () => this.openPicker('mapLeftDisplay', trRhmi(lang, 'Map left readout')), clip);
             y1 = this._drawSliderRow(c, x, y1, colW, tr(lang, 'cid.map.leftX', 'Left horizontal offset'), 'mapLeftX', -48, 48, 4, fmtSignedPx(s.mapLeftX), accent, clip);
             y1 = this._drawSliderRow(c, x, y1, colW, tr(lang, 'cid.map.leftY', 'Left vertical offset'), 'mapLeftY', -48, 48, 4, fmtSignedPx(s.mapLeftY), accent, clip);
             y1 = this._drawCheckRow(c, x, y1 + 8, colW, trRhmi(lang, 'Hide cluster overlay during phone calls'), null,
                 s.clusterCallYield === true, () => this._toggleSetting('clusterCallYield'), accent, clip);
 
-            // Right column: Map Right Side readout + gear + brake bar + independent Right X/Y position
+            // Right column: Map Right Side readout + gear (when applicable) + brake bar + independent Right X/Y position
             let y2 = colsStartY;
             y2 = this._drawSectionHeader(c, col2X, y2, colW, tr(lang, 'cid.hdr.mapRight', 'Map Right Side'), null, null, clip);
             y2 = this._drawPickerRow(c, col2X, y2, colW, trRhmi(lang, 'Map right readout'),
-                this._settingOptionLabel('mapRightDisplay', mapRightVal, lang),
+                this._settingOptionLabel('mapRightDisplay', mapRightVal, lang, vt),
                 () => this.openPicker('mapRightDisplay', trRhmi(lang, 'Map right readout')), clip);
-            y2 = this._drawCheckRow(c, col2X, y2, colW, trRhmi(lang, 'Show current gear (D1-D8)'), null,
-                mapRightGearOn, () => this._setSetting('mapRightGear', !mapRightGearOn), accent, clip);
+            if (isSettingVisibleForVehicle('mapRightGear', vt, vehOpts)) {
+                y2 = this._drawCheckRow(c, col2X, y2, colW, trRhmi(lang, 'Show current gear (D1-D8)'), null,
+                    mapRightGearOn, () => this._setSetting('mapRightGear', !mapRightGearOn), accent, clip);
+            }
             y2 = this._drawSegmentRow(c, col2X, y2, colW, trRhmi(lang, 'Map friction brake bar'), 'mapRightBrake', [
                 ['auto', trRhmi(lang, 'Auto')],
                 ['bar_num', tr(lang, 'cid.short.barForce', 'Bar + Force')],
@@ -2044,13 +2098,14 @@ class CidUi {
                 this._addHit(tx, tileY, tileW, bodyHitH, () => this._toggleSetting(meta.setting), { clip });
                 c.text('0' + (i + 1), tx + 20, tileY + 42, 22, COL.textMute, { font: 'bold' });
                 this._drawCheckbox(c, tx + tileW - 52, tileY + 18, on, accent, false);
-                const wTitle = tr(lang, meta.titleKey, meta.titleDef);
+                const wOv = widgetCopyForVehicle(wid, vt, lang, tr);
+                const wTitle = (wOv && wOv.title) || tr(lang, meta.titleKey, meta.titleDef);
                 let wTitleFont = 28;
                 while (wTitleFont > 22 && c.textWidth(wTitle, wTitleFont, { font: 'label' }) > tileW - 36) {
                     wTitleFont -= 2;
                 }
                 c.textClipped(wTitle, tx + 20, tileY + 100, wTitleFont, on ? '#ffffff' : COL.textMute, tileW - 36, { font: 'label' });
-                const subLines = c.wrapText(tr(lang, meta.subKey, meta.subDef), 22, tileW - 36, { font: 'label' }, 2);
+                const subLines = c.wrapText((wOv && wOv.sub) || tr(lang, meta.subKey, meta.subDef), 22, tileW - 36, { font: 'label' }, 2);
                 for (let sl = 0; sl < subLines.length; sl++) {
                     c.text(subLines[sl], tx + 20, tileY + 136 + sl * 30, 22, on ? COL.textMute : COL.textDim, { font: 'label' });
                 }
@@ -2098,25 +2153,27 @@ class CidUi {
             const bs1On = s.belowSpeedLine1 !== 'off' && s.belowSpeedLine1 !== false;
             const bs2On = s.belowSpeedLine2 !== 'off' && s.belowSpeedLine2 !== false;
             y1 = this._drawSectionHeader(c, x, y1, colW, trRhmi(lang, 'Below Speedometer'), null, null, clip);
-            y1 = this._drawCheckRow(c, x, y1, colW, trRhmi(lang, 'Below speed Line 1 (top)'), trRhmi(lang, 'Efficiency / Charging kW'),
+            y1 = this._drawCheckRow(c, x, y1, colW, trRhmi(lang, 'Below speed Line 1 (top)'), belowSpeedSubForVehicle(1, vt, lang, tr, trRhmi),
                 bs1On, () => this._setSetting('belowSpeedLine1', bs1On ? 'off' : 'efficiency'), accent, clip);
-            y1 = this._drawCheckRow(c, x, y1, colW, trRhmi(lang, 'Below speed Line 2 (bottom)'), trRhmi(lang, 'Power / RPM & Boost'),
+            y1 = this._drawCheckRow(c, x, y1, colW, trRhmi(lang, 'Below speed Line 2 (bottom)'), belowSpeedSubForVehicle(2, vt, lang, tr, trRhmi),
                 bs2On, () => this._setSetting('belowSpeedLine2', bs2On ? 'off' : 'power'), accent, clip);
             y1 = this._drawSectionHeader(c, x, y1 + 8, colW, trRhmi(lang, 'Bottom Corners'), null, null, clip);
             y1 = this._drawPickerRow(c, x, y1, colW, trRhmi(lang, 'Bottom-left indicator'),
-                this._settingOptionLabel('cornerLeftDisplay', s.cornerLeftDisplay || 'auto', lang),
+                this._settingOptionLabel('cornerLeftDisplay', s.cornerLeftDisplay || 'auto', lang, vt),
                 () => this.openPicker('cornerLeftDisplay', trRhmi(lang, 'Bottom-left indicator')), clip);
             y1 = this._drawPickerRow(c, x, y1, colW, trRhmi(lang, 'Bottom-right indicator'),
-                this._settingOptionLabel('cornerRightDisplay', s.cornerRightDisplay || 'auto', lang),
+                this._settingOptionLabel('cornerRightDisplay', s.cornerRightDisplay || 'auto', lang, vt),
                 () => this.openPicker('cornerRightDisplay', trRhmi(lang, 'Bottom-right indicator')), clip);
 
             let y2 = bodyY - this.detailScroll;
             y2 = this._drawSectionHeader(c, col2X, y2, colW, trRhmi(lang, 'Gauges & Indicators'), null, null, clip);
-            y2 = this._drawSegmentRow(c, col2X, y2, colW, trRhmi(lang, 'Current gear (1-8 in D)'), 'gearDisplay', [
-                ['next_to_d', tr(lang, 'cid.short.nextToD', 'Next to D')],
-                ['below_speed', trRhmi(lang, 'Below speed')],
-                ['off', trRhmi(lang, 'Off')],
-            ], accent, clip);
+            if (isSettingVisibleForVehicle('gearDisplay', vt, vehOpts)) {
+                y2 = this._drawSegmentRow(c, col2X, y2, colW, trRhmi(lang, 'Current gear (1-8 in D)'), 'gearDisplay', [
+                    ['next_to_d', tr(lang, 'cid.short.nextToD', 'Next to D')],
+                    ['below_speed', trRhmi(lang, 'Below speed')],
+                    ['off', trRhmi(lang, 'Off')],
+                ], accent, clip);
+            }
             y2 = this._drawSegmentRow(c, col2X, y2, colW, trRhmi(lang, 'Friction brake indicator'), 'brakeIndicator', [
                 ['auto', trRhmi(lang, 'Auto')],
                 ['bar_num', tr(lang, 'cid.short.barForce', 'Bar + Force')],
@@ -2125,13 +2182,19 @@ class CidUi {
             ], accent, clip);
             y2 = this._drawCheckRow(c, col2X, y2, colW, trRhmi(lang, 'Cabin temperature'), null,
                 s.cabinTempDisplay !== false, () => this._toggleSetting('cabinTempDisplay'), accent, clip);
-            y2 = this._drawCheckRow(c, col2X, y2, colW, trRhmi(lang, 'HV battery % on gauge'), null,
-                s.hvSocGauge !== false, () => this._toggleSetting('hvSocGauge'), accent, clip);
-            y2 = this._drawPickerRow(c, col2X, y2, colW, trRhmi(lang, 'Temperature on gauge'),
-                this._settingOptionLabel('tempGaugeOverlay', s.tempGaugeOverlay || 'auto', lang),
-                () => this.openPicker('tempGaugeOverlay', trRhmi(lang, 'Temperature on gauge')), clip);
-            y2 = this._drawCheckRow(c, col2X, y2, colW, trRhmi(lang, 'Engine battery-charge bar (PHEV)'), null,
-                s.iceChargeBar !== false, () => this._toggleSetting('iceChargeBar'), accent, clip);
+            if (isSettingVisibleForVehicle('hvSocGauge', vt, vehOpts)) {
+                y2 = this._drawCheckRow(c, col2X, y2, colW, trRhmi(lang, 'HV battery % on gauge'), null,
+                    s.hvSocGauge !== false, () => this._toggleSetting('hvSocGauge'), accent, clip);
+            }
+            if (isSettingVisibleForVehicle('tempGaugeOverlay', vt, vehOpts)) {
+                y2 = this._drawPickerRow(c, col2X, y2, colW, trRhmi(lang, 'Temperature on gauge'),
+                    this._settingOptionLabel('tempGaugeOverlay', s.tempGaugeOverlay || 'auto', lang, vt),
+                    () => this.openPicker('tempGaugeOverlay', trRhmi(lang, 'Temperature on gauge')), clip);
+            }
+            if (isSettingVisibleForVehicle('iceChargeBar', vt, vehOpts)) {
+                y2 = this._drawCheckRow(c, col2X, y2, colW, trRhmi(lang, 'Engine battery-charge bar (PHEV)'), null,
+                    s.iceChargeBar !== false, () => this._toggleSetting('iceChargeBar'), accent, clip);
+            }
             maxBottom = Math.max(y1, y2) + this.detailScroll;
         } else {
             // Style & Position
@@ -2173,31 +2236,33 @@ class CidUi {
             y2 = this._drawSliderRow(c, col2X, y2, colW, trRhmi(lang, 'Cluster readout X offset'), 'clusterNudgeX', -12, 12, 4, fmtSignedPx(s.clusterNudgeX), accent, clip);
             y2 = this._drawSliderRow(c, col2X, y2, colW, trRhmi(lang, 'Cluster readout Y offset'), 'clusterNudgeY', -12, 12, 4, fmtSignedPx(s.clusterNudgeY), accent, clip);
 
-            // Gear digit 1px position adjustment (gated by first-time risk & recovery confirmation modal)
-            const curGearX = (s.gearDigitX !== undefined && s.gearDigitX !== null && isFinite(Number(s.gearDigitX)))
-                ? Math.round(Number(s.gearDigitX))
-                : 1461;
-            const gearUnlocked = this._isGearDigitUnlocked();
-            y2 = this._drawSectionHeader(
-                c, col2X, y2 + 8, colW,
-                trRhmi(lang, 'Gear digit position (Next to D)'),
-                curGearX !== 1461 ? tr(lang, 'cid.act.reset1461', 'Reset 1461 px') : null,
-                curGearX !== 1461 ? () => {
-                    this._setSetting('gearDigitX', 1461);
-                    this.showToast(tr(lang, 'cid.toast.gearReset', 'Gear digit position reset to 1461 px'));
-                } : null,
-                clip
-            );
-            if (gearUnlocked) {
-                y2 = this._drawSliderRow(c, col2X, y2, colW, tr(lang, 'cid.gear.posLbl', 'Horizontal position (1 px step)'), 'gearDigitX', 1429, 1463, 1, curGearX + ' px', accent, clip);
-            } else {
-                y2 = this._drawPickerRow(
-                    c, col2X, y2, colW,
-                    tr(lang, 'cid.gear.unlockLbl', 'Adjust gear digit position ({0} px)', curGearX),
-                    tr(lang, 'cid.gear.unlockSub', 'Tap to review safety notice & unlock 1 px adjustment'),
-                    () => this.openGearDigitWarning(lang),
+            // Gear digit 1px position adjustment (multi-gear ICE/PHEV only; gated by first-time safety notice)
+            if (isSettingVisibleForVehicle('gearDigitX', vt, vehOpts)) {
+                const curGearX = (s.gearDigitX !== undefined && s.gearDigitX !== null && isFinite(Number(s.gearDigitX)))
+                    ? Math.round(Number(s.gearDigitX))
+                    : 1461;
+                const gearUnlocked = this._isGearDigitUnlocked();
+                y2 = this._drawSectionHeader(
+                    c, col2X, y2 + 8, colW,
+                    trRhmi(lang, 'Gear digit position (Next to D)'),
+                    curGearX !== 1461 ? tr(lang, 'cid.act.reset1461', 'Reset 1461 px') : null,
+                    curGearX !== 1461 ? () => {
+                        this._setSetting('gearDigitX', 1461);
+                        this.showToast(tr(lang, 'cid.toast.gearReset', 'Gear digit position reset to 1461 px'));
+                    } : null,
                     clip
                 );
+                if (gearUnlocked) {
+                    y2 = this._drawSliderRow(c, col2X, y2, colW, tr(lang, 'cid.gear.posLbl', 'Horizontal position (1 px step)'), 'gearDigitX', 1429, 1463, 1, curGearX + ' px', accent, clip);
+                } else {
+                    y2 = this._drawPickerRow(
+                        c, col2X, y2, colW,
+                        tr(lang, 'cid.gear.unlockLbl', 'Adjust gear digit position ({0} px)', curGearX),
+                        tr(lang, 'cid.gear.unlockSub', 'Tap to review safety notice & unlock 1 px adjustment'),
+                        () => this.openGearDigitWarning(lang),
+                        clip
+                    );
+                }
             }
             maxBottom = Math.max(y1, y2) + this.detailScroll;
         }
@@ -2368,17 +2433,18 @@ class CidUi {
         const col2X = x + colW + colGap;
 
         const units = (model && model.units) || { system: 'us', tempUnit: 'F' };
+        const vt = this._vehicleType(model, s);
         let y1 = bodyY - this.detailScroll;
         y1 = this._drawSectionHeader(c, x, y1, colW, tr(lang, 'cid.hdr.navAlerts', 'Navigation & Alerts'), null, null, clip);
         y1 = this._drawPickerRow(c, x, y1, colW, trRhmi(lang, 'HUD during navigation'),
-            this._settingOptionLabel('hudNavMode', s.hudNavMode || 'own_nav_minimap', lang),
+            this._settingOptionLabel('hudNavMode', s.hudNavMode || 'own_nav_minimap', lang, vt),
             () => this.openPicker(
                 'hudNavMode',
                 trRhmi(lang, 'HUD during navigation'),
                 tr(lang, 'cid.desc.hudNavMode', "Cluster+ HUD cannot appear alongside BMW's stock navigation display, and intersection mini-maps cannot be rebuilt on Cluster+ HUD.")
             ), clip);
         y1 = this._drawPickerRow(c, x, y1, colW, trRhmi(lang, 'Road & hazard alerts'),
-            this._settingOptionLabel('hudNavAlerts', s.hudNavAlerts || 'show_and_yield', lang),
+            this._settingOptionLabel('hudNavAlerts', s.hudNavAlerts || 'show_and_yield', lang, vt),
             () => this.openPicker(
                 'hudNavAlerts',
                 trRhmi(lang, 'Road & hazard alerts'),
@@ -2390,13 +2456,13 @@ class CidUi {
         let y2 = bodyY - this.detailScroll;
         y2 = this._drawSectionHeader(c, col2X, y2, colW, trRhmi(lang, 'HUD Metric Lines'), null, null, clip);
         y2 = this._drawPickerRow(c, col2X, y2, colW, tr(lang, 'cid.hud.line1', 'Line 1 (top)'),
-            this._settingOptionLabel('hudLine1', s.hudLine1 || 'efficiency_gear', lang),
+            this._settingOptionLabel('hudLine1', s.hudLine1 || 'efficiency_gear', lang, vt),
             () => this.openPicker('hudLine1', trRhmi(lang, 'HUD Line 1 (top)')), clip);
         y2 = this._drawPickerRow(c, col2X, y2, colW, tr(lang, 'cid.hud.line2', 'Line 2 (middle)'),
-            this._settingOptionLabel('hudLine2', s.hudLine2 || 'power', lang),
+            this._settingOptionLabel('hudLine2', s.hudLine2 || 'power', lang, vt),
             () => this.openPicker('hudLine2', trRhmi(lang, 'HUD Line 2 (middle)')), clip);
         y2 = this._drawPickerRow(c, col2X, y2, colW, tr(lang, 'cid.hud.line3', 'Line 3 (bottom)'),
-            this._settingOptionLabel('hudLine3', s.hudLine3 || 'auto', lang),
+            this._settingOptionLabel('hudLine3', s.hudLine3 || 'auto', lang, vt),
             () => this.openPicker('hudLine3', trRhmi(lang, 'HUD Line 3 (bottom)')), clip);
         y2 = this._drawSectionHeader(c, col2X, y2 + 8, colW, trRhmi(lang, 'Position'), null, null, clip);
         y2 = this._drawSliderRow(c, col2X, y2, colW, tr(lang, 'cid.hud.offsetX', 'Horizontal offset'), 'hudNudgeX', -40, 40, 10, fmtSignedPx(s.hudNudgeX), accent, clip);
@@ -2522,15 +2588,17 @@ class CidUi {
 
         const bodyY = 94;
         const bodyH = this.h - bodyY - 14;
+        const vt = this._vehicleType(model, s);
+        const vehOpts = this._vehicleOpts(model, s);
         if (!modes.alertsEnabled) {
-            const cnt = [
-                s.alertTires !== false, s.alertThermals !== false,
-                s.alertElectrical !== false, s.alertBrakes !== false, s.alertColdRpm === true,
-            ].filter(Boolean).length;
+            const cnt = countActiveAlertMonitors(s, vt).active;
+            const hasThresh = isSettingVisibleForVehicle('coldOilC', vt, vehOpts);
             this._renderPausedPane(
                 c, x, bodyY, w, bodyH,
                 tr(lang, 'cid.paused.alTitle', 'Smart Alerts Paused'),
-                tr(lang, 'cid.paused.alDesc', 'Your {0} alert categories and temperature thresholds are preserved. Switch Alerts back On anytime without reconfiguring them.', cnt)
+                hasThresh
+                    ? tr(lang, 'cid.paused.alDesc', 'Your {0} alert categories and temperature thresholds are preserved. Switch Alerts back On anytime without reconfiguring them.', cnt)
+                    : tr(lang, 'cid.paused.alDescBev', 'Your {0} alert categories are preserved. Switch Alerts back On anytime without reconfiguring them.', cnt)
             );
             return;
         }
@@ -2546,21 +2614,45 @@ class CidUi {
             y1 = this._drawSectionHeader(c, x, y1, colW, trRhmi(lang, 'Alert Categories'), null, null, clip);
             y1 = this._drawCheckRow(c, x, y1, colW, trRhmi(lang, 'Tire pressure, temp & slow-leak alerts'), null,
                 s.alertTires !== false, () => this._toggleSetting('alertTires'), accent, clip);
-            y1 = this._drawCheckRow(c, x, y1, colW, trRhmi(lang, 'Powertrain thermal alerts (GBX/Oil/Cool/HV)'), null,
+            y1 = this._drawCheckRow(c, x, y1, colW, alertThermalsLabelForVehicle(vt, lang, tr, trRhmi), null,
                 s.alertThermals !== false, () => this._toggleSetting('alertThermals'), accent, clip);
-            y1 = this._drawCheckRow(c, x, y1, colW, trRhmi(lang, '12V battery & charging fault alerts'), null,
+            y1 = this._drawCheckRow(c, x, y1, colW, alertElectricalLabelForVehicle(vt, lang, tr, trRhmi), null,
                 s.alertElectrical !== false, () => this._toggleSetting('alertElectrical'), accent, clip);
             y1 = this._drawCheckRow(c, x, y1, colW, trRhmi(lang, 'Downhill brake heat alert'), null,
                 s.alertBrakes !== false, () => this._toggleSetting('alertBrakes'), accent, clip);
-            y1 = this._drawCheckRow(c, x, y1, colW, trRhmi(lang, 'Cold engine high-RPM warning'), null,
-                s.alertColdRpm === true, () => this._toggleSetting('alertColdRpm'), accent, clip);
+            if (isSettingVisibleForVehicle('alertColdRpm', vt, vehOpts)) {
+                y1 = this._drawCheckRow(c, x, y1, colW, trRhmi(lang, 'Cold engine high-RPM warning'), null,
+                    s.alertColdRpm === true, () => this._toggleSetting('alertColdRpm'), accent, clip);
+            }
 
             let y2 = bodyY - this.detailScroll;
-            y2 = this._drawSectionHeader(c, col2X, y2, colW, trRhmi(lang, 'Temperature Thresholds'), null, null, clip);
-            y2 = this._drawSliderRow(c, col2X, y2, colW, trRhmi(lang, 'Warm oil threshold'), 'coldOilC', 65, 85, 5, fmtTempThresh(s.coldOilC != null ? s.coldOilC : 75, units), accent, clip);
-            y2 = this._drawSliderRow(c, col2X, y2, colW, trRhmi(lang, 'Oil warning temperature'), 'oilWarnC', 105, 135, 5, fmtTempThresh(s.oilWarnC != null ? s.oilWarnC : 118, units), accent, clip);
-            y2 = this._drawSliderRow(c, col2X, y2, colW, trRhmi(lang, 'Coolant warning temperature'), 'coolantWarnC', 95, 120, 3, fmtTempThresh(s.coolantWarnC != null ? s.coolantWarnC : 108, units), accent, clip);
-            y2 = this._drawSliderRow(c, col2X, y2, colW, trRhmi(lang, 'Gearbox warning temperature'), 'gearboxWarnC', 90, 125, 5, fmtTempThresh(s.gearboxWarnC != null ? s.gearboxWarnC : 105, units), accent, clip);
+            if (isSettingVisibleForVehicle('coldOilC', vt, vehOpts)) {
+                y2 = this._drawSectionHeader(c, col2X, y2, colW, trRhmi(lang, 'Temperature Thresholds'), null, null, clip);
+                y2 = this._drawSliderRow(c, col2X, y2, colW, trRhmi(lang, 'Warm oil threshold'), 'coldOilC', 65, 85, 5, fmtTempThresh(s.coldOilC != null ? s.coldOilC : 75, units), accent, clip);
+                y2 = this._drawSliderRow(c, col2X, y2, colW, trRhmi(lang, 'Oil warning temperature'), 'oilWarnC', 105, 135, 5, fmtTempThresh(s.oilWarnC != null ? s.oilWarnC : 118, units), accent, clip);
+                y2 = this._drawSliderRow(c, col2X, y2, colW, trRhmi(lang, 'Coolant warning temperature'), 'coolantWarnC', 95, 120, 3, fmtTempThresh(s.coolantWarnC != null ? s.coolantWarnC : 108, units), accent, clip);
+                if (isSettingVisibleForVehicle('gearboxWarnC', vt, vehOpts)) {
+                    y2 = this._drawSliderRow(c, col2X, y2, colW, trRhmi(lang, 'Gearbox warning temperature'), 'gearboxWarnC', 90, 125, 5, fmtTempThresh(s.gearboxWarnC != null ? s.gearboxWarnC : 105, units), accent, clip);
+                }
+            } else {
+                y2 = this._drawSectionHeader(c, col2X, y2, colW, tr(lang, 'cid.hdr.hvThermalLimits', 'Battery Thermal Limits'), null, null, clip);
+                c.textClipped(tr(lang, 'cid.al.hvHighLimit', 'HV battery high warning'), col2X + 14, y2 + 47, 26, COL.textSec, colW - 180, { font: 'label' });
+                c.textClipped(fmtTempThresh(42, units), col2X + colW - 14, y2 + 47, 26, COL.textPri, 150, { font: 'bold', align: 'right' });
+                c.fillRect(col2X, y2 + 74, colW, 1, COL.hairline);
+                y2 += 76;
+                c.textClipped(tr(lang, 'cid.al.hvColdLimit', 'HV battery cold warning'), col2X + 14, y2 + 47, 26, COL.textSec, colW - 180, { font: 'label' });
+                c.textClipped(fmtTempThresh(0, units), col2X + colW - 14, y2 + 47, 26, COL.textPri, 150, { font: 'bold', align: 'right' });
+                c.fillRect(col2X, y2 + 74, colW, 1, COL.hairline);
+                y2 += 84;
+                const noteLines = c.wrapText(
+                    tr(lang, 'cid.al.hvLimitNote', 'High-voltage battery thermal alerts trigger automatically outside normal operating temperatures.'),
+                    22, colW - 28, { font: 'label' }, 3
+                );
+                for (let nl = 0; nl < noteLines.length; nl++) {
+                    c.text(noteLines[nl], col2X + 14, y2 + 24 + nl * 30, 22, COL.textMute, { font: 'label' });
+                }
+                y2 += noteLines.length * 30 + 18;
+            }
             maxBottom = Math.max(y1, y2) + this.detailScroll;
         } else {
             let y = bodyY - this.detailScroll;
@@ -2597,10 +2689,11 @@ class CidUi {
             c.fillRect(x, y + 84, w, 1, COL.hairlineStrong);
             y += 88;
 
-            // 2-column grid of all 10 alert triggers (multi-select: tap any combination to cycle together)
+            // 2-column grid of vehicle-applicable alert triggers (multi-select: tap any combination to cycle together)
+            const visiblePreviews = ALERT_PREVIEW_ROWS.filter((row) => isAlertPreviewVisibleForVehicle(row.key, vt));
             const rowH = 88;
-            for (let i = 0; i < ALERT_PREVIEW_ROWS.length; i++) {
-                const row = ALERT_PREVIEW_ROWS[i];
+            for (let i = 0; i < visiblePreviews.length; i++) {
+                const row = visiblePreviews[i];
                 const col = i % 2;
                 const rIdx = Math.floor(i / 2);
                 const rx = col === 0 ? x : col2X;
@@ -2626,7 +2719,7 @@ class CidUi {
                     this.requestRedraw();
                 }, { clip });
             }
-            maxBottom = y + Math.ceil(ALERT_PREVIEW_ROWS.length / 2) * rowH + this.detailScroll;
+            maxBottom = y + Math.ceil(visiblePreviews.length / 2) * rowH + this.detailScroll;
         }
 
         this._endDetailScroll(c, clip, maxBottom - bodyY + 12);
@@ -2678,7 +2771,9 @@ class CidUi {
             clip
         );
 
-        // Right column: Units
+        // Right column: Units (adapted to vehicle powertrain)
+        const vt = this._vehicleType(model, s);
+        const vehOpts = this._vehicleOpts(model, s);
         let y2 = bodyY - this.detailScroll;
         y2 = this._drawSectionHeader(c, col2X, y2, colW, trRhmi(lang, 'Units'), null, null, clip);
         y2 = this._drawSegmentRow(c, col2X, y2, colW, trRhmi(lang, 'Units system'), 'unitSystem', [
@@ -2692,20 +2787,24 @@ class CidUi {
             ['F', '°F'],
             ['C', '°C'],
         ], accent, clip);
-        y2 = this._drawSegmentRow(c, col2X, y2, colW, trRhmi(lang, 'Boost & pressure unit'), 'pressUnit', [
+        y2 = this._drawSegmentRow(c, col2X, y2, colW, pressUnitLabelForVehicle(vt, lang, tr, trRhmi), 'pressUnit', [
             ['auto', trRhmi(lang, 'Auto')],
             ['psi', 'psi'],
             ['bar', 'bar'],
         ], accent, clip);
-        y2 = this._drawSegmentRow(c, col2X, y2, colW, trRhmi(lang, 'Electric efficiency unit'), 'evEffUnit', [
-            ['auto', trRhmi(lang, 'Auto')],
-            ['mi_kwh', 'mi/kWh'],
-            ['kwh_100km', 'kWh/100km'],
-            ['wh_mi', 'Wh/mi'],
-        ], accent, clip);
-        y2 = this._drawPickerRow(c, col2X, y2, colW, trRhmi(lang, 'Fuel efficiency unit'),
-            this._settingOptionLabel('fuelEffUnit', s.fuelEffUnit || 'auto', lang),
-            () => this.openPicker('fuelEffUnit', trRhmi(lang, 'Fuel efficiency unit')), clip);
+        if (isSettingVisibleForVehicle('evEffUnit', vt, vehOpts)) {
+            y2 = this._drawSegmentRow(c, col2X, y2, colW, trRhmi(lang, 'Electric efficiency unit'), 'evEffUnit', [
+                ['auto', trRhmi(lang, 'Auto')],
+                ['mi_kwh', 'mi/kWh'],
+                ['kwh_100km', 'kWh/100km'],
+                ['wh_mi', 'Wh/mi'],
+            ], accent, clip);
+        }
+        if (isSettingVisibleForVehicle('fuelEffUnit', vt, vehOpts)) {
+            y2 = this._drawPickerRow(c, col2X, y2, colW, trRhmi(lang, 'Fuel efficiency unit'),
+                this._settingOptionLabel('fuelEffUnit', s.fuelEffUnit || 'auto', lang, vt),
+                () => this.openPicker('fuelEffUnit', trRhmi(lang, 'Fuel efficiency unit')), clip);
+        }
 
         this._endDetailScroll(c, clip, Math.max(y1, y2) + this.detailScroll - bodyY + 12);
     }
@@ -2805,7 +2904,8 @@ class CidUi {
     _renderPickerDrawer(c, lang, accent) {
         const pk = this.picker;
         const dx = this.w - DRAWER_W;
-        const curVal = this.settings ? this._getSetting(pk.key) : null;
+        const rawCurVal = this.settings ? this._getSetting(pk.key) : null;
+        const curVal = resolveEffectiveOption(pk.key, rawCurVal, pk.vt || this._vehicleType());
 
         // Dim scrim covering left side — tapping outside closes drawer
         c.fillRect(0, 0, dx, this.h, COL.scrim);

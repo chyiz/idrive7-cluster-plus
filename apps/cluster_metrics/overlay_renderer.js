@@ -34,6 +34,7 @@ const {
 } = require('./units');
 const { tr, normalizeActiveLang } = require('./i18n');
 const { resolveDisplayModes } = require('./lib/modes');
+const { resolveEffectiveOption } = require('./lib/vehicle_settings');
 const {
     NW: HUD_NAV_W, NH: HUD_NAV_H, ROAD_W: HUD_ROAD_W, ROAD_H: HUD_ROAD_H,
     drawHudNav, drawHudRoadBanner, drawHudAlertCard, drawHudAlertBanner, drawHudAlertStandalonePill,
@@ -815,10 +816,10 @@ function resolveTempGaugeMode(settingVal, profile) {
 }
 
 function resolveCornerLeftMode(settingVal, profile, t, tempGaugeMode) {
-    const mode = settingVal || 'auto';
+    const vt = (profile && profile.vehicleType) || 'phev';
+    const mode = resolveEffectiveOption('cornerLeftDisplay', settingVal || 'auto', vt);
     if (mode === 'off') return 'off';
     if (mode !== 'auto') return mode;
-    const vt = (profile && profile.vehicleType) || 'phev';
     if (vt === 'bev') {
         if (t && typeof t.soc12 === 'number' && isFinite(t.soc12)) return 'soc12';
         if (t && typeof t.v12 === 'number' && isFinite(t.v12)) return 'v12';
@@ -846,25 +847,23 @@ function resolveBrakeIndicatorMode(settingVal, profile) {
 }
 
 function resolveHudLine3Mode(settingVal, profile) {
-    const raw = settingVal || 'auto';
-    if (raw !== 'auto') return raw;
     const vt = (profile && profile.vehicleType) || 'phev';
+    const raw = resolveEffectiveOption('hudLine3', settingVal || 'auto', vt);
+    if (raw !== 'auto') return raw;
     return vt === 'ice' ? 'off' : 'brake';
 }
 
 function resolveCornerRightMode(settingVal, profile, t, hvSocGaugeOn) {
-    const mode = settingVal || 'auto';
+    const vt = (profile && profile.vehicleType) || 'phev';
+    const mode = resolveEffectiveOption('cornerRightDisplay', settingVal || 'auto', vt);
     if (mode === 'off') return 'off';
     if (mode !== 'auto') return mode;
-    const vt = (profile && profile.vehicleType) || 'phev';
     if (vt === 'bev') {
         // BEV shows 12V % on bottom-left and BAT temp in right gauge -> default bottom-right to live HV Pack Voltage (auto-hides if unavailable)
         if (t && typeof t.hvVolts === 'number' && isFinite(t.hvVolts)) return 'hv_volts';
         return 'off';
     }
-    const isPhev = Boolean(vt === 'phev' ||
-        typeof (t && t.soc) === 'number' ||
-        typeof (t && t.battTempC) === 'number');
+    const isPhev = vt === 'phev';
     // Bottom-right auto-selects 12V % (or 12V V) on PHEV & ICE
     if (t && typeof t.soc12 === 'number' && isFinite(t.soc12)) return 'soc12';
     if (t && typeof t.v12 === 'number' && isFinite(t.v12)) return 'v12';
@@ -1439,9 +1438,10 @@ class OverlayRenderer {
         const cabinTempEnabled = s.cabinTempDisplay !== false;
         const cornerRightMode = resolveCornerRightMode(s.cornerRightDisplay, profile, t, hvSocGaugeEnabled);
         const rightWidgetMode = s.rightWidgetMode || (((s.widgetMedia !== false ? 'M' : '') + (s.widgetTrip !== false ? 'T' : '') + (s.widgetTpms ? 'P' : '')) || 'off');
+        const vtNow = (profile && profile.vehicleType) || 'phev';
         const hudHeadwayMode = s.hudHeadway || 'full';
-        const hudLine1 = s.hudLine1 || 'efficiency_gear';
-        const hudLine2 = s.hudLine2 || 'power';
+        const hudLine1 = resolveEffectiveOption('hudLine1', s.hudLine1 || 'efficiency_gear', vtNow);
+        const hudLine2 = resolveEffectiveOption('hudLine2', s.hudLine2 || 'power', vtNow);
         const hudLine3 = resolveHudLine3Mode(s.hudLine3, profile);
 
         const chg = t.charging || null;
@@ -2433,10 +2433,16 @@ class OverlayRenderer {
             // (users who want Efficiency + Power in Map-Only select 'eff_power' on the visible Left readout!)
             this._setVisible('map_speed', false, now);
 
-            const mapLeftRaw = s.mapLeftDisplay !== undefined ? s.mapLeftDisplay : cornerLeftMode;
+            const mapLeftRaw = s.mapLeftDisplay !== undefined
+                ? resolveEffectiveOption('mapLeftDisplay', s.mapLeftDisplay, vtNow)
+                : cornerLeftMode;
             const mapLeftMode = mapLeftRaw === 'auto' ? resolveCornerLeftMode('auto', profile, t, tempGaugeMode) : mapLeftRaw;
-            const mapRightSetting = s.mapRightDisplay !== undefined ? s.mapRightDisplay : s.cornerRightDisplay;
-            const mapRightMode = resolveCornerRightMode(mapRightSetting, profile, t, hvSocGaugeEnabled);
+            const mapRightSetting = s.mapRightDisplay !== undefined
+                ? resolveEffectiveOption('mapRightDisplay', s.mapRightDisplay, vtNow)
+                : s.cornerRightDisplay;
+            const mapRightMode = mapRightSetting === 'cabin'
+                ? 'cabin'
+                : resolveCornerRightMode(mapRightSetting, profile, t, hvSocGaugeEnabled);
             const mapGearOn = s.mapRightGear !== undefined ? (s.mapRightGear !== false) : (gearDisplay === 'next_to_d');
             const mapBrakeMode = s.mapRightBrake !== undefined ? resolveBrakeIndicatorMode(s.mapRightBrake, profile) : brakeMode;
             const mapShowBrake = mapBrakeMode !== 'off' && !isParked;

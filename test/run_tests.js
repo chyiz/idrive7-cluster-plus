@@ -10003,36 +10003,309 @@ function inBox(x, y, box) {
         assert(cid._vehicleDisplayLabel({ profile: curProfile }, vals, 'en').indexOf('Pure Electric') >= 0, 'Manual BEV override must display Pure Electric label');
         cid.closeOverlay();
 
-        // 2. Every choice readout setting exposes an explicit 'off' option
-        ['cornerLeftDisplay', 'cornerRightDisplay', 'tempGaugeOverlay', 'brakeIndicator', 'gearDisplay',
-            'belowSpeedLine1', 'belowSpeedLine2', 'mapLeftDisplay', 'mapRightDisplay', 'mapRightBrake',
-            'hudLine1', 'hudLine2', 'hudLine3', 'hudHeadway', 'clusterSlotMode', 'hudMode'].forEach((k) => {
-            const opts = cid._settingChoices(k, 'en').map((o) => o[0]);
-            assert(opts.indexOf('off') >= 0, 'Setting ' + k + ' must include an "off" option');
+        // 2. Every choice readout setting exposes an explicit 'off' option across powertrains
+        ['phev', 'ice', 'bev'].forEach((vt) => {
+            vals.vehicle = vt;
+            ['cornerLeftDisplay', 'cornerRightDisplay', 'tempGaugeOverlay', 'brakeIndicator', 'gearDisplay',
+                'belowSpeedLine1', 'belowSpeedLine2', 'mapLeftDisplay', 'mapRightDisplay', 'mapRightBrake',
+                'hudLine1', 'hudLine2', 'hudLine3', 'hudHeadway', 'clusterSlotMode', 'hudMode'].forEach((k) => {
+                const opts = cid._settingChoices(k, 'en').map((o) => o[0]);
+                assert(opts.indexOf('off') >= 0, 'Setting ' + k + ' (' + vt + ') must include an "off" option');
+            });
         });
-        assert(cid._settingChoices('tempGaugeOverlay', 'en').map((o) => o[0]).includes('coolant'));
-        assert(cid._settingChoices('tempGaugeOverlay', 'en').map((o) => o[0]).includes('oil'));
-        assert(cid._settingChoices('tempGaugeOverlay', 'en').map((o) => o[0]).includes('batt'));
+
+        // Powertrain-filtered options: ICE gets coolant/oil (no batt/hv_volts/soc), BEV gets batt/hv_volts (no oil/coolant/gbx), PHEV gets all hybrid options (no tempGaugeOverlay)
+        vals.vehicle = 'ice';
+        assert.deepStrictEqual(cid._settingChoices('tempGaugeOverlay', 'en').map((o) => o[0]), ['auto', 'coolant', 'oil', 'off']);
         assert(cid._settingChoices('cornerLeftDisplay', 'en').map((o) => o[0]).includes('soc12'));
+        assert(cid._settingChoices('cornerRightDisplay', 'en').map((o) => o[0]).includes('oil'));
+        assert(!cid._settingChoices('cornerRightDisplay', 'en').map((o) => o[0]).includes('hv_volts'), 'ICE cornerRightDisplay must hide hv_volts');
+        assert(!cid._settingChoices('cornerRightDisplay', 'en').map((o) => o[0]).includes('batt'), 'ICE cornerRightDisplay must hide HV batt temp');
+        assert(!cid._settingChoices('cornerRightDisplay', 'en').map((o) => o[0]).includes('soc'), 'ICE cornerRightDisplay must hide HV soc');
+        assert(!cid._settingChoices('hudLine1', 'en').map((o) => o[0]).includes('soc'), 'ICE hudLine1 must hide HV soc');
+        assert(!cid._settingChoices('hudLine2', 'en').map((o) => o[0]).includes('soc_oil'), 'ICE hudLine2 must hide HV soc_oil');
+        assert(!cid._settingChoices('hudLine3', 'en').map((o) => o[0]).includes('soc'), 'ICE hudLine3 must hide HV soc');
+        assert(!cid._settingChoices('mapLeftDisplay', 'en').map((o) => o[0]).includes('hv_temp'), 'ICE mapLeftDisplay must hide hv_temp');
+
+        vals.vehicle = 'bev';
+        assert.deepStrictEqual(cid._settingChoices('tempGaugeOverlay', 'en').map((o) => o[0]), ['auto', 'batt', 'off']);
+        assert.deepStrictEqual(cid._settingChoices('cornerLeftDisplay', 'en').map((o) => o[0]), ['auto', 'soc12', 'off']);
+        assert(cid._settingChoices('cornerRightDisplay', 'en').map((o) => o[0]).includes('hv_volts'));
+        assert(!cid._settingChoices('cornerRightDisplay', 'en').map((o) => o[0]).includes('oil'), 'BEV cornerRightDisplay must hide engine oil');
+        assert(!cid._settingChoices('cornerRightDisplay', 'en').map((o) => o[0]).includes('gbx'), 'BEV cornerRightDisplay must hide gearbox oil');
+        assert(!cid._settingChoices('hudLine1', 'en').map((o) => o[0]).includes('efficiency_gear'), 'BEV hudLine1 must hide gear options');
+
+        vals.vehicle = 'phev';
+        assert.deepStrictEqual(cid._settingChoices('tempGaugeOverlay', 'en').map((o) => o[0]), ['off']);
         assert(cid._settingChoices('cornerRightDisplay', 'en').map((o) => o[0]).includes('hv_volts'));
         assert(cid._settingChoices('cornerRightDisplay', 'en').map((o) => o[0]).includes('oil'));
 
-        // 3. Render all updated CID views cleanly in EN, ES, ZH-CN without throwing
+        // 3. Render all updated CID views cleanly across EN, ES, ZH-CN and ICE/PHEV/BEV without throwing
         ['en', 'es', 'zh-CN'].forEach((l) => {
             curLang = l;
-            cid.goHome();
-            cid.renderToSurface(cid._rec);
-            cid.openView('cluster');
-            cid.setClusterSub('readouts');
-            cid.renderToSurface(cid._rec);
-            vals.clusterSlotMode = 'map_only';
-            cid.renderToSurface(cid._rec);
-            vals.clusterSlotMode = 'panel_only';
-            cid.openView('hud');
-            cid.renderToSurface(cid._rec);
-            cid.openView('system');
-            cid.renderToSurface(cid._rec);
+            ['phev', 'ice', 'bev'].forEach((vt) => {
+                vals.vehicle = vt;
+                cid.goHome();
+                cid.renderToSurface(cid._rec);
+                cid.openView('cluster');
+                cid.setClusterSub('widgets');
+                cid.renderToSurface(cid._rec);
+                cid.setClusterSub('readouts');
+                cid.renderToSurface(cid._rec);
+                cid.setClusterSub('style');
+                cid.renderToSurface(cid._rec);
+                vals.clusterSlotMode = 'map_only';
+                cid.renderToSurface(cid._rec);
+                vals.clusterSlotMode = 'panel_only';
+                cid.openView('hud');
+                cid.renderToSurface(cid._rec);
+                cid.openView('alerts');
+                cid.setAlertsSub('monitors');
+                cid.renderToSurface(cid._rec);
+                cid.setAlertsSub('previews');
+                cid.renderToSurface(cid._rec);
+                cid.openView('system');
+                cid.renderToSurface(cid._rec);
+            });
         });
+    });
+
+    /* 84. Powertrain-adaptive settings UI & fallback option resolution across ICE, PHEV, BEV & manual gearbox */
+    await test('Powertrain-adaptive settings hide inapplicable HV/ICE/gear controls in CID UI, RHMI fallback & renderer', () => {
+        const vs = require(path.join(APP_DIR, 'lib/vehicle_settings'));
+        const { CidUi } = require(path.join(APP_DIR, 'cid_ui'));
+        const { OverlayRenderer } = require(path.join(APP_DIR, 'overlay_renderer'));
+        const appSpec = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'app.json'), 'utf8'));
+
+        // 1. Visibility matrix across ICE, PHEV, BEV, and manual-gearbox ICE
+        assert.strictEqual(vs.isSettingVisibleForVehicle('hvSocGauge', 'ice'), false, 'ICE must hide hvSocGauge');
+        assert.strictEqual(vs.isSettingVisibleForVehicle('iceChargeBar', 'ice'), false, 'ICE must hide iceChargeBar');
+        assert.strictEqual(vs.isSettingVisibleForVehicle('evEffUnit', 'ice'), false, 'ICE must hide evEffUnit');
+        assert.strictEqual(vs.isSettingVisibleForVehicle('tempGaugeOverlay', 'ice'), true, 'ICE must show tempGaugeOverlay');
+        assert.strictEqual(vs.isSettingVisibleForVehicle('fuelEffUnit', 'ice'), true, 'ICE must show fuelEffUnit');
+        assert.strictEqual(vs.isSettingVisibleForVehicle('gearDisplay', 'ice'), true, 'Auto ICE must show gearDisplay');
+        assert.strictEqual(vs.isSettingVisibleForVehicle('gearDisplay', 'ice', { manualGearbox: true }), false, 'Manual ICE must hide gearDisplay');
+        assert.strictEqual(vs.isSettingVisibleForVehicle('gearboxWarnC', 'ice', { manualGearbox: true }), false, 'Manual ICE must hide gearboxWarnC');
+
+        assert.strictEqual(vs.isSettingVisibleForVehicle('hvSocGauge', 'phev'), true, 'PHEV must show hvSocGauge');
+        assert.strictEqual(vs.isSettingVisibleForVehicle('tempGaugeOverlay', 'phev'), false, 'PHEV must hide tempGaugeOverlay');
+        assert.strictEqual(vs.isSettingVisibleForVehicle('iceChargeBar', 'phev'), true, 'PHEV must show iceChargeBar');
+        assert.strictEqual(vs.isSettingVisibleForVehicle('evEffUnit', 'phev'), true, 'PHEV must show evEffUnit');
+        assert.strictEqual(vs.isSettingVisibleForVehicle('fuelEffUnit', 'phev'), true, 'PHEV must show fuelEffUnit');
+
+        assert.strictEqual(vs.isSettingVisibleForVehicle('hvSocGauge', 'bev'), true, 'BEV must show hvSocGauge');
+        assert.strictEqual(vs.isSettingVisibleForVehicle('tempGaugeOverlay', 'bev'), true, 'BEV must show tempGaugeOverlay');
+        assert.strictEqual(vs.isSettingVisibleForVehicle('iceChargeBar', 'bev'), false, 'BEV must hide iceChargeBar');
+        assert.strictEqual(vs.isSettingVisibleForVehicle('gearDisplay', 'bev'), false, 'BEV must hide gearDisplay');
+        assert.strictEqual(vs.isSettingVisibleForVehicle('gearDigitX', 'bev'), false, 'BEV must hide gearDigitX');
+        assert.strictEqual(vs.isSettingVisibleForVehicle('mapRightGear', 'bev'), false, 'BEV must hide mapRightGear');
+        assert.strictEqual(vs.isSettingVisibleForVehicle('alertColdRpm', 'bev'), false, 'BEV must hide alertColdRpm');
+        assert.strictEqual(vs.isSettingVisibleForVehicle('oilWarnC', 'bev'), false, 'BEV must hide oilWarnC');
+        assert.strictEqual(vs.isSettingVisibleForVehicle('coolantWarnC', 'bev'), false, 'BEV must hide coolantWarnC');
+        assert.strictEqual(vs.isSettingVisibleForVehicle('gearboxWarnC', 'bev'), false, 'BEV must hide gearboxWarnC');
+        assert.strictEqual(vs.isSettingVisibleForVehicle('fuelEffUnit', 'bev'), false, 'BEV must hide fuelEffUnit');
+        assert.strictEqual(vs.isSettingVisibleForVehicle('evEffUnit', 'bev'), true, 'BEV must show evEffUnit');
+
+        // Alert preview filtering & monitor counts
+        assert.strictEqual(vs.isAlertPreviewVisibleForVehicle('hv_hot', 'ice'), false, 'ICE must hide HV Battery Hot preview');
+        assert.strictEqual(vs.isAlertPreviewVisibleForVehicle('hv_hot', 'phev'), true, 'PHEV must show HV Battery Hot preview');
+        assert.strictEqual(vs.isAlertPreviewVisibleForVehicle('hv_hot', 'bev'), true, 'BEV must show HV Battery Hot preview');
+        assert.strictEqual(vs.isAlertPreviewVisibleForVehicle('oil_hot', 'bev'), false, 'BEV must hide Oil Hot preview');
+        assert.strictEqual(vs.isAlertPreviewVisibleForVehicle('gbx_warn', 'bev'), false, 'BEV must hide Gearbox Warm preview');
+        assert.strictEqual(vs.isAlertPreviewVisibleForVehicle('gbx_crit', 'bev'), false, 'BEV must hide Gearbox Hot preview');
+        assert.strictEqual(vs.countActiveAlertMonitors({ alertTires: true, alertThermals: true, alertElectrical: true, alertBrakes: true, alertColdRpm: true }, 'bev').total, 4);
+        assert.strictEqual(vs.countActiveAlertMonitors({ alertTires: true, alertThermals: true, alertElectrical: true, alertBrakes: true, alertColdRpm: true }, 'ice').total, 5);
+
+        // 2. CID UI captures rendered texts across ICE, PHEV, BEV to prove zero leaked HV settings on ICE or ICE settings on BEV
+        const vals = {};
+        appSpec.settings.forEach((x) => { vals[x.key] = x.default; });
+        const settings = {
+            values: vals,
+            get: (k) => vals[k],
+            set: (k, v) => { vals[k] = v; },
+            item: (k) => appSpec.settings.find((x) => x.key === k),
+        };
+        const cid = new CidUi({
+            settings, spec: appSpec,
+            getLang: () => 'en',
+            getModel: () => ({
+                telemetry: { driveMode: 'comfort' },
+                units: { system: 'us', tempUnit: 'F', pressUnit: 'psi' },
+                profile: { vehicleType: 'phev', chassis: 'G30', alerts: [] },
+            }),
+        });
+        function captureStrings(renderFn) {
+            const texts = [];
+            const spy = {
+                clearClip() {}, setClip() {}, fillGradV() {}, fillGradH() {}, fillRect() {}, strokeRect() {},
+                line() {}, polyline() {}, arc() {}, circle() {},
+                textWidth(s, sz) { return String(s || '').length * (sz || 24) * 0.55; },
+                wrapText(s) { const str = String(s || ''); texts.push(str); return [str]; },
+                text(s) { texts.push(String(s || '')); },
+                textClipped(s) { texts.push(String(s || '')); },
+            };
+            renderFn(spy);
+            return texts.join('\n');
+        }
+
+        // Override PHEV car -> ICE: HV settings & previews must disappear immediately!
+        vals.vehicle = 'ice';
+        vals.cornerRightDisplay = 'batt'; // stale HV setting stored while in PHEV
+        vals.hudLine1 = 'soc';
+        const iceReadouts = captureStrings((spy) => { cid.openView('cluster'); cid.setClusterSub('readouts'); cid.renderToSurface(spy); });
+        assert(!iceReadouts.includes('HV battery % on gauge'), 'ICE Cluster Readouts must not show HV battery % on gauge');
+        assert(!iceReadouts.includes('Engine battery-charge bar'), 'ICE Cluster Readouts must not show PHEV charge bar');
+        assert(iceReadouts.includes('Temperature on gauge'), 'ICE Cluster Readouts must show Temperature on gauge');
+        assert(iceReadouts.includes('Auto (12V battery %)'), 'Stale HV cornerRightDisplay must fall back cleanly to Auto (12V battery %) on ICE');
+
+        const iceSystem = captureStrings((spy) => { cid.openView('system'); cid.renderToSurface(spy); });
+        assert(!iceSystem.includes('Electric efficiency unit'), 'ICE Units & System must hide Electric efficiency unit');
+        assert(iceSystem.includes('Fuel efficiency unit'), 'ICE Units & System must show Fuel efficiency unit');
+
+        const icePreviews = captureStrings((spy) => { cid.openView('alerts'); cid.setAlertsSub('previews'); cid.renderToSurface(spy); });
+        assert(!icePreviews.includes('HV Battery Hot'), 'ICE Alert Previews must hide HV Battery Hot');
+
+        const iceHud = captureStrings((spy) => { cid.openView('hud'); cid.renderToSurface(spy); });
+        assert(!iceHud.includes('HV Battery %'), 'ICE HUD must fall back stale HV Battery % line cleanly');
+
+        // Override -> BEV: engine/gear/fuel settings must disappear & EV copy must appear
+        vals.vehicle = 'bev';
+        const bevWidgets = captureStrings((spy) => { cid.openView('cluster'); cid.setClusterSub('widgets'); cid.renderToSurface(spy); });
+        assert(bevWidgets.includes('EV Performance'), 'BEV Right Widgets must title Performance as EV Performance');
+        const bevReadouts = captureStrings((spy) => { cid.setClusterSub('readouts'); cid.renderToSurface(spy); });
+        assert(!bevReadouts.includes('Current gear'), 'BEV Readouts must hide Current gear');
+        assert(!bevReadouts.includes('Engine battery-charge bar'), 'BEV Readouts must hide PHEV charge bar');
+        assert(bevReadouts.includes('HV battery % on gauge'), 'BEV Readouts must show HV battery % on gauge');
+        assert(bevReadouts.includes('Temperature on gauge'), 'BEV Readouts must show Temperature on gauge');
+        const bevStyle = captureStrings((spy) => { cid.setClusterSub('style'); cid.renderToSurface(spy); });
+        assert(!bevStyle.includes('Gear digit position'), 'BEV Style must hide Gear digit position');
+        const bevAlerts = captureStrings((spy) => { cid.openView('alerts'); cid.setAlertsSub('monitors'); cid.renderToSurface(spy); });
+        assert(!bevAlerts.includes('Cold engine high-RPM'), 'BEV Alerts must hide Cold engine high-RPM');
+        assert(!bevAlerts.includes('Oil warning temperature'), 'BEV Alerts must hide engine oil threshold');
+        assert(bevAlerts.includes('BATTERY THERMAL LIMITS'), 'BEV Alerts must show Battery Thermal Limits info panel');
+        const bevPreviews = captureStrings((spy) => { cid.setAlertsSub('previews'); cid.renderToSurface(spy); });
+        assert(bevPreviews.includes('HV Battery Hot'), 'BEV Alert Previews must show HV Battery Hot');
+        assert(!bevPreviews.includes('Oil Hot'), 'BEV Alert Previews must hide Oil Hot');
+        assert(!bevPreviews.includes('Gearbox Warm'), 'BEV Alert Previews must hide Gearbox Warm');
+        const bevSystem = captureStrings((spy) => { cid.openView('system'); cid.renderToSurface(spy); });
+        assert(bevSystem.includes('Electric efficiency unit'), 'BEV Units & System must show Electric efficiency unit');
+        assert(!bevSystem.includes('Fuel efficiency unit'), 'BEV Units & System must hide Fuel efficiency unit');
+        assert(bevSystem.includes('Tire pressure unit'), 'BEV Units & System must label pressure unit as Tire pressure unit');
+
+        // 3. OverlayRenderer helpers must safely resolve stale HV options when overridden to ICE (even if PHEV telemetry is present!)
+        const orMod = require(path.join(APP_DIR, 'overlay_renderer'));
+        const phevT = { soc: 62, battTempC: 28, soc12: 84, oilTempC: 96, coolantTempC: 90, gearboxOilC: 74, v12: 14.2 };
+        assert.strictEqual(
+            orMod.resolveCornerRightMode('batt', { vehicleType: 'ice' }, phevT, false),
+            'soc12',
+            'Stale cornerRightDisplay=batt must fall back to soc12 when overridden to ICE even with PHEV telemetry present'
+        );
+        assert.strictEqual(
+            orMod.resolveCornerRightMode('auto', { vehicleType: 'ice' }, { soc: 62, battTempC: 28 }, false),
+            'iat',
+            'Auto cornerRightDisplay on ICE override without 12V must never pick HV batt/soc'
+        );
+        assert.strictEqual(
+            orMod.resolveCornerLeftMode('oil_cool', { vehicleType: 'bev' }, phevT, 'batt'),
+            'soc12',
+            'Stale cornerLeftDisplay=oil_cool must fall back to soc12 on BEV'
+        );
+        assert.strictEqual(
+            orMod.resolveHudLine3Mode('soc_oil', { vehicleType: 'ice' }),
+            'temps',
+            'Stale hudLine3=soc_oil must fall back to temps on ICE'
+        );
+        assert.strictEqual(
+            orMod.resolveHudLine3Mode('soc_oil', { vehicleType: 'bev' }),
+            'soc',
+            'Stale hudLine3=soc_oil must fall back to soc on BEV'
+        );
+    });
+
+    /* 85. End-to-end hu_mock.js RHMI fallback visibility adapts when switching Vehicle type (PHEV -> ICE -> BEV) */
+    await test('End-to-end hu_mock.js RHMI fallback hides inapplicable HV/ICE/gear items on vehicle switch', async () => {
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-veh-rhmi-'));
+        const dataDir = path.join(tmpDir, 'data');
+        fs.mkdirSync(dataDir);
+        const builtRoot = path.join(ROOT, 'dist', 'cluster_metrics');
+        Object.keys(require.cache).forEach((k) => {
+            if (k.indexOf(builtRoot) === 0) delete require.cache[k];
+        });
+
+        const prevIpc = process.env.CLUSTER_INFO_DIR;
+        const prevSock = process.env.CLUSTER_METRICS_SOCKET;
+        const prevBench = process.env.CLUSTER_METRICS_BENCH;
+        process.env.CLUSTER_INFO_DIR = path.join(tmpDir, 'no-ipc');
+        process.env.CLUSTER_METRICS_SOCKET = path.join(tmpDir, 'unused.sock');
+        process.env.CLUSTER_METRICS_BENCH = '1';
+        const wait = (ms) => new Promise((res) => setTimeout(res, ms));
+        const hu = headUnit(builtRoot, {
+            live: true, dataDir, sets: { demo: 'phev', vehicle: 'phev', clusterSlotMode: 'panel_only', alertsEnabled: true },
+            log: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} },
+        });
+        const vis = {};
+        const origVis = hu.ui.visible;
+        hu.ui.visible = (n, on) => {
+            vis[n] = Boolean(on);
+            return origVis(n, on);
+        };
+
+        try {
+            hu.start();
+            await wait(120);
+            await hu.ui.open('CLUSTER');
+            await wait(40);
+            assert.strictEqual(vis.SET_HVSOCGAUGE, true, 'PHEV RHMI CLUSTER shows SET_HVSOCGAUGE');
+            assert.strictEqual(vis.SET_TEMPGAUGEOVERLAY, false, 'PHEV RHMI CLUSTER hides SET_TEMPGAUGEOVERLAY');
+            assert.strictEqual(vis.SET_ICECHARGEBAR, true, 'PHEV RHMI CLUSTER shows SET_ICECHARGEBAR');
+
+            // Switch Vehicle type -> ICE (row 2)
+            await hu.ui.open('SYSTEM');
+            await wait(30);
+            hu.ui.comp('SET_VEHICLE').emit('action', { row: 2 });
+            await wait(60);
+            assert.strictEqual(hu.settings.get('vehicle'), 'ice');
+            assert.strictEqual(vis.SET_EVEFFUNIT, false, 'ICE RHMI SYSTEM hides SET_EVEFFUNIT');
+            assert.strictEqual(vis.SET_FUELEFFUNIT, true, 'ICE RHMI SYSTEM shows SET_FUELEFFUNIT');
+            await hu.ui.open('CLUSTER');
+            await wait(30);
+            assert.strictEqual(vis.SET_HVSOCGAUGE, false, 'ICE RHMI CLUSTER hides SET_HVSOCGAUGE');
+            assert.strictEqual(vis.SET_TEMPGAUGEOVERLAY, true, 'ICE RHMI CLUSTER shows SET_TEMPGAUGEOVERLAY');
+            assert.strictEqual(vis.SET_ICECHARGEBAR, false, 'ICE RHMI CLUSTER hides SET_ICECHARGEBAR');
+            await hu.ui.open('ALERT_PREVIEWS');
+            await wait(30);
+            assert.strictEqual(vis.ALERT_HV_HOT, false, 'ICE RHMI ALERT_PREVIEWS hides ALERT_HV_HOT');
+
+            // Switch Vehicle type -> BEV (row 3)
+            await hu.ui.open('SYSTEM');
+            await wait(30);
+            hu.ui.comp('SET_VEHICLE').emit('action', { row: 3 });
+            await wait(60);
+            assert.strictEqual(hu.settings.get('vehicle'), 'bev');
+            assert.strictEqual(vis.SET_EVEFFUNIT, true, 'BEV RHMI SYSTEM shows SET_EVEFFUNIT');
+            assert.strictEqual(vis.SET_FUELEFFUNIT, false, 'BEV RHMI SYSTEM hides SET_FUELEFFUNIT');
+            await hu.ui.open('CLUSTER');
+            await wait(30);
+            assert.strictEqual(vis.SET_GEARDISPLAY, false, 'BEV RHMI CLUSTER hides SET_GEARDISPLAY');
+            assert.strictEqual(vis.SET_GEARDIGITX, false, 'BEV RHMI CLUSTER hides SET_GEARDIGITX');
+            assert.strictEqual(vis.SET_HVSOCGAUGE, true, 'BEV RHMI CLUSTER shows SET_HVSOCGAUGE');
+            assert.strictEqual(vis.SET_TEMPGAUGEOVERLAY, true, 'BEV RHMI CLUSTER shows SET_TEMPGAUGEOVERLAY');
+            await hu.ui.open('ALERTS');
+            await wait(30);
+            assert.strictEqual(vis.SET_ALERTCOLDRPM, false, 'BEV RHMI ALERTS hides SET_ALERTCOLDRPM');
+            assert.strictEqual(vis.SET_OILWARNC, false, 'BEV RHMI ALERTS hides SET_OILWARNC');
+            await hu.ui.open('ALERT_PREVIEWS');
+            await wait(30);
+            assert.strictEqual(vis.ALERT_HV_HOT, true, 'BEV RHMI ALERT_PREVIEWS shows ALERT_HV_HOT');
+            assert.strictEqual(vis.ALERT_OIL_HOT, false, 'BEV RHMI ALERT_PREVIEWS hides ALERT_OIL_HOT');
+            assert.strictEqual(vis.ALERT_GBX_WARN, false, 'BEV RHMI ALERT_PREVIEWS hides ALERT_GBX_WARN');
+        } finally {
+            try { await hu.stop(); } catch (e) { /* ignore */ }
+            if (prevIpc === undefined) delete process.env.CLUSTER_INFO_DIR; else process.env.CLUSTER_INFO_DIR = prevIpc;
+            if (prevSock === undefined) delete process.env.CLUSTER_METRICS_SOCKET; else process.env.CLUSTER_METRICS_SOCKET = prevSock;
+            if (prevBench === undefined) delete process.env.CLUSTER_METRICS_BENCH; else process.env.CLUSTER_METRICS_BENCH = prevBench;
+            try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (e) { /* ignore */ }
+        }
     });
 
     console.log('\nAll ' + passed + ' tests passed.');
