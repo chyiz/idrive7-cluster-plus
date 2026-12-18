@@ -1,14 +1,91 @@
 'use strict';
 /**
- * vehicle_profile.js - Auto PHEV vs ICE detection, EV/Regen/Gas-Cold/Gas-Warm powertrain
- * state machine with engine-off hysteresis, cold-oil RPM ceiling, and multi-domain Tier-1
- * zero-cost smart anomaly alerts (Tires, Powertrain Thermals, Electrical & 12V, Brake Heat).
+ * vehicle_profile.js - One-shot startup BMW iDrive 7 powertrain detection (PHEV / ICE / BEV)
+ * using static factory spec (`Vehicle2.statusVehiclePartType`), iDrive 7 chassis classification,
+ * and static startup capability presence (`hasEv` / `hasFuelTank`), plus PHEV EV/Gas operating
+ * mode hysteresis, cold-oil RPM ceiling, and multi-domain Tier-1 smart anomaly alerts.
  *
  * Strict Node 8.16.2 (ES2017): no optional chaining, no ??, no dependencies.
  */
 
+const fs = require('fs');
+const path = require('path');
 const { tr, normalizeActiveLang } = require('./i18n');
 const { resolveDisplayModes } = require('./lib/modes');
+
+const BEV_ONLY_CHASSIS = Object.freeze({
+    G08: true,
+    I01: true,
+    I20: true,
+});
+
+const ICE_ONLY_CHASSIS = Object.freeze({
+    G02: true,
+    G06: true,
+    G07: true,
+    G14: true,
+    G15: true,
+    G16: true,
+    G22: true,
+    G23: true,
+    G29: true,
+    G42: true,
+    G80: true,
+    G81: true,
+    G82: true,
+    G83: true,
+    G87: true,
+    F40: true,
+    F44: true,
+    F90: true,
+    F91: true,
+    F92: true,
+    F93: true,
+    F95: true,
+    F96: true,
+    F97: true,
+    F98: true,
+});
+
+const MULTI_POWERTRAIN_CHASSIS = Object.freeze({
+    G01: true,
+    G05: true,
+    G11: true,
+    G12: true,
+    G20: true,
+    G21: true,
+    G26: true,
+    G28: true,
+    G30: true,
+    G31: true,
+    G32: true,
+    G38: true,
+    F39: true,
+    F48: true,
+});
+
+const STARTUP_CAPABILITY_WINDOW_MS = 3000;
+
+function normalizeVehicleType(v) {
+    return (v === 'phev' || v === 'ice' || v === 'bev') ? v : null;
+}
+
+/**
+ * Classify powertrain from BMW's static factory build spec / chassis code.
+ * Returns { vehicleType: 'bev' | 'phev' | 'ice' | null, source: 'spec' | 'chassis' | null }.
+ */
+function classifyVehicleSpec(spec) {
+    if (!spec || typeof spec !== 'object') return { vehicleType: null, source: null };
+    const eng = normalizeVehicleType(spec.engineType);
+    if (eng) return { vehicleType: eng, source: 'spec' };
+    if (spec.cylinders === 0) return { vehicleType: 'bev', source: 'spec' };
+    const chassis = typeof spec.chassis === 'string' ? spec.chassis.trim().toUpperCase() : '';
+    if (chassis) {
+        if (BEV_ONLY_CHASSIS[chassis]) return { vehicleType: 'bev', source: 'chassis' };
+        if (ICE_ONLY_CHASSIS[chassis]) return { vehicleType: 'ice', source: 'chassis' };
+    }
+    return { vehicleType: null, source: null };
+}
 
 function clamp(v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; }
 
@@ -263,7 +340,8 @@ function detectAnomalies(telemetry, settings, units, state, nowMs, ctxInfo) {
     const coolWarnC = thresh.coolantWarnC;
     const coolCritC = coolWarnC + 6;
     if (wantThermals) {
-        if (typeof t.gearboxOilC === 'number' && isFinite(t.gearboxOilC) && t.gearboxOilC >= gbxWarnC) {
+        const isBev = info.vehicleType === 'bev';
+        if (!isBev && typeof t.gearboxOilC === 'number' && isFinite(t.gearboxOilC) && t.gearboxOilC >= gbxWarnC) {
             const gCrit = t.gearboxOilC >= gbxCritC;
             const limTxt = fmtTemp(gCrit ? gbxCritC : gbxWarnC);
             pushAlert({
@@ -280,7 +358,7 @@ function detectAnomalies(telemetry, settings, units, state, nowMs, ctxInfo) {
             });
         }
 
-        if (typeof t.oilTempC === 'number' && isFinite(t.oilTempC) && t.oilTempC >= oilAlertC) {
+        if (!isBev && typeof t.oilTempC === 'number' && isFinite(t.oilTempC) && t.oilTempC >= oilAlertC) {
             const oCrit = t.oilTempC >= oilCritC;
             const limTxt = fmtTemp(oCrit ? oilCritC : oilAlertC);
             pushAlert({
@@ -297,7 +375,7 @@ function detectAnomalies(telemetry, settings, units, state, nowMs, ctxInfo) {
             });
         }
 
-        if (typeof t.coolantTempC === 'number' && isFinite(t.coolantTempC) && t.coolantTempC >= coolWarnC) {
+        if (!isBev && typeof t.coolantTempC === 'number' && isFinite(t.coolantTempC) && t.coolantTempC >= coolWarnC) {
             const cCrit = t.coolantTempC >= coolCritC;
             const limTxt = fmtTemp(cCrit ? coolCritC : coolWarnC);
             pushAlert({
@@ -435,8 +513,8 @@ function detectAnomalies(telemetry, settings, units, state, nowMs, ctxInfo) {
             st._v12ChgLowSince = 0;
         }
 
-        // Plug-In Charging Fault (already decoded passive signal)
-        if (t.charging && t.charging.plugConnected && t.charging.lscStatus === 'error') {
+        // Plug-In Charging Fault (already decoded passive signal; PHEV / BEV only)
+        if (info.vehicleType !== 'ice' && t.charging && t.charging.plugConnected && t.charging.lscStatus === 'error') {
             pushAlert({
                 id: 'chg_fault',
                 page: 'electrical',
@@ -496,16 +574,88 @@ function detectAnomaly(telemetry, units, state, nowMs) {
 }
 
 class VehicleProfile {
-    constructor() {
+    constructor(opts) {
+        const o = opts || {};
+        this.cachePath = typeof o.cachePath === 'string' && o.cachePath ? o.cachePath : null;
+        this.log = o.log || null;
         this.reset();
+        this._loadCache();
     }
 
     reset() {
-        this.detectedType = null; // null until clear evidence ('phev' | 'ice')
-        this.iceOnlySince = 0;
+        this.detectedType = null; // null until latched at startup ('phev' | 'ice' | 'bev')
+        this.detectedSource = 'default'; // 'override' | 'spec' | 'chassis' | 'capabilities' | 'cache' | 'default'
+        this.latched = false;
+        this.chassis = null;
+        this.gearboxType = null;
+        this.manualGearbox = false;
+        this.cachedIdentity = null;
+        this._startupWindowStartMs = 0;
+        this._seenEv = false;
+        this._seenFuelTank = false;
+        this._seenNoFuelTank = false;
         this.engineOn = false;
         this.engineOffSince = 0;
         this._alertState = createAlertState();
+    }
+
+    _loadCache() {
+        if (!this.cachePath) return;
+        try {
+            if (!fs.existsSync(this.cachePath)) return;
+            const raw = JSON.parse(fs.readFileSync(this.cachePath, 'utf8'));
+            const vt = normalizeVehicleType(raw && raw.vehicleType);
+            if (!vt) return;
+            this.cachedIdentity = {
+                vehicleType: vt,
+                chassis: typeof raw.chassis === 'string' && raw.chassis ? raw.chassis : null,
+                gearboxType: typeof raw.gearboxType === 'string' && raw.gearboxType ? raw.gearboxType : null,
+                manualGearbox: Boolean(raw.manualGearbox),
+            };
+            this.chassis = this.cachedIdentity.chassis;
+            this.gearboxType = this.cachedIdentity.gearboxType;
+            this.manualGearbox = this.cachedIdentity.manualGearbox;
+        } catch (e) { /* ignore malformed cache */ }
+    }
+
+    _saveCache() {
+        if (!this.cachePath || !this.detectedType) return;
+        const payload = {
+            vehicleType: this.detectedType,
+            chassis: this.chassis || null,
+            gearboxType: this.gearboxType || null,
+            manualGearbox: Boolean(this.manualGearbox),
+            source: this.detectedSource || 'spec',
+        };
+        if (this.cachedIdentity &&
+            this.cachedIdentity.vehicleType === payload.vehicleType &&
+            this.cachedIdentity.chassis === payload.chassis &&
+            this.cachedIdentity.gearboxType === payload.gearboxType &&
+            this.cachedIdentity.manualGearbox === payload.manualGearbox) {
+            return;
+        }
+        this.cachedIdentity = {
+            vehicleType: payload.vehicleType,
+            chassis: payload.chassis,
+            gearboxType: payload.gearboxType,
+            manualGearbox: payload.manualGearbox,
+        };
+        try {
+            const dir = path.dirname(this.cachePath);
+            if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+            fs.writeFileSync(this.cachePath, JSON.stringify(payload, null, 2) + '\n', 'utf8');
+        } catch (e) {
+            if (this.log && typeof this.log.warn === 'function') {
+                this.log.warn('vehicle_profile cache save failed: ' + (e.message || e));
+            }
+        }
+    }
+
+    _latchIdentity(vehicleType, source) {
+        this.detectedType = vehicleType;
+        this.detectedSource = source;
+        this.latched = true;
+        this._saveCache();
     }
 
     evaluate(telemetry, settings, units, nowMs, langArg) {
@@ -514,27 +664,114 @@ class VehicleProfile {
         const now = typeof nowMs === 'number' && isFinite(nowMs) ? nowMs : Date.now();
         const lang = normalizeActiveLang(langArg);
 
-        // 1. Vehicle type ('auto' | 'phev' | 'ice')
-        const hasHv = (t.soc !== null && t.soc !== undefined) ||
-            (t.hvKw !== null && t.hvKw !== undefined) ||
-            (t.battTempC !== null && t.battTempC !== undefined) ||
-            (t.erangeKm !== null && t.erangeKm !== undefined) ||
-            Boolean(t.smeAnswered);
-
-        if (s.vehicle === 'phev' || s.vehicle === 'ice') {
-            this.detectedType = s.vehicle;
-        } else if (hasHv) {
-            this.detectedType = 'phev';
-            this.iceOnlySince = 0;
-        } else if ((t.rpm || 0) > 400 && !t.smeAnswered) {
-            if (!this.iceOnlySince) this.iceOnlySince = now;
-            if (now - this.iceOnlySince >= 5000) this.detectedType = 'ice';
+        // 1. Static vehicle identity ('auto' | 'phev' | 'ice' | 'bev') — one-shot startup latch, never live RPM
+        const manualPref = normalizeVehicleType(s.vehicle);
+        const spec = (t.vehicleSpec && typeof t.vehicleSpec === 'object') ? t.vehicleSpec : null;
+        if (spec && !t.demo) {
+            if (typeof spec.chassis === 'string' && spec.chassis) this.chassis = spec.chassis;
+            if (typeof spec.gearboxType === 'string' && spec.gearboxType) {
+                this.gearboxType = spec.gearboxType;
+                this.manualGearbox = spec.gearboxType === 'manual';
+            }
         }
-        const vehicleType = this.detectedType || 'phev';
 
-        // 2. Engine running hysteresis (prevent flicker on quick PHEV starts/stops)
+        let vehicleType;
+        let detectionSource = this.detectedSource;
+        let activeChassis = this.chassis;
+        let activeManualGearbox = this.manualGearbox;
+
+        if (manualPref) {
+            vehicleType = manualPref;
+            detectionSource = 'override';
+            if (t.demo && spec) {
+                activeChassis = spec.chassis || activeChassis;
+                activeManualGearbox = spec.gearboxType === 'manual';
+            }
+        } else if (t.demo) {
+            const demoType = normalizeVehicleType(t.demoVehicleType) ||
+                classifyVehicleSpec(spec).vehicleType ||
+                ((t.hasEv === true || t.soc != null || t.erangeKm != null || t.smeAnswered)
+                    ? ((t.hasFuelTank === false || (t.frangeKm == null && t.oilTempC == null && t.coolantTempC == null)) ? 'bev' : 'phev')
+                    : 'ice');
+            vehicleType = demoType;
+            detectionSource = 'demo';
+            activeChassis = (spec && spec.chassis) ? spec.chassis : null;
+            activeManualGearbox = Boolean(spec && spec.gearboxType === 'manual');
+        } else if (this.latched && this.detectedType) {
+            vehicleType = this.detectedType;
+            detectionSource = this.detectedSource;
+        } else {
+            // Tier 1: BMW static factory build spec (Vehicle2.statusVehiclePartType) or single-powertrain ID7 chassis
+            const specRes = classifyVehicleSpec(spec);
+            if (specRes.vehicleType) {
+                this._latchIdentity(specRes.vehicleType, specRes.source);
+                vehicleType = this.detectedType;
+                detectionSource = this.detectedSource;
+            } else {
+                // Tier 2: Static startup capability presence ONLY (hasEv + hasFuelTank; never live RPM or engine temps)
+                const hasEvNow = t.hasEv === true ||
+                    (t.soc !== null && t.soc !== undefined) ||
+                    (t.erangeKm !== null && t.erangeKm !== undefined) ||
+                    (t.hvMaxCapacity !== null && t.hvMaxCapacity !== undefined) ||
+                    (t.hvKw !== null && t.hvKw !== undefined) ||
+                    (t.battTempC !== null && t.battTempC !== undefined) ||
+                    Boolean(t.smeAnswered);
+                const hasFuelNow = t.hasFuelTank === true ||
+                    (typeof t.frangeKm === 'number' && isFinite(t.frangeKm)) ||
+                    (typeof t.fuelTankLevel === 'number' && isFinite(t.fuelTankLevel));
+                if (hasEvNow) this._seenEv = true;
+                if (hasFuelNow) {
+                    this._seenFuelTank = true;
+                    this._seenNoFuelTank = false;
+                } else if (t.hasFuelTank === false && !this._seenFuelTank) {
+                    this._seenNoFuelTank = true;
+                }
+
+                if (this._seenEv && this._seenFuelTank) {
+                    this._latchIdentity('phev', 'capabilities');
+                    vehicleType = 'phev';
+                    detectionSource = 'capabilities';
+                } else if (this._seenEv && this._seenNoFuelTank) {
+                    this._latchIdentity('bev', 'capabilities');
+                    vehicleType = 'bev';
+                    detectionSource = 'capabilities';
+                } else if (this._seenFuelTank && !this._seenEv) {
+                    if (!this._startupWindowStartMs) this._startupWindowStartMs = now;
+                    if (now - this._startupWindowStartMs >= STARTUP_CAPABILITY_WINDOW_MS) {
+                        this._latchIdentity('ice', 'capabilities');
+                        vehicleType = 'ice';
+                        detectionSource = 'capabilities';
+                    } else if (this.cachedIdentity && this.cachedIdentity.vehicleType) {
+                        vehicleType = this.cachedIdentity.vehicleType;
+                        detectionSource = 'cache';
+                    } else {
+                        vehicleType = 'ice';
+                        detectionSource = 'capabilities';
+                    }
+                } else if (this._seenEv) {
+                    if (this.cachedIdentity && this.cachedIdentity.vehicleType) {
+                        vehicleType = this.cachedIdentity.vehicleType;
+                        detectionSource = 'cache';
+                    } else {
+                        vehicleType = 'phev';
+                        detectionSource = 'capabilities';
+                    }
+                } else if (this.cachedIdentity && this.cachedIdentity.vehicleType) {
+                    vehicleType = this.cachedIdentity.vehicleType;
+                    detectionSource = 'cache';
+                } else {
+                    vehicleType = 'phev';
+                    detectionSource = 'default';
+                }
+            }
+        }
+
+        // 2. Operating mode: static for BEV (always EV) & ICE (always gas); dynamic EV/Gas hysteresis ONLY for PHEV
         const rpm = typeof t.rpm === 'number' && isFinite(t.rpm) ? t.rpm : 0;
-        if (vehicleType === 'ice') {
+        if (vehicleType === 'bev') {
+            this.engineOn = false;
+            this.engineOffSince = 0;
+        } else if (vehicleType === 'ice') {
             // On pure ICE cars, start/stop at lights still keeps ICE powertrain view active
             this.engineOn = true;
             this.engineOffSince = 0;
@@ -563,7 +800,7 @@ class VehicleProfile {
         const speedKmh = typeof t.speedKmh === 'number' && isFinite(t.speedKmh) ? t.speedKmh : 0;
 
         let mode;
-        if (vehicleType === 'phev' && !this.engineOn) {
+        if (vehicleType === 'bev' || (vehicleType === 'phev' && !this.engineOn)) {
             mode = (hvKw !== null && hvKw <= -1.5 && speedKmh > 2) ? 'ev_regen' : 'ev_drive';
         } else {
             const refTempC = oilTempC !== null ? oilTempC : (coolantTempC !== null ? coolantTempC + 5 : null);
@@ -585,6 +822,12 @@ class VehicleProfile {
 
         return {
             vehicleType,
+            detectedType: this.detectedType || (this.cachedIdentity && this.cachedIdentity.vehicleType) || null,
+            detectionSource,
+            latched: Boolean(this.latched),
+            chassis: activeChassis,
+            gearboxType: this.gearboxType,
+            manualGearbox: Boolean(activeManualGearbox),
             engineOn: this.engineOn,
             mode,
             isEv: mode === 'ev_drive' || mode === 'ev_regen',
@@ -600,6 +843,12 @@ class VehicleProfile {
 
 module.exports = {
     VehicleProfile,
+    BEV_ONLY_CHASSIS,
+    ICE_ONLY_CHASSIS,
+    MULTI_POWERTRAIN_CHASSIS,
+    STARTUP_CAPABILITY_WINDOW_MS,
+    classifyVehicleSpec,
+    normalizeVehicleType,
     coldRevCeilingRpm,
     resolveTempThresholds,
     domainPageOfAlert,

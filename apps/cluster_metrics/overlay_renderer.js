@@ -1558,7 +1558,11 @@ class OverlayRenderer {
             }
         }
 
-        const inNormalD = t.stage === 'D' && t.program !== 'S' && t.program !== 'M' &&
+        const isManualCar = Boolean(profile && profile.manualGearbox);
+        const bmwOwnGearVisible = Boolean(t.bmwShowingGear);
+        const nonNormalProgram = t.program === 'S' || t.program === 'M' || t.program === 'B' || t.program === 'L';
+        const inNormalD = !isBevCar && !isManualCar && !bmwOwnGearVisible &&
+            t.stage === 'D' && !nonNormalProgram &&
             typeof t.gear === 'number' && t.gear >= 1 && t.gear <= 8;
         const dGearText = inNormalD ? ('D' + Math.round(t.gear)) : '';
         const isParked = t.stage === 'P' || (

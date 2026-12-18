@@ -9552,6 +9552,130 @@ function inBox(x, y, box) {
         assert.strictEqual(ntCp.snapshot(2000, 2000).miniMapActive, false, 'CarPlay must never yield on BMW GuidingStep');
     });
 
+    await test('Startup-only BMW ID7 powertrain & gearbox detection, cache latch, override & demand gating', () => {
+        const vpMod = require(path.join(APP_DIR, 'vehicle_profile'));
+        const {
+            decodeVehiclePartType, decodeVehicleType, decodeGearboxSecure, SignalHub,
+        } = require(path.join(APP_DIR, 'signals'));
+
+        // 1. Decoders for Vehicle2.statusVehiclePartType, VehicleInformation.VehicleType & Powertrain.dataDisplayGearboxSecure
+        const specBev = decodeVehiclePartType({
+            typeVehicle: 'G08',
+            typeEngine: 'ELEKTROMOTOR',
+            typeGearbox: 'AUTOMATIK',
+            quantityGear: 'STUFENLOS',
+            quantityCylinder: 'KEINE_ZYLINDER_VORHANDEN',
+        });
+        assert.strictEqual(specBev.chassis, 'G08');
+        assert.strictEqual(specBev.engineType, 'bev');
+        assert.strictEqual(specBev.gearCount, 0);
+        assert.strictEqual(specBev.cylinders, 0);
+
+        const specManualIce = decodeVehiclePartType({
+            typeVehicle: 121, // G80
+            typeEngine: 4,    // BENZIN_DIREKTEINSPRITZUNG
+            typeGearbox: 0,   // HANDSCHALTUNG
+            quantityGear: 6,
+            quantityCylinder: 6,
+        });
+        assert.strictEqual(specManualIce.chassis, 'G80');
+        assert.strictEqual(specManualIce.engineType, 'ice');
+        assert.strictEqual(specManualIce.gearboxType, 'manual');
+        assert.strictEqual(decodeVehicleType({ typeVehicle: 112 }).chassis, 'G08');
+
+        const secM = decodeGearboxSecure({ dummy1: '_3_P_GANG', dummy2: 'M_MINUS_PROGRAMM', dummy4: 'D' });
+        assert.strictEqual(secM.bmwShowingGear, true);
+        assert.strictEqual(secM.bmwGear, 3);
+        assert.strictEqual(secM.program, 'M');
+        const secD = decodeGearboxSecure({ dummy1: 'DUNKELSCHALTUNG', dummy2: 'DUNKELSCHALTUNG', dummy4: 'D' });
+        assert.strictEqual(secD.bmwShowingGear, false);
+        assert.strictEqual(secD.program, 'D');
+
+        // 2. Tier-1 spec latch + persistent cache reload + manual override without clobbering cache
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vp-cache-'));
+        const cachePath = path.join(tmpDir, 'vehicle_profile.json');
+        try {
+            const vp1 = new vpMod.VehicleProfile({ cachePath });
+            const rBev = vp1.evaluate({ vehicleSpec: specBev, hvKw: -12, speedKmh: 50 }, { vehicle: 'auto' }, unitsMod.METRIC_PRESET, 1000);
+            assert.strictEqual(rBev.vehicleType, 'bev');
+            assert.strictEqual(rBev.detectionSource, 'spec');
+            assert.strictEqual(rBev.latched, true);
+            assert.strictEqual(rBev.engineOn, false);
+            assert.strictEqual(rBev.mode, 'ev_regen');
+
+            // Once latched, live RPM or fuel signals never flip powertrain mid-drive
+            const rStillBev = vp1.evaluate({ rpm: 3200, frangeKm: 400, oilTempC: 135, coolantTempC: 120, gearboxOilC: 125 }, { vehicle: 'auto' }, unitsMod.METRIC_PRESET, 10000);
+            assert.strictEqual(rStillBev.vehicleType, 'bev', 'Latched vehicleType must never flip mid-drive');
+            assert.strictEqual(rStillBev.alerts.length, 0, 'BEV must suppress ICE oil/coolant/gearbox thermal alerts');
+
+            // Manual override switches immediately without erasing cached hardware identity
+            const rOverride = vp1.evaluate({ oilTempC: 90 }, { vehicle: 'ice' }, unitsMod.METRIC_PRESET, 12000);
+            assert.strictEqual(rOverride.vehicleType, 'ice');
+            assert.strictEqual(rOverride.detectionSource, 'override');
+
+            // Fresh instance loads persisted BEV identity on frame 1 before any SOME/IP packet arrives
+            const vp2 = new vpMod.VehicleProfile({ cachePath });
+            const rBoot = vp2.evaluate({}, { vehicle: 'auto' }, unitsMod.METRIC_PRESET, 2000);
+            assert.strictEqual(rBoot.vehicleType, 'bev', 'Cold boot must immediately reuse cached BEV identity');
+            assert.strictEqual(rBoot.detectionSource, 'cache');
+        } finally {
+            fs.rmSync(tmpDir, { recursive: true, force: true });
+        }
+
+        // 3. Tier-2 single-powertrain chassis map + multi-powertrain static hasEv/hasFuelTank (never live rpm)
+        const vpIceChassis = new vpMod.VehicleProfile();
+        const rG22 = vpIceChassis.evaluate({ vehicleSpec: { chassis: 'G22' } }, { vehicle: 'auto' }, unitsMod.US_PRESET, 1000);
+        assert.strictEqual(rG22.vehicleType, 'ice');
+        assert.strictEqual(rG22.detectionSource, 'chassis');
+        assert.strictEqual(rG22.latched, true);
+
+        // Multi-powertrain G30 with ONLY live rpm (no hasFuelTank, no hasEv) does NOT latch from RPM
+        const vpG30 = new vpMod.VehicleProfile();
+        const rRpmOnly = vpG30.evaluate({ vehicleSpec: { chassis: 'G30' }, rpm: 2500 }, { vehicle: 'auto' }, unitsMod.US_PRESET, 1000);
+        assert.strictEqual(rRpmOnly.latched, false, 'Live RPM alone must not latch powertrain');
+        const rRpmOnlyLater = vpG30.evaluate({ vehicleSpec: { chassis: 'G30' }, rpm: 2500 }, { vehicle: 'auto' }, unitsMod.US_PRESET, 10000);
+        assert.strictEqual(rRpmOnlyLater.latched, false, 'Live RPM after 9s must still not latch powertrain');
+
+        // Multi-powertrain G30 with hasFuelTank only latches ICE after 3s startup window
+        vpG30.evaluate({ vehicleSpec: { chassis: 'G30' }, hasFuelTank: true, frangeKm: 420 }, { vehicle: 'auto' }, unitsMod.US_PRESET, 11000);
+        const rG30Ice = vpG30.evaluate({ vehicleSpec: { chassis: 'G30' }, hasFuelTank: true, frangeKm: 420 }, { vehicle: 'auto' }, unitsMod.US_PRESET, 14500);
+        assert.strictEqual(rG30Ice.vehicleType, 'ice');
+        assert.strictEqual(rG30Ice.latched, true);
+
+        // Multi-powertrain G30 with hasEv + hasFuelTank latches PHEV immediately
+        const vpPhev = new vpMod.VehicleProfile();
+        const rG30Phev = vpPhev.evaluate({ vehicleSpec: { chassis: 'G30' }, hasEv: true, hasFuelTank: true }, { vehicle: 'auto' }, unitsMod.US_PRESET, 1000);
+        assert.strictEqual(rG30Phev.vehicleType, 'phev');
+        assert.strictEqual(rG30Phev.latched, true);
+
+        // 4. gear_d auto-hides when bmwShowingGear=true, manualGearbox=true, or program is M/S/B/L
+        const rGear = new OverlayRenderer({ allowPanel: true });
+        const baseGearModel = {
+            units: unitsMod.US_PRESET,
+            profile: { vehicleType: 'ice', manualGearbox: false, engineOn: true, mode: 'gas_warm', isEv: false, alerts: [], alertsByPage: {} },
+            efficiency: { fuelLPer100km: 8.5, isDfco: false },
+            telemetry: { speedKmh: 65, rpm: 2200, stage: 'D', program: 'D', gear: 4, bmwShowingGear: false, oilTempC: 92, coolantTempC: 90 },
+        };
+        rGear.render(baseGearModel, { clusterSlotMode: 'panel_only', gearDisplay: 'next_to_d' }, 1000);
+        assert.strictEqual(rGear.layers.gear_d.visible, true, 'Automatic ICE in D must show gear_d');
+        rGear.render(Object.assign({}, baseGearModel, { telemetry: Object.assign({}, baseGearModel.telemetry, { bmwShowingGear: true }) }), { clusterSlotMode: 'panel_only', gearDisplay: 'next_to_d' }, 1100);
+        assert.strictEqual(rGear.layers.gear_d.visible, false, 'gear_d must hide when BMW itself displays a gear digit');
+        rGear.render(Object.assign({}, baseGearModel, { profile: Object.assign({}, baseGearModel.profile, { manualGearbox: true }) }), { clusterSlotMode: 'panel_only', gearDisplay: 'next_to_d' }, 1200);
+        assert.strictEqual(rGear.layers.gear_d.visible, false, 'gear_d must hide on 6MT manual transmission cars');
+
+        // 5. SignalHub.syncDemand gates UDS polling on resolved vehicleType even when settings.vehicle === 'auto'
+        const hub = new SignalHub({ settings: { values: {}, get: () => undefined }, log: { info() {}, warn() {}, error() {}, debug() {} } });
+        const dIce = hub.syncDemand({ clusterSlotMode: 'panel_only', hudMode: 'on', vehicle: 'auto' }, { vehicleType: 'ice' });
+        assert.strictEqual(dIce.hvUds, false, 'Detected ICE in auto mode must not poll HV UDS');
+        assert.strictEqual(dIce.effReason, false, 'Detected ICE in auto mode must not watch PHEV ICE-start reason');
+        assert.strictEqual(dIce.fuelUds, true, 'Detected ICE must still allow fuel rate polling');
+        const dBev = hub.syncDemand({ clusterSlotMode: 'panel_only', hudMode: 'on', vehicle: 'auto' }, { vehicleType: 'bev' });
+        assert.strictEqual(dBev.hvUds, true, 'Detected BEV must poll HV UDS');
+        assert.strictEqual(dBev.fuelUds, false, 'Detected BEV must not poll DME fuel UDS');
+        assert.strictEqual(dBev.oilUds, false, 'Detected BEV must not poll DME oil UDS');
+        assert.strictEqual(dBev.gbxUds, false, 'Detected BEV must not poll EGS gearbox UDS');
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {

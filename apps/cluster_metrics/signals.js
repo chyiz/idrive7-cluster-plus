@@ -179,13 +179,199 @@ class FastKw {
 
 const GEARS = { G1: 1, G2: 2, G3: 3, G4: 4, G5: 5, G6: 6, G7: 7, G8: 8, G9: 9, G10: 10, R: -1, N_OR_P: 0 };
 const STAGES = { P: 'P', R: 'R', N: 'N', D: 'D', 1: 'P', 2: 'R', 3: 'N', 4: 'D' };
-const PROGRAMS = { S_MINUS_PROGRAMM: 'S', M_MINUS_PROGRAMM: 'M', 1: 'S', 2: 'M' };
+const PROGRAMS = {
+    S_MINUS_PROGRAMM: 'S',
+    M_MINUS_PROGRAMM: 'M',
+    L_MINUS_PROGRAMM: 'L',
+    C_MINUS_PROGRAMM: 'C',
+    B_PROGRAMM: 'B',
+    1: 'S',
+    2: 'M',
+    3: 'L',
+    4: 'C',
+    5: 'B',
+};
+
+const VEHICLE_CHASSIS_BY_NUM = {
+    55: 'I01', 75: 'G11', 76: 'G12', 77: 'G32', 78: 'G30', 79: 'G38', 80: 'G31',
+    81: 'G01', 82: 'G20', 83: 'G05', 84: 'G14', 85: 'G16', 86: 'G28', 87: 'G15',
+    88: 'G21', 89: 'G06', 92: 'G22', 93: 'G23', 94: 'G26', 96: 'F48', 101: 'F39',
+    102: 'F40', 104: 'F90', 105: 'F91', 106: 'F92', 107: 'F93', 110: 'G02',
+    111: 'G07', 112: 'G08', 113: 'G29', 121: 'G80', 122: 'G82', 123: 'G83',
+    124: 'F95', 125: 'F96', 126: 'F97', 127: 'F98', 132: 'F44', 133: 'G42',
+    135: 'I20', 149: 'G81', 150: 'G87',
+};
+
+function unwrapEnum(raw) {
+    if (raw === undefined || raw === null) return null;
+    if (typeof raw === 'object') {
+        if (raw.name !== undefined) return raw.name;
+        if (raw.value !== undefined) return raw.value;
+    }
+    return raw;
+}
+
+function decodeChassisCode(raw) {
+    const v = unwrapEnum(raw);
+    if (v === null) return null;
+    if (typeof v === 'number') {
+        if (v === 0 || v === 255) return null;
+        return VEHICLE_CHASSIS_BY_NUM[v] || null;
+    }
+    const s = String(v).trim().toUpperCase();
+    if (!s || s === 'SIGNAL_UNBEFUELLT' || s === 'SIGNAL_UNGUELTIG' || s === 'KEINE_ANGABE') return null;
+    if (/^\d+$/.test(s)) return VEHICLE_CHASSIS_BY_NUM[Number(s)] || null;
+    return /^[EFGIJRU]\d{2}$/.test(s) ? s : null;
+}
+
+function decodeEngineTypeSpec(raw) {
+    const v = unwrapEnum(raw);
+    if (v === null) return null;
+    if (typeof v === 'number') {
+        if (v === 8) return 'bev';
+        if (v === 9) return 'phev';
+        if (v >= 4 && v <= 7) return 'ice';
+        return null;
+    }
+    const s = String(v).trim().toUpperCase();
+    if (!s || s === 'SIGNAL_UNGUELTIG' || s === 'KEINE_ANGABE_UEBER_DEN_MOTOR') return null;
+    if (s === '8' || s === 'ELEKTROMOTOR') return 'bev';
+    if (s === '9' || s === 'HYBRIDMOTOR') return 'phev';
+    if (s === '4' || s === '5' || s === '6' || s === '7' || s.indexOf('BENZIN') === 0 || s.indexOf('DIESEL') === 0) return 'ice';
+    return null;
+}
+
+function decodeGearboxTypeSpec(raw) {
+    const v = unwrapEnum(raw);
+    if (v === null) return null;
+    if (typeof v === 'number') {
+        if (v === 0) return 'manual';
+        if (v === 1 || v === 2) return 'auto';
+        if (v === 3) return 'seq';
+        if (v === 4) return 'dct';
+        return null;
+    }
+    const s = String(v).trim().toUpperCase();
+    if (!s || s === 'SIGNAL_UNGUELTIG') return null;
+    if (s === '0' || s === 'HANDSCHALTUNG') return 'manual';
+    if (s === '1' || s === '2' || s === 'AUTOMATIK' || s === 'STEPTRONIK') return 'auto';
+    if (s === '3' || s === 'SEQUENTIELLES_SCHALTGETRIEBE') return 'seq';
+    if (s === '4' || s === 'DOPPELKUPPLUNGSGETRIEBE') return 'dct';
+    return null;
+}
+
+function decodeGearCountSpec(raw) {
+    const v = unwrapEnum(raw);
+    if (v === null) return null;
+    if (typeof v === 'number') {
+        if (v === 15) return null;
+        return (v >= 0 && v <= 10) ? v : null;
+    }
+    const s = String(v).trim().toUpperCase();
+    if (!s || s === 'SIGNAL_UNGUELTIG') return null;
+    if (s === '0' || s === 'STUFENLOS') return 0;
+    const m = s.match(/^_?(\d+)_GAENGE$/);
+    if (m) return Number(m[1]);
+    if (/^\d+$/.test(s)) {
+        const n = Number(s);
+        return (n >= 0 && n <= 10) ? n : null;
+    }
+    return null;
+}
+
+function decodeCylindersSpec(raw) {
+    const v = unwrapEnum(raw);
+    if (v === null) return null;
+    if (typeof v === 'number') {
+        if (v === 15) return null;
+        return (v >= 0 && v <= 12) ? v : null;
+    }
+    const s = String(v).trim().toUpperCase();
+    if (!s || s === 'SIGNAL_UNGUELTIG') return null;
+    if (s === '0' || s === 'KEINE_ZYLINDER_VORHANDEN') return 0;
+    const m = s.match(/^_?(\d+)_ZYLINDER$/);
+    if (m) return Number(m[1]);
+    if (/^\d+$/.test(s)) {
+        const n = Number(s);
+        return (n >= 0 && n <= 12) ? n : null;
+    }
+    return null;
+}
+
+function decodeVehiclePartType(v) {
+    if (!v || typeof v !== 'object') return null;
+    const chassis = decodeChassisCode(v.typeVehicle);
+    const engineType = decodeEngineTypeSpec(v.typeEngine);
+    const gearboxType = decodeGearboxTypeSpec(v.typeGearbox);
+    const gearCount = decodeGearCountSpec(v.quantityGear);
+    const cylinders = decodeCylindersSpec(v.quantityCylinder);
+    if (chassis === null && engineType === null && gearboxType === null && gearCount === null && cylinders === null) {
+        return null;
+    }
+    const raw = [
+        'veh=' + String(v.typeVehicle !== undefined ? v.typeVehicle : '-'),
+        'eng=' + String(v.typeEngine !== undefined ? v.typeEngine : '-'),
+        'gbx=' + String(v.typeGearbox !== undefined ? v.typeGearbox : '-'),
+        'gears=' + String(v.quantityGear !== undefined ? v.quantityGear : '-'),
+        'cyl=' + String(v.quantityCylinder !== undefined ? v.quantityCylinder : '-'),
+    ].join(',');
+    return { chassis, engineType, gearboxType, gearCount, cylinders, raw };
+}
+
+function decodeVehicleType(v) {
+    if (!v || typeof v !== 'object') return null;
+    const chassis = decodeChassisCode(v.typeVehicle);
+    return chassis ? { chassis } : null;
+}
+
+function decodeGearboxSecure(v) {
+    if (!v || typeof v !== 'object') return null;
+    const rawGear = unwrapEnum(v.dummy1);
+    const rawProg = unwrapEnum(v.dummy2);
+    const rawPos = unwrapEnum(v.dummy4);
+
+    let bmwGear = null;
+    let bmwShowingGear = false;
+    if (typeof rawGear === 'number') {
+        if (rawGear >= 1 && rawGear <= 9) {
+            bmwGear = rawGear;
+            bmwShowingGear = true;
+        }
+    } else if (typeof rawGear === 'string') {
+        const gs = rawGear.trim().toUpperCase();
+        const gm = gs.match(/^_?(\d)_P__?GANG$/);
+        if (gm) {
+            bmwGear = Number(gm[1]);
+            bmwShowingGear = true;
+        }
+    }
+
+    let program = null;
+    if (rawProg !== null) {
+        const p = PROGRAMS[rawProg];
+        if (p) {
+            program = p;
+        } else if (rawProg === 0 || String(rawProg).toUpperCase() === 'DUNKELSCHALTUNG') {
+            program = 'D';
+        }
+    }
+
+    let stage = null;
+    if (rawPos !== null) {
+        stage = STAGES[rawPos] || null;
+    }
+
+    const raw = 'g=' + String(rawGear !== null ? rawGear : '-') +
+        ',p=' + String(rawProg !== null ? rawProg : '-') +
+        ',pos=' + String(rawPos !== null ? rawPos : '-');
+    return { bmwShowingGear, bmwGear, program, stage, raw };
+}
 
 function decodeMDriveGearbox(v) {
     if (!v || typeof v !== 'object') return null;
-    const rawProg = v.displayProgramGearbox;
+    const rawProg = unwrapEnum(v.displayProgramGearbox);
     const rawDl = v.displayDriveLogicGearbox;
-    const p = PROGRAMS[rawProg];
+    const p = rawProg !== null ? PROGRAMS[rawProg] : undefined;
     // Genuine BMW M Drivelogic shift-speed bars (1/2/3 or DUENENMODUS); standard non-M cars send
     // 0/DUNKELSCHALTUNG, 15/SIGNAL_UNGUELTIG, or omit displayDriveLogicGearbox.
     let drivelogicActive = false;
@@ -2051,11 +2237,91 @@ class DemoGenerator {
                     finishTimeText: fStr,
                 },
                 hudNav: { routeActive: false, guide: null, show: null, hasLanes: false, miniMapActive: false, miniMapReason: '', wocHudShowing: false, hudSlots: '', summary: 'No active route' },
+                vehicleSpec: { chassis: 'G30', engineType: 'phev', gearboxType: 'auto', gearCount: 8, cylinders: 4, raw: 'demo' },
+                hasEv: true,
+                hasFuelTank: true,
+                demoVehicleType: 'phev',
                 demo: true,
             };
         }
         const cycle = t % 48; // 48-second driving scenario loop
         const demoHvacMode = cycle < 20 ? 'cooling' : (cycle < 34 ? 'fan' : 'heating');
+        if (kind === 'bev') {
+            let speedKmh = 68, hvKw = 18.4, gLong = 0.03, pedalPct = 24, driverBraking = false;
+            let emotorRpm = 5640, emotorTorqueNm = 128, hvVolts = 388, brakeBar = 0, driveMode = 'comfort';
+            if (cycle >= 10 && cycle < 20) {
+                speedKmh = 104; hvKw = 142.0; gLong = 0.42; pedalPct = 68;
+                emotorRpm = 8420; emotorTorqueNm = 340; hvVolts = 378; driveMode = 'sport';
+            } else if (cycle >= 20 && cycle < 28) {
+                speedKmh = 58; hvKw = -52.0; gLong = -0.18; pedalPct = 0; driverBraking = true;
+                emotorRpm = 4810; emotorTorqueNm = -175; hvVolts = 402; brakeBar = 0;
+            } else if (cycle >= 28 && cycle < 36) {
+                speedKmh = 38; hvKw = -68.0; gLong = -0.44; pedalPct = 0; driverBraking = true;
+                emotorRpm = 3150; emotorTorqueNm = -215; hvVolts = 404; brakeBar = 22;
+            } else if (cycle >= 36 && cycle < 42) {
+                speedKmh = 84; hvKw = 14.8; gLong = 0.0; pedalPct = 18;
+                emotorRpm = 6950; emotorTorqueNm = 85; hvVolts = 390; driveMode = 'eco';
+            } else if (cycle >= 42) {
+                speedKmh = 0; hvKw = 1.4; gLong = 0.0; pedalPct = 0; driverBraking = true;
+                emotorRpm = 0; emotorTorqueNm = 0; hvVolts = 394; brakeBar = 14;
+            }
+            const fbBev = computeFrictionBrake({
+                speedKmh, rpm: 0, gear: null, hvKw, gLong, pedalPct, driverBraking,
+                torqueNm: emotorTorqueNm, massKg: 2185, brakeBar,
+            });
+            const bevLead = (cycle >= 36 && cycle < 42)
+                ? { active: false, gapM: null, headwaySec: null, relSpeedKmh: null, status: 'clear' }
+                : (cycle >= 20 && cycle < 36)
+                    ? { active: true, gapM: 18.0, headwaySec: 18.0 / (Math.max(12, speedKmh) / 3.6), relSpeedKmh: -9.5, status: 'demo' }
+                    : (speedKmh < 5
+                        ? { active: true, gapM: 4.5, headwaySec: null, relSpeedKmh: 0, status: 'demo' }
+                        : { active: true, gapM: 36.0, headwaySec: 36.0 / (speedKmh / 3.6), relSpeedKmh: -1.0, status: 'demo' });
+            return {
+                speedKmh, rpm: 0, gear: 0, stage: 'D', program: 'D',
+                hvKw, hvVolts,
+                soc: 64 - Math.floor((cycle % 48) * 0.08),
+                battTempC: 24.5,
+                oilTempC: null, coolantTempC: null, boostBar: null,
+                dmeFuelLh: null, injVolumeRaw: null,
+                erangeKm: 286, frangeKm: null,
+                gLong,
+                gLat: 0.16 * Math.sin(t * 0.65),
+                pedalPct,
+                driverBraking,
+                torqueNm: emotorTorqueNm,
+                emotorRpm,
+                emotorTorqueNm,
+                massKg: 2185,
+                brakeBar,
+                frictionG: fbBev.frictionG,
+                frictionKw: fbBev.frictionKw,
+                pureRegen: fbBev.pureRegen,
+                brakeHold: fbBev.brakeHold,
+                absActive: fbBev.absActive,
+                driveMode,
+                ambientC: 21.0,
+                cabinTempC: 21.5,
+                cabinHvacMode: demoHvacMode,
+                gearboxOilC: null,
+                v12: 14.1,
+                soc12: 88,
+                iatC: null,
+                xdriveFrontPct: 0,
+                leadVehicle: bevLead,
+                tpms: {
+                    FL: { pressureBar: 2.5, targetBar: 2.5, tempC: 33 },
+                    FR: { pressureBar: 2.5, targetBar: 2.5, tempC: 34 },
+                    RL: { pressureBar: 2.7, targetBar: 2.7, tempC: 32 },
+                    RR: { pressureBar: 2.7, targetBar: 2.7, tempC: 33 },
+                },
+                hudNav: this.demoHudNav(cycle),
+                vehicleSpec: { chassis: 'G08', engineType: 'bev', gearboxType: 'auto', gearCount: 0, cylinders: 0, raw: 'demo' },
+                hasEv: true,
+                hasFuelTank: false,
+                demoVehicleType: 'bev',
+                demo: true,
+            };
+        }
         if (kind === 'ice') {
             const warm = Math.min(1, Math.max(0, (cycle - 4) / 22));
             const oilTempC = 32 + warm * 64;
@@ -2121,6 +2387,10 @@ class DemoGenerator {
                     RR: { pressureBar: 2.6, targetBar: 2.6, tempC: 31 },
                 },
                 hudNav: this.demoHudNav(cycle),
+                vehicleSpec: { chassis: 'G20', engineType: 'ice', gearboxType: 'auto', gearCount: 8, cylinders: 6, raw: 'demo' },
+                hasEv: false,
+                hasFuelTank: true,
+                demoVehicleType: 'ice',
                 demo: true,
             };
         }
@@ -2198,6 +2468,10 @@ class DemoGenerator {
                 RR: { pressureBar: 2.6, targetBar: 2.6, tempC: 28 },
             },
             hudNav: this.demoHudNav(cycle),
+            vehicleSpec: { chassis: 'G30', engineType: 'phev', gearboxType: 'auto', gearCount: 8, cylinders: 4, raw: 'demo' },
+            hasEv: true,
+            hasFuelTank: true,
+            demoVehicleType: 'phev',
             demo: true,
         };
     }
@@ -2346,8 +2620,9 @@ class SignalHub {
             highVoltageStorageInfoToExternal: (v) => {
                 if (v && typeof v === 'object') {
                     const eRange = v.electricRange !== undefined ? v.electricRange : v.rangeElectric;
-                    if (typeof eRange === 'number' && isFinite(eRange) && eRange >= 0 && eRange < 500) {
+                    if (typeof eRange === 'number' && isFinite(eRange) && eRange >= 0 && eRange < 1000) {
                         this.live.erangeKm = eRange;
+                        this.live.hasEv = true;
                     }
                     // G30 SOME/IP: HighVoltageStorageInfoToExternalWrapper carries dynamic present / maximal energy
                     const pres = v.energyDischargeHighVoltageStoragePresentDynamic;
@@ -2356,9 +2631,25 @@ class SignalHub {
                         isFinite(pres) && isFinite(maxE) && maxE > 50 && maxE < 65530 && pres >= 0 && pres <= maxE) {
                         this.live.someipSocPct = (pres / maxE) * 100;
                         this.live.hvEnergyRaw = pres + '/' + maxE;
+                        this.live.hasEv = true;
                     }
                     markReal();
                 }
+            },
+            statusMaxCapacityHVBattery: (v) => {
+                const rawCap = v && typeof v === 'object' ? v.displayEnergyContentHighVoltageStorageMaximum : v;
+                if (typeof rawCap === 'number' && isFinite(rawCap) && rawCap > 0 && rawCap < 4095) {
+                    this.live.hvMaxCapacity = rawCap;
+                    this.live.hasEv = true;
+                    markReal();
+                }
+            },
+            statusVehiclePartType: (v) => {
+                const spec = decodeVehiclePartType(v);
+                if (!spec) return;
+                this.live.vehicleSpec = Object.assign({}, this.live.vehicleSpec || {}, spec);
+                if (spec.chassis) this.live.vehicleChassis = spec.chassis;
+                markReal();
             },
             statusVehicleMass: (v) => {
                 const m = v && v.massVehicle;
@@ -2421,6 +2712,15 @@ class SignalHub {
                 if (!sel) return;
                 if (sel.stage !== undefined) this.live.stage = sel.stage;
                 noteLiveGear(sel.gear);
+                markReal();
+            },
+            VehicleType: (v) => {
+                const vt = decodeVehicleType(v);
+                if (!vt || !vt.chassis) return;
+                this.live.vehicleChassis = vt.chassis;
+                if (!this.live.vehicleSpec || !this.live.vehicleSpec.chassis) {
+                    this.live.vehicleSpec = Object.assign({}, this.live.vehicleSpec || {}, { chassis: vt.chassis });
+                }
                 markReal();
             },
         });
@@ -2498,6 +2798,7 @@ class SignalHub {
                 const rawCh = v && typeof v === 'object' ? v.displayChargingConditionHighVoltageStorage : v;
                 if (typeof rawCh === 'number' && isFinite(rawCh) && rawCh < 254) {
                     this.live.rawChargeHybrid = rawCh;
+                    this.live.hasEv = true;
                     if (rawCh >= 0 && rawCh <= 100 && this.live.someipSocPct === undefined) {
                         this.live.someipSocPct = rawCh;
                     }
@@ -2759,8 +3060,22 @@ class SignalHub {
                 if (this.hudAlertTracker) this.hudAlertTracker.feedCheckControl(v, Date.now());
             },
             statusRangeTankStatus: (v) => {
-                if (v && typeof v.range === 'number' && v.range < 4095) this.live.frangeKm = v.range;
-                if (v && typeof v.mileageKilometre === 'number' && v.mileageKilometre < 16777215) {
+                if (!v || typeof v !== 'object') return;
+                let hasValidTank = false;
+                if (typeof v.range === 'number' && v.range < 4095) {
+                    this.live.frangeKm = v.range;
+                    hasValidTank = true;
+                }
+                if (typeof v.fluidLevelFuelTank === 'number' && v.fluidLevelFuelTank < 255) {
+                    this.live.fuelTankLevel = v.fluidLevelFuelTank;
+                    hasValidTank = true;
+                }
+                if (hasValidTank) {
+                    this.live.hasFuelTank = true;
+                } else if (this.live.hasFuelTank !== true && (v.range === 4095 || v.fluidLevelFuelTank === 255)) {
+                    this.live.hasFuelTank = false;
+                }
+                if (typeof v.mileageKilometre === 'number' && v.mileageKilometre < 16777215) {
                     this.live.odoKm = v.mileageKilometre;
                 }
             },
@@ -2769,6 +3084,7 @@ class SignalHub {
                 if (typeof rawEr === 'number' && isFinite(rawEr) && rawEr >= 0 && rawEr < 4095) {
                     const inMiles = this.resolvedUnits().distUnit === 'mi';
                     this.live.erangeKm = inMiles ? rawEr * 1.609344 : rawEr;
+                    this.live.hasEv = true;
                     markReal();
                 }
             },
@@ -3088,28 +3404,47 @@ class SignalHub {
         const wantCallState = wantClusterCallYield || wantHudAlerts || forceAll;
 
         const crMode = s.cornerRightDisplay || 'auto';
-        const clMode = s.cornerLeftDisplay || 'oil_cool';
+        const clMode = s.cornerLeftDisplay || 'auto';
+        const tempGaugeMode = s.tempGaugeOverlay || 'auto';
         const wantTireAlerts = alertsOn && s.alertTires !== false;
         const wantElecAlerts = alertsOn && s.alertElectrical !== false;
         const wantThermAlerts = alertsOn && s.alertThermals !== false;
         const wantBrakeAlerts = alertsOn && s.alertBrakes !== false;
         const wantColdRpmAlerts = alertsOn && s.alertColdRpm === true;
-        const veh = s.vehicle || 'auto';
+        const vehSetting = s.vehicle || 'auto';
+        const resolvedVeh = (vehSetting === 'phev' || vehSetting === 'ice' || vehSetting === 'bev')
+            ? vehSetting
+            : ((ex.vehicleType === 'phev' || ex.vehicleType === 'ice' || ex.vehicleType === 'bev') ? ex.vehicleType : 'auto');
+        const isIce = resolvedVeh === 'ice';
+        const isBev = resolvedVeh === 'bev';
         const wantTpms = (anyDisplayOn && wantTireAlerts) || (wantPanel && healthEnabled) || forceAll;
-        const wantBrakeOnPanel = wantPanel && (s.brakeIndicator || 'bar_num') !== 'off';
-        const wantBrakeOnMap = wantMap && mapBrakeMode !== 'off';
-        const wantIceReason = (anyDisplayOn && veh !== 'ice' && (wantConsumption || (s.iceChargeBar !== false &&
-            (wantBrakeOnPanel || wantBrakeOnMap || (wantHud && anyHudBrake))))) || forceAll;
-        const wantSailing = (anyDisplayOn && (wantConsumption || wantPerformance)) || forceAll;
-        const wantHvUds = (anyDisplayOn && veh !== 'ice' && (
+        const rawBrakeInd = s.brakeIndicator || 'auto';
+        const wantBrakeOnPanel = wantPanel && (rawBrakeInd === 'auto' ? !isIce : rawBrakeInd !== 'off');
+        const wantBrakeOnMap = wantMap && (mapBrakeMode === 'auto' ? !isIce : mapBrakeMode !== 'off');
+        const effectiveHudL3 = l3 === 'auto' ? (isIce ? 'off' : 'brake') : l3;
+        const anyHudBrakeEff = l1 === 'brake' || l2 === 'brake' || effectiveHudL3 === 'brake';
+        const wantIceReason = (anyDisplayOn && !isIce && !isBev && (wantConsumption || (s.iceChargeBar !== false &&
+            (wantBrakeOnPanel || wantBrakeOnMap || (wantHud && anyHudBrakeEff))))) || forceAll;
+        const wantSailing = (anyDisplayOn && !isBev && (wantConsumption || wantPerformance)) || forceAll;
+        const wantGearSecure = (anyDisplayOn && !isBev && (
+            (wantPanel && (s.gearDisplay || 'next_to_d') !== 'off') ||
+            (wantMap && s.mapRightGear !== false) ||
+            (wantHud && (l1 === 'efficiency_gear' || l1 === 'power_gear' || l1 === 'gear' || l2 === 'power_gear' || l2 === 'gear' || effectiveHudL3 === 'gear'))
+        )) || forceAll;
+        const wantHvUds = (anyDisplayOn && !isIce && (
             wantBelow1 || wantBelow2 ||
-            (wantPanel && (effEnabled || perfEnabled || healthEnabled || s.hvSocGauge !== false || s.iceChargeBar !== false || crMode === 'batt' || crMode === 'soc')) ||
-            (wantMap && (mapLeftMode === 'eff_power' || mapLeftMode === 'hv_temp' || mapRightMode === 'batt' || mapRightMode === 'soc')) ||
+            (wantPanel && (effEnabled || perfEnabled || healthEnabled || s.hvSocGauge !== false ||
+                (isBev && (tempGaugeMode !== 'off' || crMode === 'auto' || crMode === 'hv_volts')) ||
+                (!isBev && s.iceChargeBar !== false) || crMode === 'batt' || crMode === 'soc' || crMode === 'hv_volts')) ||
+            (wantMap && (mapLeftMode === 'eff_power' || mapLeftMode === 'hv_temp' || mapRightMode === 'batt' || mapRightMode === 'soc' || mapRightMode === 'hv_volts')) ||
             wantThermAlerts ||
             (wantHud && (anyHudEff || anyHudPower || anyHudSoc))
         )) || forceAll;
-        const wantFuelUds = (anyDisplayOn && (wantBelow1 || (wantMap && mapLeftMode === 'eff_power') || (wantPanel && (effEnabled || perfEnabled)) || (wantHud && anyHudEff))) || forceAll;
-        const wantOilUds = (anyDisplayOn && (wantThermAlerts || wantColdRpmAlerts || (wantPanel && (perfEnabled || healthEnabled || clMode !== 'off')) || (wantMap && (mapLeftMode === 'oil_cool' || mapLeftMode === 'oil_gbx' || mapLeftMode === 'hv_temp')) || (wantHud && anyHudTemps))) || forceAll;
+        const wantFuelUds = (anyDisplayOn && !isBev && (wantBelow1 || (wantMap && mapLeftMode === 'eff_power') || (wantPanel && (effEnabled || perfEnabled)) || (wantHud && anyHudEff))) || forceAll;
+        const wantOilUds = (anyDisplayOn && !isBev && (wantThermAlerts || wantColdRpmAlerts ||
+            (wantPanel && (perfEnabled || healthEnabled || clMode !== 'off' || crMode === 'oil' || tempGaugeMode === 'oil')) ||
+            (wantMap && (mapLeftMode === 'oil_cool' || mapLeftMode === 'oil_gbx' || mapLeftMode === 'hv_temp' || mapLeftMode === 'auto')) ||
+            (wantHud && anyHudTemps))) || forceAll;
 
         this._demand = {
             anyActive: Boolean(anyDisplayOn || forceAll),
@@ -3123,14 +3458,15 @@ class SignalHub {
             callState: wantCallState,
             effReason: wantIceReason,
             effSailing: wantSailing,
+            gearSecure: wantGearSecure,
             tpms: wantTpms,
-            brakeUds: (wantPanel && (perfEnabled || wantBrakeOnPanel)) || wantBrakeOnMap || (wantHud && anyHudBrake) || (anyDisplayOn && wantBrakeAlerts) || forceAll,
+            brakeUds: (wantPanel && (perfEnabled || wantBrakeOnPanel)) || wantBrakeOnMap || (wantHud && anyHudBrakeEff) || (anyDisplayOn && wantBrakeAlerts) || forceAll,
             hvUds: wantHvUds,
             fuelUds: wantFuelUds,
             oilUds: wantOilUds,
-            v12Uds: (anyDisplayOn && (wantElecAlerts || (wantPanel && (healthEnabled || crMode === 'auto' || crMode === 'v12')) || (wantMap && (mapRightMode === 'auto' || mapRightMode === 'soc12' || mapRightMode === 'v12')) || (wantHud && anyHudSoc12))) || forceAll,
-            gbxUds: (anyDisplayOn && (wantThermAlerts || (wantPanel && (perfEnabled || healthEnabled || clMode === 'oil_gbx' || crMode === 'gbx')) || (wantMap && (mapLeftMode === 'oil_gbx' || mapRightMode === 'gbx')))) || forceAll,
-            iatUds: (anyDisplayOn && ((wantPanel && perfEnabled && veh !== 'phev') || (wantPanel && (crMode === 'iat' || crMode === 'auto')) || (wantMap && (mapRightMode === 'iat' || mapRightMode === 'auto')))) || forceAll,
+            v12Uds: (anyDisplayOn && (wantElecAlerts || (wantPanel && (healthEnabled || perfEnabled || crMode === 'auto' || crMode === 'soc12' || crMode === 'v12' || clMode === 'soc12' || (isBev && clMode === 'auto'))) || (wantMap && (mapRightMode === 'auto' || mapRightMode === 'soc12' || mapRightMode === 'v12')) || (wantHud && anyHudSoc12))) || forceAll,
+            gbxUds: (anyDisplayOn && !isBev && (wantThermAlerts || (wantPanel && (perfEnabled || healthEnabled || clMode === 'oil_gbx' || (isIce && clMode === 'auto') || crMode === 'gbx')) || (wantMap && (mapLeftMode === 'oil_gbx' || mapRightMode === 'gbx')))) || forceAll,
+            iatUds: (anyDisplayOn && !isBev && ((wantPanel && perfEnabled && resolvedVeh !== 'phev') || (wantPanel && (crMode === 'iat' || crMode === 'auto')) || (wantMap && (mapRightMode === 'iat' || mapRightMode === 'auto')))) || forceAll,
         };
 
         if (!this._started || this.stopped) return this._demand;
@@ -3195,6 +3531,22 @@ class SignalHub {
                 markReal();
             },
         }, () => { this.live.ch3ResetOption = undefined; });
+
+        this._setDynSub('powertrainGearSecure', wantGearSecure, 'de.bmw.powertrain.Powertrain', '1', {
+            dataDisplayGearboxSecure: (v) => {
+                const dec = decodeGearboxSecure(v);
+                if (!dec) return;
+                this.live.bmwShowingGear = dec.bmwShowingGear;
+                this.live.gbxSecureProgram = dec.program;
+                this.live.gbxSecureRaw = dec.raw;
+                if (dec.stage) this.live.stage = dec.stage;
+                markReal();
+            },
+        }, () => {
+            this.live.bmwShowingGear = undefined;
+            this.live.gbxSecureProgram = undefined;
+            this.live.gbxSecureRaw = undefined;
+        });
 
         this._setDynSub('powertrainEng', wantPerformance, 'de.bmw.powertrain.Powertrain', '1', {
             WheelMomentDrive4: (v) => {
@@ -4109,7 +4461,7 @@ class SignalHub {
 
     isDemoActive() {
         const mode = (this.ctx.settings && this.ctx.settings.get('demo')) || 'auto';
-        if (mode === 'phev' || mode === 'ice') return true;
+        if (mode === 'phev' || mode === 'ice' || mode === 'bev' || mode === 'charging') return true;
         if (mode === 'off') return false;
         // 'auto': stay demo until real car SOME/IP or UDS telemetry arrives
         return this.lastRealSignalT === 0 && !this.ipc.active;
@@ -4165,9 +4517,13 @@ class SignalHub {
 
         if (this.isDemoActive()) {
             const vehPref = (this.ctx.settings && this.ctx.settings.get('vehicle')) || 'auto';
-            const simKind = demoMode === 'charging' ? 'charging' : (demoMode === 'ice' ? 'ice' : (demoMode === 'phev' ? 'phev' : (vehPref === 'ice' ? 'ice' : 'phev')));
+            const simKind = demoMode === 'charging' ? 'charging'
+                : (demoMode === 'bev' ? 'bev'
+                    : (demoMode === 'ice' ? 'ice'
+                        : (demoMode === 'phev' ? 'phev'
+                            : (vehPref === 'bev' ? 'bev' : (vehPref === 'ice' ? 'ice' : 'phev')))));
             const d = this.demoGen.sample(simKind, now);
-            d.smeAnswered = simKind === 'phev' || simKind === 'charging';
+            d.smeAnswered = simKind === 'phev' || simKind === 'charging' || simKind === 'bev';
             d.ipcActive = false;
             d.navRouteActive = Boolean(d.hudNav && d.hudNav.routeActive);
             d.navHasLanes = Boolean(d.hudNav && d.hudNav.hasLanes);
@@ -4178,27 +4534,31 @@ class SignalHub {
             d.charging = d.charging || { active: false, plugConnected: false, source: 'idle', chargeKw: null, maxAmps: null, targetSoc: 100, remainMin: null, remainText: '', finishTimeText: '--:--' };
             d.tripDistKm = 42.6;
             d.tripMinutes = 54;
-            d.avgFuelL100 = 7.8;
+            d.avgFuelL100 = simKind === 'bev' ? null : 7.8;
             d.avgEvKmPerKwh = simKind === 'ice' ? null : 5.47;
             d.bcResetOption = 'trip';
             d.bcResetLabel = 'SINCE START';
-            d.bcEdriveKm = simKind === 'ice' ? null : 19.1;
+            d.bcEdriveKm = simKind === 'ice' ? null : (simKind === 'bev' ? 42.6 : 19.1);
             d.bcTripDistKm = 42.6;
             d.bcCoastingKm = 5.4;
             d.bcAvgSpeedKmh = 64;
             d.regenRecoveryPct = simKind === 'ice' ? null : 74;
             d.sailing = false;
             d.roadGripMu = 0.94;
-            const demoEmRpm = (d.rpm < 350 && d.gear >= 1 && d.gear <= 8)
-                ? Math.round((d.speedKmh || 0) * 22.93 * ZF8_RATIOS[d.gear - 1]) : null;
+            const demoEmRpm = (typeof d.emotorRpm === 'number' && isFinite(d.emotorRpm))
+                ? d.emotorRpm
+                : ((d.rpm < 350 && d.gear >= 1 && d.gear <= 8)
+                    ? Math.round((d.speedKmh || 0) * 22.93 * ZF8_RATIOS[d.gear - 1]) : null);
             d.gearbox = this.gearboxTracker.update({
                 gear: d.gear, stage: d.stage, speedKmh: d.speedKmh,
                 iceRpm: d.rpm, emotorRpm: demoEmRpm,
-                torqueNm: d.torqueNm, hvKw: d.hvKw,
+                torqueNm: d.torqueNm, emotorTorqueNm: d.emotorTorqueNm !== undefined ? d.emotorTorqueNm : null,
+                hvKw: d.hvKw,
                 engagement: d.stage === 'P' ? 'parked' : 'locked',
                 sailing: false, gLat: d.gLat, gLong: d.gLong,
             }, now);
             d.peakG = d.gearbox.peakG;
+            d.bmwShowingGear = Boolean(d.program === 'S' || d.program === 'M');
             d.bcRawDiag = 'DEMO';
             d.displayLanguage = this.live.displayLanguage || null;
             d.callState = effCallState;
@@ -4224,7 +4584,9 @@ class SignalHub {
                 : (l.someipSocPct !== undefined ? l.someipSocPct : null));
         const battTempC = l.battTempC !== undefined ? l.battTempC
             : (ipcFresh && typeof this.ipc.battery === 'number' ? this.ipc.battery : (l.udsBattC !== undefined ? l.udsBattC : null));
-        const program = l.mdriveProgram || l.program || 'D';
+        const mdriveP = (l.mdriveProgram && l.mdriveProgram !== 'D') ? l.mdriveProgram : null;
+        const secureP = (l.gbxSecureProgram && l.gbxSecureProgram !== 'D') ? l.gbxSecureProgram : null;
+        const program = mdriveP || secureP || l.program || l.mdriveProgram || l.gbxSecureProgram || 'D';
         const gear = l.gear !== undefined ? l.gear : l.guessedGear;
         const gLong = l.gLong !== undefined ? l.gLong : null;
         const dscFresh = typeof this.dsc.caliperBar === 'number' && (now - (this.dsc.t || 0) < 4000 || this.dsc.caliperBar === 0);
@@ -4409,6 +4771,14 @@ class SignalHub {
             callHoldActive,
             mdriveActive: Boolean(l.mdriveActive),
             mdriveRaw: l.mdriveRaw || '',
+            bmwShowingGear: Boolean(l.bmwShowingGear),
+            gbxSecureProgram: l.gbxSecureProgram || null,
+            gbxSecureRaw: l.gbxSecureRaw || '',
+            vehicleSpec: l.vehicleSpec || (l.vehicleChassis ? { chassis: l.vehicleChassis } : null),
+            hasEv: l.hasEv === true,
+            hasFuelTank: l.hasFuelTank !== undefined ? l.hasFuelTank : null,
+            hvMaxCapacity: l.hvMaxCapacity !== undefined ? l.hvMaxCapacity : null,
+            fuelTankLevel: l.fuelTankLevel !== undefined ? l.fuelTankLevel : null,
             demo: false,
         };
     }
@@ -4472,4 +4842,5 @@ module.exports = {
     decodePositiveEngagement, decodeSailingState, decodeSportPowertrain, decodeBasicDataSetExtras,
     decodeDscPressure, decodeDscPedal, decodeDscRegen, bcToL100, bcEvToKmPerKwh, decodeResetOption, decodeResetLogicData,
     flagActive, gearOf, stageOf, selectionOf, programOf, driveModeOf, decodeMDriveGearbox,
+    decodeVehiclePartType, decodeVehicleType, decodeGearboxSecure,
 };

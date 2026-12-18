@@ -310,9 +310,11 @@ function createBackgroundRuntime(bg) {
 
     const hub = new SignalHub(bg);
     const effTracker = new EfficiencyTracker();
-    const profileEval = new VehicleProfile();
+    const profileCachePath = dataDir ? path.join(dataDir, 'vehicle_profile.json') : null;
+    const profileEval = new VehicleProfile({ cachePath: profileCachePath, log });
     const renderer = new OverlayRenderer({ log, dataDir });
     let prevAnyDisplayOn = resolveDisplayModes(settings.values).anyDisplayOn;
+    let lastDemandVehicleType = (profileEval.cachedIdentity && profileEval.cachedIdentity.vehicleType) || null;
 
     const state = {
         hub,
@@ -367,6 +369,10 @@ function createBackgroundRuntime(bg) {
             const units = hub.resolvedUnits();
             const lang = resolveLanguage(settings.get('language'), telemetry.displayLanguage);
             const profile = profileEval.evaluate(telemetry, settings.values, units, now, lang);
+            if (profile.vehicleType && profile.vehicleType !== lastDemandVehicleType) {
+                lastDemandVehicleType = profile.vehicleType;
+                hub.syncDemand(settings.values, { diagVisible: state.diagVisible, vehicleType: lastDemandVehicleType });
+            }
             const efficiency = effTracker.update({
                 speedKmh: telemetry.speedKmh,
                 rpm: telemetry.rpm,
@@ -451,10 +457,10 @@ function createBackgroundRuntime(bg) {
     };
     hub.start();
     renderer.connect();
-    hub.syncDemand(settings.values, { diagVisible: false });
+    hub.syncDemand(settings.values, { diagVisible: false, vehicleType: lastDemandVehicleType });
 
     settings.onChange(() => {
-        hub.syncDemand(settings.values, { diagVisible: state.diagVisible });
+        hub.syncDemand(settings.values, { diagVisible: state.diagVisible, vehicleType: lastDemandVehicleType });
         const nowAnyOn = resolveDisplayModes(settings.values).anyDisplayOn;
         if (!prevAnyDisplayOn && nowAnyOn) {
             if (hub.mediaTracker && typeof hub.mediaTracker.refresh === 'function') {
@@ -1197,8 +1203,10 @@ mgu.run({
                     (typeof t.rawWayPassed === 'number' ? ' (raw=' + t.rawWayPassed + ')' : ''))
                 : '';
             const bcDiag = t.bcRawDiag ? (' | BC: ' + t.bcRawDiag) : '';
+            const ptSrcTag = profile.chassis ? (' ' + profile.chassis) : '';
+            const ptDetTag = profile.detectionSource ? (' [' + profile.detectionSource + ']') : '';
             rows.DIAG_POWERTRAIN = {
-                title: tr(lang, 'ui.diag.ptTitle', 'Powertrain ({0}{1} - {2})', profile.vehicleType.toUpperCase(), t.demo ? ' DEMO' : ' LIVE', profile.mode.toUpperCase()),
+                title: tr(lang, 'ui.diag.ptTitle', 'Powertrain ({0}{1} - {2})', profile.vehicleType.toUpperCase() + ptSrcTag, t.demo ? ' DEMO' : ' LIVE', profile.mode.toUpperCase()) + ptDetTag,
                 detail: tr(
                     lang,
                     'ui.diag.ptDetail',
@@ -1314,7 +1322,9 @@ mgu.run({
         function syncDiagDemand() {
             const anyDiag = Boolean(diagVisible || cidDiagVisible);
             runtime.diagVisible = anyDiag;
-            hub.syncDemand(settings.values, { diagVisible: anyDiag });
+            const pe = runtime.profileEval;
+            const curVt = (pe && (pe.detectedType || (pe.cachedIdentity && pe.cachedIdentity.vehicleType))) || null;
+            hub.syncDemand(settings.values, { diagVisible: anyDiag, vehicleType: curVt });
         }
 
         function triggerReadUdsNow() {
