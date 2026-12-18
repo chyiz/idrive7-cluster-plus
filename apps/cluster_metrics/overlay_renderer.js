@@ -1017,6 +1017,8 @@ class OverlayRenderer {
         this._hudNavAlertId = '';
         this._hudNavAlertFirstMs = 0;
         this._iceChgState = {};
+        this._evPeakKw = 0;
+        this._evPeakRegenKw = 0;
         this._gearDigitCache = Object.create(null);
         this._gearDigitCacheStats = { hits: 0, misses: 0 };
         this._drainHookedSock = null;
@@ -2050,6 +2052,7 @@ class OverlayRenderer {
                         : Boolean(eff.isDfco || (typeof t.hvKw === 'number' && t.hvKw <= -1.0));
                     const rwKey = 'K|' + [
                         lang,
+                        profile ? profile.vehicleType : 'phev',
                         isEvNow ? 'E' : 'F',
                         isRegenNow ? 1 : 0,
                         t.sailing ? 1 : 0,
@@ -2078,6 +2081,11 @@ class OverlayRenderer {
                     const ls = gbx.lastShift;
                     const maxTyreC = maxTpmsTempC(t.tpms);
                     const bHeat = (profile && typeof profile.brakeHeatPct === 'number') ? profile.brakeHeatPct : 0;
+                    const isBevPerf = Boolean(profile && profile.vehicleType === 'bev');
+                    if (isBevPerf && typeof t.hvKw === 'number' && isFinite(t.hvKw)) {
+                        if (t.hvKw > 0.5 && t.hvKw > this._evPeakKw) this._evPeakKw = Math.min(999, t.hvKw);
+                        if (t.hvKw < -0.5 && Math.abs(t.hvKw) > this._evPeakRegenKw) this._evPeakRegenKw = Math.min(999, Math.abs(t.hvKw));
+                    }
                     const rwKey = 'F|' + [
                         lang,
                         t.driveMode || 'comfort',
@@ -2089,6 +2097,13 @@ class OverlayRenderer {
                         t.stage || '', t.program || 'D', t.gear || 0,
                         gbx.clutchState || '', gbx.shaftRpm || 0, gbx.slipRpm !== null && gbx.slipRpm !== undefined ? Math.round(gbx.slipRpm / 10) : '-',
                         gbx.inputTorqueNm !== null && gbx.inputTorqueNm !== undefined ? Math.round(gbx.inputTorqueNm / 5) : '-',
+                        typeof t.torqueNm === 'number' ? Math.round(t.torqueNm / 5) : '-',
+                        isBevPerf && typeof t.hvKw === 'number' ? t.hvKw.toFixed(1) : '-',
+                        isBevPerf ? Math.round(this._evPeakKw) : 0,
+                        isBevPerf ? Math.round(this._evPeakRegenKw) : 0,
+                        isBevPerf && typeof t.hvVolts === 'number' ? Math.round(t.hvVolts) : -1,
+                        isBevPerf && typeof t.v12 === 'number' ? t.v12.toFixed(1) : '-',
+                        isBevPerf && typeof t.soc12 === 'number' ? Math.round(t.soc12) : -1,
                         ls ? (ls.from + '-' + ls.to + ':' + (ls.durationMs || 0)) : '',
                         typeof t.boostBar === 'number' ? t.boostBar.toFixed(2) : '-',
                         typeof t.gLat === 'number' ? t.gLat.toFixed(2) : '0',
@@ -2120,6 +2135,7 @@ class OverlayRenderer {
                         const tc = typeof it.tempC === 'number' ? Math.round(it.tempC) : -99;
                         return pb + ':' + tc;
                     }).join(',');
+                    const bHeatH = (profile && typeof profile.brakeHeatPct === 'number') ? Math.round(profile.brakeHeatPct) : 0;
                     const rwKey = 'V|' + [
                         lang,
                         units.pressUnit, units.tempUnit, profile ? profile.vehicleType : 'phev',
@@ -2130,6 +2146,7 @@ class OverlayRenderer {
                         Math.round(t.battTempC || -99),
                         Math.round(t.oilTempC || -99),
                         Math.round(t.gearboxOilC || -99),
+                        bHeatH,
                     ].join('|');
                     if (this._layerNeedsPaint(lRw, rwKey) || rwKey !== this.lastRightWidgetKey) {
                         this._paintRightHealth(lRw.cv, t, profile, units, lang);
@@ -2171,6 +2188,10 @@ class OverlayRenderer {
                         lang, units.tempUnit, profile ? profile.vehicleType : 'phev', badgeTxt, this._alertDismissed ? 1 : 0,
                         Math.round(t.gearboxOilC || -99), Math.round(t.oilTempC || -99),
                         Math.round(t.coolantTempC || -99), Math.round(t.battTempC || -99), Math.round(t.iatC || -99),
+                        typeof t.hvVolts === 'number' ? Math.round(t.hvVolts) : -1,
+                        typeof t.v12 === 'number' ? t.v12.toFixed(1) : '-',
+                        typeof t.soc12 === 'number' ? Math.round(t.soc12) : -1,
+                        profile && typeof profile.brakeHeatPct === 'number' ? Math.round(profile.brakeHeatPct) : 0,
                         tempThresh.oilWarnC, tempThresh.coolantWarnC, tempThresh.gearboxWarnC,
                         thAlert ? [thAlert.id, thAlert.severity, thAlert.title || thAlert.label, thAlert.heroVal || '', thAlert.detail || ''].join(':') : 'ok',
                     ].join('|');
@@ -3254,7 +3275,7 @@ class OverlayRenderer {
         const midX = 212;
         const botCx = 213;
         const isEv = Boolean(profile && profile.isEv);
-        const isPhev = !profile || profile.vehicleType !== 'ice';
+        const isPhev = !profile || profile.vehicleType === 'phev';
         const evMode = (units && units.evEffUnit) || 'mi_kwh';
         const fuelMode = (units && units.fuelEffUnit) || 'mpg_us';
         const isMiDist = units && units.distUnit === 'mi';
@@ -3537,6 +3558,10 @@ class OverlayRenderer {
      *     4-limiter thermal headroom strip down to `y=450` (matching Media height).
      */
     _paintRightPerformance(cv, t, profile, units, coldOilC, lang) {
+        if (profile && profile.vehicleType === 'bev') {
+            this._paintRightPerformanceBev(cv, t, profile, units, lang);
+            return;
+        }
         cv.clear(COL.clear);
         const tel = t || {};
         const prof = profile || {};
@@ -3722,37 +3747,30 @@ class OverlayRenderer {
         // Vertical hairline
         cv.fillRect(218, 258, 1, 92, pal.subDivider);
 
-        // Right column: Rotor Heat / Live Caliper Pressure + xDrive -> Road Grip (mu) -> Live Throttle %
+        // Right column: ROTOR stays fixed on top row (y=279..300); bottom row (y=330..351) swaps CALIPER vs xDRIVE/GRIP/THROTTLE
         const rx0 = 230;
         const rW = rightX - rx0; // 168
         const hasBar = typeof tel.brakeBar === 'number' && isFinite(tel.brakeBar) && tel.brakeBar >= 4;
         const hasHardFric = typeof tel.frictionG === 'number' && isFinite(tel.frictionG) && tel.frictionG >= 0.12;
         const activeBrake = hasBar || hasHardFric;
 
+        const bStr = bHeat < 10 ? tr(lang, 'ov.brk.cool', 'COOL') : (bHeat + '%');
+        const bValCol = bHeat >= 85 ? COL.red : (bHeat >= 55 ? COL.amber : COL.white);
+        const bBarCol = bHeat >= 85 ? [239, 68, 68, 255] : (bHeat >= 55 ? [255, 179, 71, 255] : [52, 211, 153, 245]);
+        drawTextOutline(cv, tr(lang, 'ov.perf.rotor', 'ROTOR'), rx0, 279, 17, pal.labelCol, { font: 'bold', align: 'left' });
+        drawTextOutline(cv, bStr, rightX, 281, 26, bValCol, { font: 'num', align: 'right' });
+        cv.roundRect(rx0, 291, rW, 9, 4, [20, 34, 52, 228]);
+        cv.roundRect(rx0, 291, Math.max(10, Math.round(rW * Math.max(0.08, bHeat / 100))), 9, 4, bBarCol);
+
         if (activeBrake) {
             const calVal = hasBar ? (Math.round(tel.brakeBar) + ' bar') : (tel.frictionG.toFixed(2) + 'g');
             const calFrac = hasBar ? clamp(tel.brakeBar / 70, 0.08, 1) : clamp(tel.frictionG / 0.85, 0.08, 1);
-            drawTextOutline(cv, tr(lang, 'ov.perf.caliper', 'CALIPER'), rx0, 279, 17, pal.labelCol, { font: 'bold', align: 'left' });
+            drawTextOutline(cv, tr(lang, 'ov.perf.caliper', 'CALIPER'), rx0, 330, 17, pal.labelCol, { font: 'bold', align: 'left' });
             const cFit = fitTextLine(cv, calVal, rW - 76, [26, 23, 20], 'num');
-            drawTextOutline(cv, cFit.text, rightX, 281, cFit.size, COL.amber, { font: 'num', align: 'right' });
-            cv.roundRect(rx0, 291, rW, 9, 4, [20, 34, 52, 228]);
-            cv.roundRect(rx0, 291, Math.max(10, Math.round(rW * calFrac)), 9, 4, calFrac >= 0.8 ? [239, 68, 68, 255] : [255, 179, 71, 255]);
-
-            const rCol = bHeat >= 85 ? COL.red : (bHeat >= 55 ? COL.amber : COL.white);
-            const rBar = bHeat >= 85 ? [239, 68, 68, 255] : (bHeat >= 55 ? [255, 179, 71, 255] : [52, 211, 153, 245]);
-            drawTextOutline(cv, tr(lang, 'ov.perf.rotor', 'ROTOR'), rx0, 330, 17, pal.labelCol, { font: 'bold', align: 'left' });
-            drawTextOutline(cv, bHeat + '%', rightX, 332, 26, rCol, { font: 'num', align: 'right' });
+            drawTextOutline(cv, cFit.text, rightX, 332, cFit.size, COL.amber, { font: 'num', align: 'right' });
             cv.roundRect(rx0, 342, rW, 9, 4, [20, 34, 52, 228]);
-            cv.roundRect(rx0, 342, Math.max(10, Math.round(rW * Math.max(0.06, bHeat / 100))), 9, 4, rBar);
+            cv.roundRect(rx0, 342, Math.max(10, Math.round(rW * calFrac)), 9, 4, calFrac >= 0.8 ? [239, 68, 68, 255] : [255, 179, 71, 255]);
         } else {
-            const bStr = bHeat < 10 ? tr(lang, 'ov.brk.cool', 'COOL') : (bHeat + '%');
-            const bValCol = bHeat >= 85 ? COL.red : (bHeat >= 55 ? COL.amber : COL.white);
-            const bBarCol = bHeat >= 85 ? [239, 68, 68, 255] : (bHeat >= 55 ? [255, 179, 71, 255] : [52, 211, 153, 245]);
-            drawTextOutline(cv, tr(lang, 'ov.perf.rotor', 'ROTOR'), rx0, 279, 17, pal.labelCol, { font: 'bold', align: 'left' });
-            drawTextOutline(cv, bStr, rightX, 281, 26, bValCol, { font: 'num', align: 'right' });
-            cv.roundRect(rx0, 291, rW, 9, 4, [20, 34, 52, 228]);
-            cv.roundRect(rx0, 291, Math.max(10, Math.round(rW * Math.max(0.08, bHeat / 100))), 9, 4, bBarCol);
-
             const hasXdrive = typeof tel.xdriveFrontPct === 'number' && isFinite(tel.xdriveFrontPct) && tel.xdriveFrontPct > 0 && tel.xdriveFrontPct <= 100;
             const hasGrip = typeof tel.roadGripMu === 'number' && isFinite(tel.roadGripMu) && tel.roadGripMu > 0;
             if (hasXdrive) {
@@ -3832,6 +3850,284 @@ class OverlayRenderer {
     }
 
     /**
+     * Dedicated Pure-EV (BEV) Right-Wing Performance Widget:
+     *   - Zone 1A (y=72..148, x=26..336 clear of '40'): Hero electric power (kW / regen +kW),
+     *     session peak kW / regen peak, and centered bi-directional Regen <- | -> Power bar.
+     *   - Zone 1B (y=156..234): E-Motor RPM & E-Torque + full-width electric load bar.
+     *   - Zone 2 (y=252..354): 2D G-Force reticle + PEAK G | Fixed top-row ROTOR + bottom-row CALIPER or xDRIVE/GRIP/PEDAL.
+     *   - Zone 3 (y=368..450): 4-channel EV strip (HV temp | PACK V | TYR temp | 12V V).
+     */
+    _paintRightPerformanceBev(cv, t, profile, units, lang) {
+        cv.clear(COL.clear);
+        const tel = t || {};
+        const prof = profile || {};
+        const gbx = tel.gearbox || {};
+        const driveMode = tel.driveMode || 'comfort';
+        const pal = performanceDrivePalette(driveMode, true, false, lang);
+
+        const leftX = 26;
+        const rightX = 398;
+        const spanW = rightX - leftX; // 372
+        const topRightSafe = 336;
+        const topSpanW = topRightSafe - leftX; // 310
+        const midX = 212;
+
+        const bHeat = (typeof prof.brakeHeatPct === 'number' && isFinite(prof.brakeHeatPct))
+            ? clamp(Math.round(prof.brakeHeatPct), 0, 100) : 0;
+        const hvHot = typeof tel.battTempC === 'number' && tel.battTempC >= 42;
+        const anyHot = hvHot || bHeat >= 55;
+        paintWingContrastBackdrop(cv, midX, 260, anyHot && driveMode !== 'sport' ? [255, 150, 56] : pal.glowRgb, anyHot ? 26 : 22);
+
+        // ---- ZONE 1A: HERO ELECTRIC POWER + SESSION PEAK + BI-DIRECTIONAL BAR (y=72..148, x=26..336) ----
+        const hasKw = typeof tel.hvKw === 'number' && isFinite(tel.hvKw);
+        const hvKw = hasKw ? tel.hvKw : null;
+        if (hasKw) {
+            if (hvKw > 0.5 && hvKw > this._evPeakKw) this._evPeakKw = Math.min(999, hvKw);
+            if (hvKw < -0.5 && Math.abs(hvKw) > this._evPeakRegenKw) this._evPeakRegenKw = Math.min(999, Math.abs(hvKw));
+        }
+        const isRegen = hasKw && hvKw <= -0.5;
+        const absKw = hasKw ? Math.abs(hvKw) : 0;
+        const kwNumTxt = hasKw
+            ? ((isRegen ? '+' : '') + (absKw >= 10 ? String(Math.round(absKw)) : absKw.toFixed(1)))
+            : '--';
+        const heroCol = isRegen ? COL.cyan : pal.gearCol;
+        const unitCol = isRegen ? '#65b7db' : pal.labelCol;
+
+        let kwX = leftX;
+        if (isRegen) {
+            kwX += drawLightningBolt(cv, leftX, 88, COL.cyan, 28) + 6;
+        }
+        const kwMaxW = Math.max(88, 224 - kwX - 38);
+        const kwFit = fitTextLine(cv, kwNumTxt, kwMaxW, [52, 46, 40, 34], 'num');
+        const kwW = drawTextOutline(cv, kwFit.text, kwX, 121, kwFit.size, heroCol, { font: 'num', align: 'left' });
+        drawTextOutline(cv, 'kW', kwX + kwW + 5, 121, 21, unitCol, { font: 'bold', align: 'left' });
+
+        // Upper-right session peak (strictly right-aligned at x=336 clear of '40')
+        const peakLbl = isRegen
+            ? tr(lang, 'ov.perf.regenPeak', 'REGEN PEAK')
+            : tr(lang, 'ov.perf.peakKw', 'PEAK');
+        const peakNum = isRegen
+            ? Math.max(this._evPeakRegenKw, absKw)
+            : Math.max(this._evPeakKw, hasKw && hvKw > 0 ? hvKw : 0);
+        const peakTxt = peakNum > 0.5
+            ? ((isRegen ? '+' : '') + Math.round(peakNum) + ' kW')
+            : '-- kW';
+        const pLblFit = fitTextLine(cv, peakLbl, 108, [14, 13, 12], 'bold');
+        drawTextOutline(cv, pLblFit.text, topRightSafe, 92, pLblFit.size, pal.labelCol, { font: 'bold', align: 'right' });
+        const pValFit = fitTextLine(cv, peakTxt, 108, [22, 20, 18], 'num');
+        drawTextOutline(cv, pValFit.text, topRightSafe, 118, pValFit.size, isRegen ? COL.cyan : '#d8e2ee', { font: 'num', align: 'right' });
+
+        // Bi-directional Regen <- | -> Power bar (y=134..143, 34% regen left / 66% power right)
+        const biY = 134;
+        const biH = 9;
+        const zeroX = leftX + Math.round(topSpanW * 0.34);
+        const regSpan = zeroX - leftX;
+        const pwrSpan = (leftX + topSpanW) - zeroX;
+        cv.roundRect(leftX, biY, topSpanW, biH, 4, [20, 34, 52, 232]);
+        if (isRegen) {
+            const rf = clamp(absKw / 100, 0.06, 1);
+            const rw = Math.max(8, Math.round(regSpan * rf));
+            cv.roundRect(zeroX - rw, biY, rw, biH, 4, [56, 199, 255, 255]);
+        } else if (hasKw && hvKw > 0.5) {
+            const pf = clamp(hvKw / 240, 0.05, 1);
+            const pw = Math.max(8, Math.round(pwrSpan * pf));
+            const pCol = pf >= 0.85 ? [255, 118, 52, 255] : pal.accentRgba;
+            cv.roundRect(zeroX, biY, pw, biH, 4, pCol);
+        }
+        cv.fillRect(zeroX - 1, biY - 2, 2, biH + 4, [215, 230, 248, 235]);
+
+        // ---- ZONE 1B: E-MOTOR RPM & E-TORQUE + LOAD BAR (y=156..234) ----
+        const motorRpm = (typeof gbx.shaftRpm === 'number' && isFinite(gbx.shaftRpm) && gbx.shaftRpm > 0)
+            ? Math.round(gbx.shaftRpm)
+            : (typeof tel.rpm === 'number' && tel.rpm > 0 ? Math.round(tel.rpm) : 0);
+        const motorStr = motorRpm > 0 ? formatCommaInt(motorRpm) : '--';
+        drawTextOutline(cv, tr(lang, 'ov.perf.emotor', 'E-MOTOR'), leftX, 176, 17, pal.labelCol, { font: 'bold', align: 'left' });
+        const shW = drawTextOutline(cv, motorStr, leftX, 212, 34, COL.white, { font: 'num', align: 'left' });
+        if (motorRpm > 0) {
+            drawTextOutline(cv, 'rpm', leftX + shW + 5, 212, 18, COL.tagGray, { font: 'bold', align: 'left' });
+        }
+
+        const rawTq = (typeof gbx.inputTorqueNm === 'number' && isFinite(gbx.inputTorqueNm))
+            ? gbx.inputTorqueNm
+            : ((typeof tel.torqueNm === 'number' && isFinite(tel.torqueNm)) ? tel.torqueNm : null);
+        const isUs = units && units.system === 'us';
+        let tqVal = '--';
+        let tqCol = COL.white;
+        let loadFrac = 0;
+        let tqRegen = false;
+        if (rawTq !== null) {
+            const absTq = Math.abs(rawTq);
+            tqRegen = rawTq < -5;
+            tqVal = isUs ? (Math.round(rawTq * 0.737562) + ' lb-ft') : (Math.round(rawTq) + ' Nm');
+            tqCol = tqRegen ? COL.cyan : (absTq >= 380 ? COL.amber : pal.accent);
+            loadFrac = clamp(absTq / 450, 0.04, 1);
+        }
+        drawTextOutline(cv, tr(lang, 'ov.perf.etorque', 'E-TORQUE'), rightX, 176, 17, pal.labelCol, { font: 'bold', align: 'right' });
+        const outFit = fitTextLine(cv, tqVal, 176, [34, 30, 26], 'num');
+        drawTextOutline(cv, outFit.text, rightX, 212, outFit.size, tqCol, { font: 'num', align: 'right' });
+
+        const barY = 224;
+        cv.roundRect(leftX, barY, spanW, 9, 4, [20, 34, 52, 232]);
+        if (loadFrac > 0) {
+            const barCol = tqRegen ? [56, 199, 255, 255] : (loadFrac >= 0.85 ? [255, 118, 52, 255] : pal.accentRgba);
+            cv.roundRect(leftX, barY, Math.max(10, Math.round(spanW * loadFrac)), 9, 4, barCol);
+        }
+
+        cv.fillRect(leftX, 245, spanW, 1, pal.divider);
+
+        // ---- ZONE 2: 2D G-FORCE RETICLE | FIXED ROTOR (TOP) + CALIPER / xDRIVE / GRIP / PEDAL (BOTTOM) ----
+        const gLat = (typeof tel.gLat === 'number' && isFinite(tel.gLat)) ? tel.gLat : 0;
+        const gLong = (typeof tel.gLong === 'number' && isFinite(tel.gLong)) ? tel.gLong : 0;
+        const peakG = (typeof tel.peakG === 'number' && isFinite(tel.peakG))
+            ? tel.peakG : Math.sqrt(gLat * gLat + gLong * gLong);
+        const gCx = leftX + 49;
+        const gCy = 304;
+        const gR = 47;
+        cv.arc(gCx, gCy, gR - 1.6, gR, 0, 360, pal.reticleRing);
+        cv.arc(gCx, gCy, gR * 0.5 - 1, gR * 0.5, 0, 360, pal.reticleInner);
+        cv.fillRect(gCx - gR, gCy, gR * 2, 1, pal.reticleInner);
+        cv.fillRect(gCx, gCy - gR, 1, gR * 2, pal.reticleInner);
+
+        const gx = gCx + clamp(gLat, -1, 1) * gR;
+        const gy = gCy + clamp(-gLong, -1, 1) * gR;
+        cv.line(gCx, gCy, gx, gy, 2.5, [pal.accentRgba[0], pal.accentRgba[1], pal.accentRgba[2], 165]);
+        const gDotCol = peakG >= 0.75 ? [255, 179, 71, 255] : pal.accentRgba;
+        cv.circle(gx, gy, 8.5, [gDotCol[0], gDotCol[1], gDotCol[2], 95]);
+        cv.circle(gx, gy, 5.0, gDotCol);
+
+        const gSub = gLong <= -0.25 ? tr(lang, 'ov.perf.gBraking', 'BRAKING')
+            : (gLong >= 0.25 ? tr(lang, 'ov.perf.gAccel', 'ACCEL')
+                : (Math.abs(gLat) >= 0.25 ? tr(lang, 'ov.perf.gCorner', 'CORNER') : tr(lang, 'ov.perf.gSmooth', 'SMOOTH')));
+        drawTextOutline(cv, tr(lang, 'ov.perf.peakG', 'PEAK G'), 206, 276, 17, pal.labelCol, { font: 'bold', align: 'right' });
+        drawTextOutline(cv, peakG.toFixed(2) + 'g', 206, 316, 34, peakG >= 0.75 ? COL.amber : COL.white, { font: 'num', align: 'right' });
+        drawTextOutline(cv, gSub, 206, 344, 17, COL.tagGray, { font: 'bold', align: 'right' });
+
+        cv.fillRect(218, 258, 1, 92, pal.subDivider);
+
+        const rx0 = 230;
+        const rW = rightX - rx0; // 168
+        const hasBar = typeof tel.brakeBar === 'number' && isFinite(tel.brakeBar) && tel.brakeBar >= 4;
+        const hasHardFric = typeof tel.frictionG === 'number' && isFinite(tel.frictionG) && tel.frictionG >= 0.12;
+        const activeBrake = hasBar || hasHardFric;
+
+        // Top Row (y=279..300) is ALWAYS ROTOR so it never jumps between drive and brake states
+        const bStr = bHeat < 10 ? tr(lang, 'ov.brk.cool', 'COOL') : (bHeat + '%');
+        const bValCol = bHeat >= 85 ? COL.red : (bHeat >= 55 ? COL.amber : COL.white);
+        const bBarCol = bHeat >= 85 ? [239, 68, 68, 255] : (bHeat >= 55 ? [255, 179, 71, 255] : [52, 211, 153, 245]);
+        drawTextOutline(cv, tr(lang, 'ov.perf.rotor', 'ROTOR'), rx0, 279, 17, pal.labelCol, { font: 'bold', align: 'left' });
+        drawTextOutline(cv, bStr, rightX, 281, 26, bValCol, { font: 'num', align: 'right' });
+        cv.roundRect(rx0, 291, rW, 9, 4, [20, 34, 52, 228]);
+        cv.roundRect(rx0, 291, Math.max(10, Math.round(rW * Math.max(0.08, bHeat / 100))), 9, 4, bBarCol);
+
+        // Bottom Row (y=330..351) swaps cleanly between CALIPER (braking) and xDRIVE -> GRIP -> PEDAL (driving)
+        if (activeBrake) {
+            const calVal = hasBar ? (Math.round(tel.brakeBar) + ' bar') : (tel.frictionG.toFixed(2) + 'g');
+            const calFrac = hasBar ? clamp(tel.brakeBar / 70, 0.08, 1) : clamp(tel.frictionG / 0.85, 0.08, 1);
+            drawTextOutline(cv, tr(lang, 'ov.perf.caliper', 'CALIPER'), rx0, 330, 17, pal.labelCol, { font: 'bold', align: 'left' });
+            const cFit = fitTextLine(cv, calVal, rW - 76, [26, 23, 20], 'num');
+            drawTextOutline(cv, cFit.text, rightX, 332, cFit.size, COL.amber, { font: 'num', align: 'right' });
+            cv.roundRect(rx0, 342, rW, 9, 4, [20, 34, 52, 228]);
+            cv.roundRect(rx0, 342, Math.max(10, Math.round(rW * calFrac)), 9, 4, calFrac >= 0.8 ? [239, 68, 68, 255] : [255, 179, 71, 255]);
+        } else {
+            const hasXdrive = typeof tel.xdriveFrontPct === 'number' && isFinite(tel.xdriveFrontPct) && tel.xdriveFrontPct > 0 && tel.xdriveFrontPct <= 100;
+            const hasGrip = typeof tel.roadGripMu === 'number' && isFinite(tel.roadGripMu) && tel.roadGripMu > 0;
+            if (hasXdrive) {
+                const fPct = clamp(Math.round(tel.xdriveFrontPct), 0, 100);
+                const rPct = 100 - fPct;
+                drawTextOutline(cv, 'xDRIVE', rx0, 330, 17, pal.labelCol, { font: 'bold', align: 'left' });
+                const xdFit = fitTextLine(cv, fPct + ' / ' + rPct, rW - 68, [26, 23, 21], 'num');
+                drawTextOutline(cv, xdFit.text, rightX, 332, xdFit.size, pal.accent, { font: 'num', align: 'right' });
+                cv.roundRect(rx0, 342, rW, 9, 4, [20, 34, 52, 228]);
+                const fw = Math.max(8, Math.round(rW * (fPct / 100)));
+                cv.roundRect(rx0, 342, fw, 9, 4, [200, 216, 236, 215]);
+                if (rW - fw - 3 > 4) cv.roundRect(rx0 + fw + 3, 342, rW - fw - 3, 9, 4, pal.accentRgba);
+            } else if (hasGrip) {
+                const mu = tel.roadGripMu;
+                const gTxt = mu >= 0.80
+                    ? tr(lang, 'ov.perf.gripHigh', 'HIGH')
+                    : (mu >= 0.55 ? tr(lang, 'ov.perf.gripMed', 'MED') : tr(lang, 'ov.perf.gripLow', 'LOW'));
+                const gCol = mu < 0.55 ? COL.amber : pal.accent;
+                const gripLbl = tr(lang, 'ov.perf.grip', 'GRIP');
+                drawTextOutline(cv, gripLbl, rx0, 330, 17, pal.labelCol, { font: 'bold', align: 'left' });
+                const gFit = fitTextLine(cv, gTxt + ' ' + mu.toFixed(2), rW - cv.textWidth(gripLbl, 17, { font: 'bold' }) - 10, [26, 23, 21], 'num');
+                drawTextOutline(cv, gFit.text, rightX, 332, gFit.size, gCol, { font: 'num', align: 'right' });
+                cv.roundRect(rx0, 342, rW, 9, 4, [20, 34, 52, 228]);
+                cv.roundRect(rx0, 342, Math.max(10, Math.round(rW * clamp(mu / 1.15, 0.08, 1))), 9, 4, mu < 0.55 ? [255, 179, 71, 245] : pal.accentRgba);
+            } else {
+                const ped = (typeof tel.pedalPct === 'number' && isFinite(tel.pedalPct)) ? clamp(Math.round(tel.pedalPct), 0, 100) : 0;
+                drawTextOutline(cv, tr(lang, 'ov.perf.pedal', 'PEDAL'), rx0, 330, 17, pal.labelCol, { font: 'bold', align: 'left' });
+                drawTextOutline(cv, ped + '%', rightX, 332, 26, ped >= 80 ? COL.amber : pal.accent, { font: 'num', align: 'right' });
+                cv.roundRect(rx0, 342, rW, 9, 4, [20, 34, 52, 228]);
+                if (ped > 0) {
+                    cv.roundRect(rx0, 342, Math.max(10, Math.round(rW * (ped / 100))), 9, 4, ped >= 85 ? [255, 118, 52, 255] : pal.accentRgba);
+                }
+            }
+        }
+
+        cv.fillRect(leftX, 362, spanW, 1, pal.divider);
+
+        // ---- ZONE 3: 4-CHANNEL EV THERMAL & ELECTRICAL STRIP (HV | PACK | TYR | 12V, y=368..450) ----
+        const maxTyreC = maxTpmsTempC(tel.tpms);
+        const hasBt = typeof tel.battTempC === 'number' && isFinite(tel.battTempC);
+        const hasHvV = typeof tel.hvVolts === 'number' && isFinite(tel.hvVolts);
+        const hasTyr = typeof maxTyreC === 'number' && isFinite(maxTyreC);
+        const hasV12 = typeof tel.v12 === 'number' && isFinite(tel.v12);
+        const hasSoc12 = typeof tel.soc12 === 'number' && isFinite(tel.soc12);
+
+        const btSt = !hasBt ? 'none' : (tel.battTempC >= 48 ? 'red' : (tel.battTempC >= 42 ? 'amber' : (tel.battTempC < 5 ? 'cold' : 'ok')));
+        const pkSt = !hasHvV ? 'none' : (tel.hvVolts < 305 ? 'red' : (tel.hvVolts < 315 ? 'amber' : 'ok'));
+        const tySt = !hasTyr ? 'none' : (maxTyreC >= 85 ? 'red' : (maxTyreC >= 75 ? 'amber' : (maxTyreC < 15 ? 'cold' : 'ok')));
+        const v12St = hasV12
+            ? (tel.v12 < 11.7 ? 'red' : (tel.v12 < 12.1 ? 'amber' : 'ok'))
+            : (hasSoc12 ? (tel.soc12 < 40 ? 'red' : (tel.soc12 < 55 ? 'amber' : 'ok')) : 'none');
+
+        const evCols = [
+            {
+                lbl: tr(lang, 'ov.tag.hv', 'HV'),
+                valTxt: hasBt ? (String(formatTemp(tel.battTempC, units).value) + '\u00B0') : '--',
+                st: btSt,
+                frac: hasBt ? clamp((tel.battTempC - (-10)) / 58, 0.08, 1) : 0,
+            },
+            {
+                lbl: tr(lang, 'ov.tag.pack', 'PACK'),
+                valTxt: hasHvV ? (Math.round(tel.hvVolts) + 'V') : '--',
+                st: pkSt,
+                frac: hasHvV ? clamp((tel.hvVolts - 280) / 140, 0.08, 1) : 0,
+            },
+            {
+                lbl: tr(lang, 'ov.tag.tyr', 'TYR'),
+                valTxt: hasTyr ? (String(formatTemp(maxTyreC, units).value) + '\u00B0') : '--',
+                st: tySt,
+                frac: hasTyr ? clamp((maxTyreC - 10) / 75, 0.08, 1) : 0,
+            },
+            {
+                lbl: '12V',
+                valTxt: hasV12 ? (tel.v12.toFixed(1) + 'V') : (hasSoc12 ? (Math.round(tel.soc12) + '%') : '--'),
+                st: v12St,
+                frac: hasV12 ? clamp((tel.v12 - 11.2) / 3.8, 0.08, 1) : (hasSoc12 ? clamp(tel.soc12 / 100, 0.08, 1) : 0),
+            },
+        ];
+        const stepX = Math.round(spanW / 4); // 93
+        const bw = 76;
+        for (let i = 0; i < 4; i++) {
+            const c = evCols[i];
+            const cx = leftX + Math.round(stepX * (i + 0.5));
+            const lblCol = c.st === 'red' ? COL.red : (c.st === 'amber' ? COL.amber : pal.labelCol);
+            const valCol = c.st === 'red' ? COL.red : (c.st === 'amber' ? COL.amber : (c.st === 'cold' ? COL.icyBlue : (c.st === 'ok' ? COL.white : COL.tagGray)));
+            const barCol = c.st === 'red' ? [239, 68, 68, 255]
+                : (c.st === 'amber' ? [255, 179, 71, 255]
+                    : (c.st === 'cold' ? [96, 165, 250, 255] : pal.nominalBar));
+            drawTextOutline(cv, c.lbl, cx, 388, 17, lblCol, { font: 'bold', align: 'center' });
+            const vFit = fitTextLine(cv, c.valTxt, stepX - 6, [32, 28, 24, 21], 'num');
+            drawTextOutline(cv, vFit.text, cx, 428, vFit.size, valCol, { font: 'num', align: 'center' });
+            cv.roundRect(cx - Math.round(bw / 2), 441, bw, 9, 4, [18, 30, 48, 228]);
+            if (c.frac > 0) {
+                cv.roundRect(cx - Math.round(bw / 2), 441, Math.max(8, Math.round(bw * c.frac)), 9, 4, barCol);
+            }
+        }
+    }
+
+    /**
      * Auto-fading iOS-style Right-Wing Widget Page Indicator Dots (200x20):
      *   - Centered translucent dark pill housing one small dot per page in the active BC cycle.
      *   - Active widget = bright solid white dot; inactive = subtle translucent dot;
@@ -3891,6 +4187,7 @@ class OverlayRenderer {
     _paintRightHealth(cv, t, profile, units, lang) {
         cv.clear(COL.clear);
         const tel = t || {};
+        const isBev = Boolean(profile && profile.vehicleType === 'bev');
         const isPhev = !profile || profile.vehicleType !== 'ice';
         const leftX = 26;
         const midX = 212;
@@ -3918,10 +4215,14 @@ class OverlayRenderer {
         const hasHvV = typeof tel.hvVolts === 'number' && isFinite(tel.hvVolts);
         const v12Crit = (hasV12 && tel.v12 < 11.7) || (hasSoc12 && tel.soc12 < 40);
         const v12Warn = (hasV12 && tel.v12 < 12.1) || (hasSoc12 && tel.soc12 < 55);
-        const gbxHot = typeof tel.gearboxOilC === 'number' && tel.gearboxOilC >= 105;
-        const gbxCrit = typeof tel.gearboxOilC === 'number' && tel.gearboxOilC >= 115;
-        const oilHot = typeof tel.oilTempC === 'number' && tel.oilTempC >= 125;
+        const gbxHot = !isBev && typeof tel.gearboxOilC === 'number' && tel.gearboxOilC >= 105;
+        const gbxCrit = !isBev && typeof tel.gearboxOilC === 'number' && tel.gearboxOilC >= 115;
+        const oilHot = !isBev && typeof tel.oilTempC === 'number' && tel.oilTempC >= 125;
         const hvHot = isPhev && typeof tel.battTempC === 'number' && tel.battTempC >= 42;
+        const bHeatH = (profile && typeof profile.brakeHeatPct === 'number' && isFinite(profile.brakeHeatPct))
+            ? clamp(Math.round(profile.brakeHeatPct), 0, 100) : 0;
+        const brkCrit = isBev && bHeatH >= 85;
+        const brkHot = isBev && bHeatH >= 55;
         let anyTireCrit = false;
         let anyTireWarn = false;
         const cKeys = ['FL', 'FR', 'RL', 'RR'];
@@ -3930,8 +4231,8 @@ class OverlayRenderer {
             if (sv === 'red') anyTireCrit = true;
             if (sv === 'amber' || sv === 'red') anyTireWarn = true;
         }
-        const anyCrit = anyTireCrit || v12Crit || gbxCrit;
-        const anyCheck = anyTireWarn || v12Crit || v12Warn || gbxHot || oilHot || hvHot;
+        const anyCrit = anyTireCrit || v12Crit || gbxCrit || brkCrit;
+        const anyCheck = anyTireWarn || v12Crit || v12Warn || gbxHot || oilHot || hvHot || brkHot;
 
         paintWingContrastBackdrop(
             cv,
@@ -4008,17 +4309,30 @@ class OverlayRenderer {
             };
         }
 
-        const hasGbx = typeof tel.gearboxOilC === 'number' && isFinite(tel.gearboxOilC);
-        const gCold = hasGbx && tel.gearboxOilC < 40;
-        const rightCol = {
-            lbl: tr(lang, 'ov.tag.gbx', 'GBX'),
-            val: hasGbx ? formatTemp(tel.gearboxOilC, units).text : '--',
-            unit: '',
-            sub: hasGbx ? (gbxCrit ? hotTxt : (gbxHot ? warmTxt : (gCold ? coldTxt : ''))) : '',
-            col: gbxCrit ? COL.red : (gbxHot ? COL.amber : (gCold ? COL.icyBlue : COL.white)),
-            unitCol: '#7fa3c7',
-            subCol: gbxCrit ? COL.red : (gbxHot ? COL.amber : (gCold ? COL.icyBlue : '#88acc9')),
-        };
+        let rightCol;
+        if (isBev) {
+            rightCol = {
+                lbl: tr(lang, 'ov.tag.brk', 'BRK'),
+                val: bHeatH < 10 ? tr(lang, 'ov.brk.cool', 'COOL') : (bHeatH + '%'),
+                unit: '',
+                sub: brkCrit ? hotTxt : (brkHot ? warmTxt : ''),
+                col: brkCrit ? COL.red : (brkHot ? COL.amber : COL.white),
+                unitCol: '#7fa3c7',
+                subCol: brkCrit ? COL.red : (brkHot ? COL.amber : '#88acc9'),
+            };
+        } else {
+            const hasGbx = typeof tel.gearboxOilC === 'number' && isFinite(tel.gearboxOilC);
+            const gCold = hasGbx && tel.gearboxOilC < 40;
+            rightCol = {
+                lbl: tr(lang, 'ov.tag.gbx', 'GBX'),
+                val: hasGbx ? formatTemp(tel.gearboxOilC, units).text : '--',
+                unit: '',
+                sub: hasGbx ? (gbxCrit ? hotTxt : (gbxHot ? warmTxt : (gCold ? coldTxt : ''))) : '',
+                col: gbxCrit ? COL.red : (gbxHot ? COL.amber : (gCold ? COL.icyBlue : COL.white)),
+                unitCol: '#7fa3c7',
+                subCol: gbxCrit ? COL.red : (gbxHot ? COL.amber : (gCold ? COL.icyBlue : '#88acc9')),
+            };
+        }
 
         const vitals = [
             { lbl: '12V', val: v12Val, unit: v12Unit, sub: v12Sub, col: v12Col, unitCol: v12Crit ? '#f87171' : (v12Warn ? '#f6ba67' : '#7fa3c7'), subCol: v12SubCol },
@@ -4255,6 +4569,7 @@ class OverlayRenderer {
         const midX = 212;
         const botLeft = 30;
         const botRight = 396;
+        const isBev = Boolean(profile && profile.vehicleType === 'bev');
         const isPhev = !profile || profile.vehicleType !== 'ice';
 
         const zoneBar = (x, y, w, val, lo, warn, crit, coldLo) => {
@@ -4271,6 +4586,46 @@ class OverlayRenderer {
 
         if (!alertObj) {
             paintWingContrastBackdrop(cv, midX, 250, [56, 178, 246], 22);
+            if (isBev) {
+                const bt = t && t.battTempC;
+                const btCol = (typeof bt === 'number' && isFinite(bt))
+                    ? (bt >= 48 ? COL.red : (bt >= 42 ? COL.amber : (bt <= 0 ? COL.icyBlue : COL.white)))
+                    : COL.tagGray;
+                const cardX = 38;
+                const cardW = 348;
+                cv.roundRect(cardX, 144, cardW, 118, 10, [12, 22, 36, 220]);
+                cv.strokeRoundRect(cardX, 144, cardW, 118, 10, 1.5, [62, 114, 168, 160]);
+                drawTextOutline(cv, tr(lang, 'ov.therm.hvBatt', 'HV BATT'), cardX + 14, 172, 17, COL.tagBlue, { font: 'bold', align: 'left' });
+                if (t && typeof t.hvVolts === 'number' && isFinite(t.hvVolts)) {
+                    drawTextOutline(cv, Math.round(t.hvVolts) + 'V', cardX + cardW - 14, 172, 18, COL.cyan, { font: 'num', align: 'right' });
+                }
+                drawTextOutline(cv, formatTemp(bt, units).text, cardX + 14, 224, 44, btCol, { font: 'num', align: 'left' });
+                zoneBar(cardX + 14, 244, cardW - 28, bt, -10, 42, 48, 0);
+
+                const subW = 166;
+                const subH = 98;
+                const s0 = cardX;
+                const s1 = cardX + cardW - subW;
+                const bHeatT = (profile && typeof profile.brakeHeatPct === 'number' && isFinite(profile.brakeHeatPct))
+                    ? clamp(Math.round(profile.brakeHeatPct), 0, 100) : 0;
+                cv.roundRect(s0, 278, subW, subH, 9, [12, 22, 36, 220]);
+                cv.strokeRoundRect(s0, 278, subW, subH, 9, 1.5, [62, 114, 168, 160]);
+                drawTextOutline(cv, tr(lang, 'ov.perf.rotor', 'ROTOR'), s0 + 12, 304, 16, COL.tagBlue, { font: 'bold', align: 'left' });
+                drawTextOutline(cv, bHeatT < 10 ? tr(lang, 'ov.brk.cool', 'COOL') : (bHeatT + '%'), s0 + 12, 344, 30, bHeatT >= 85 ? COL.red : (bHeatT >= 55 ? COL.amber : COL.white), { font: 'num', align: 'left' });
+                zoneBar(s0 + 12, 358, subW - 24, bHeatT, 0, 55, 85);
+
+                const hasV12T = t && typeof t.v12 === 'number' && isFinite(t.v12);
+                const hasSoc12T = t && typeof t.soc12 === 'number' && isFinite(t.soc12);
+                const v12Txt = hasV12T ? (t.v12.toFixed(1) + 'V') : (hasSoc12T ? (Math.round(t.soc12) + '%') : '--');
+                cv.roundRect(s1, 278, subW, subH, 9, [12, 22, 36, 220]);
+                cv.strokeRoundRect(s1, 278, subW, subH, 9, 1.5, [62, 114, 168, 160]);
+                drawTextOutline(cv, tr(lang, 'ov.trip.aux12v', '12V AUX'), s1 + 12, 304, 16, COL.tagBlue, { font: 'bold', align: 'left' });
+                drawTextOutline(cv, v12Txt, s1 + 12, 344, 30, (hasV12T && t.v12 < 12.1) ? COL.amber : COL.white, { font: 'num', align: 'left' });
+                zoneBar(s1 + 12, 358, subW - 24, hasSoc12T ? t.soc12 : (hasV12T ? clamp((t.v12 - 11.2) / 3.8 * 100, 0, 100) : null), 0, 101, 101);
+
+                drawTextOutline(cv, tr(lang, 'ov.therm.nominal', 'All temperatures nominal'), midX, 412, 19, COL.tagGray, { font: 'label', align: 'center' });
+                return;
+            }
             const drawTile = (tx, ty, tw, th, label, tempC, lo, warn, crit, coldLo) => {
                 cv.roundRect(tx, ty, tw, th, 9, [12, 22, 36, 220]);
                 cv.strokeRoundRect(tx, ty, tw, th, 9, 1.5, [62, 114, 168, 160]);
@@ -4323,11 +4678,26 @@ class OverlayRenderer {
         }
 
         cv.fillRect(botLeft, 336, botRight - botLeft, 1, COL.divider);
-        const c3 = [
-            { lbl: alertObj.id === 'oil_temp' ? tr(lang, 'ov.therm.gearbox', 'GEARBOX') : tr(lang, 'ov.therm.engOil', 'ENG OIL'), val: formatTemp(alertObj.id === 'oil_temp' ? (t && t.gearboxOilC) : (t && t.oilTempC), units).text, x: botLeft, align: 'left' },
-            { lbl: alertObj.id === 'coolant_temp' ? tr(lang, 'ov.therm.gearbox', 'GEARBOX') : tr(lang, 'ov.therm.coolantShort', 'COOLANT'), val: formatTemp(alertObj.id === 'coolant_temp' ? (t && t.gearboxOilC) : (t && t.coolantTempC), units).text, x: midX, align: 'center' },
-            { lbl: isPhev ? (alertObj.id === 'hv_temp' ? tr(lang, 'ov.therm.gearbox', 'GEARBOX') : tr(lang, 'ov.therm.hvBattShort', 'HV BATT')) : tr(lang, 'ov.therm.intake', 'INTAKE'), val: formatTemp(isPhev ? (alertObj.id === 'hv_temp' ? (t && t.gearboxOilC) : (t && t.battTempC)) : (t && t.iatC), units).text, x: botRight, align: 'right' },
-        ];
+        let c3;
+        if (isBev) {
+            const bHeatA = (profile && typeof profile.brakeHeatPct === 'number' && isFinite(profile.brakeHeatPct))
+                ? clamp(Math.round(profile.brakeHeatPct), 0, 100) : 0;
+            const hvVTxt = (t && typeof t.hvVolts === 'number' && isFinite(t.hvVolts)) ? (Math.round(t.hvVolts) + 'V') : '--';
+            const v12ATxt = (t && typeof t.v12 === 'number' && isFinite(t.v12))
+                ? (t.v12.toFixed(1) + 'V')
+                : ((t && typeof t.soc12 === 'number' && isFinite(t.soc12)) ? (Math.round(t.soc12) + '%') : '--');
+            c3 = [
+                { lbl: tr(lang, 'ov.tag.pack', 'PACK'), val: hvVTxt, x: botLeft, align: 'left' },
+                { lbl: tr(lang, 'ov.perf.rotor', 'ROTOR'), val: bHeatA < 10 ? tr(lang, 'ov.brk.cool', 'COOL') : (bHeatA + '%'), x: midX, align: 'center' },
+                { lbl: '12V', val: v12ATxt, x: botRight, align: 'right' },
+            ];
+        } else {
+            c3 = [
+                { lbl: alertObj.id === 'oil_temp' ? tr(lang, 'ov.therm.gearbox', 'GEARBOX') : tr(lang, 'ov.therm.engOil', 'ENG OIL'), val: formatTemp(alertObj.id === 'oil_temp' ? (t && t.gearboxOilC) : (t && t.oilTempC), units).text, x: botLeft, align: 'left' },
+                { lbl: alertObj.id === 'coolant_temp' ? tr(lang, 'ov.therm.gearbox', 'GEARBOX') : tr(lang, 'ov.therm.coolantShort', 'COOLANT'), val: formatTemp(alertObj.id === 'coolant_temp' ? (t && t.gearboxOilC) : (t && t.coolantTempC), units).text, x: midX, align: 'center' },
+                { lbl: isPhev ? (alertObj.id === 'hv_temp' ? tr(lang, 'ov.therm.gearbox', 'GEARBOX') : tr(lang, 'ov.therm.hvBattShort', 'HV BATT')) : tr(lang, 'ov.therm.intake', 'INTAKE'), val: formatTemp(isPhev ? (alertObj.id === 'hv_temp' ? (t && t.gearboxOilC) : (t && t.battTempC)) : (t && t.iatC), units).text, x: botRight, align: 'right' },
+            ];
+        }
         for (let i = 0; i < c3.length; i++) {
             drawTextOutline(cv, c3[i].lbl, c3[i].x, 366, 17, COL.tagBlue, { font: 'bold', align: c3[i].align });
             drawTextOutline(cv, c3[i].val, c3[i].x, 412, 32, COL.white, { font: 'num', align: c3[i].align });
@@ -4948,6 +5318,8 @@ class OverlayRenderer {
         this._hudNavAlertId = '';
         this._hudNavAlertFirstMs = 0;
         this._iceChgState = {};
+        this._evPeakKw = 0;
+        this._evPeakRegenKw = 0;
         this.layers = {};
     }
 }

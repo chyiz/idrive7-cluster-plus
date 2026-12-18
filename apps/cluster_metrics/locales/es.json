@@ -426,6 +426,8 @@
     "ov.tag.batt": "BAT",
     "ov.tag.iat": "ADM",
     "ov.tag.hv": "HV",
+    "ov.tag.pack": "VOLT",
+    "ov.tag.brk": "FRN",
     "ov.tag.tyr": "NEUM",
     "ov.eff.evRegen": "REGEN EV",
     "ov.eff.evDrive": "MODO EV",
@@ -490,6 +492,9 @@
     "ov.perf.gripMed": "MEDIA",
     "ov.perf.gripLow": "BAJA",
     "ov.perf.throttle": "ACELER.",
+    "ov.perf.pedal": "PEDAL",
+    "ov.perf.peakKw": "PICO",
+    "ov.perf.regenPeak": "PICO REGEN.",
 
     "ov.hlth.check": "REVISAR",
     "ov.hlth.updatesDriving": "Se actualiza al conducir",

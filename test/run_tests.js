@@ -9844,6 +9844,124 @@ function inBox(x, y, box) {
         });
     });
 
+    /* 82. Pure EV (BEV) redesigned Performance widget (fixed ROTOR, bi-directional power/regen, peaks) + BEV Efficiency/Health/Thermals */
+    await test('Pure EV Performance widget keeps ROTOR fixed across drive/brake, renders bi-directional kW bar & adapts BEV widgets', () => {
+        const { Canvas } = require(path.join(APP_DIR, 'lib', 'canvas'));
+        const { OverlayRenderer, RIGHT_WIDGET_BASE } = require(path.join(APP_DIR, 'overlay_renderer'));
+        const r = new OverlayRenderer({ allowPanel: true });
+        const cv = new Canvas(RIGHT_WIDGET_BASE.w, RIGHT_WIDGET_BASE.h);
+
+        const sliceRegion = (canvas, x0, y0, x1, y1) => {
+            const out = [];
+            for (let y = y0; y <= y1; y++) {
+                for (let x = x0; x <= x1; x++) {
+                    const o = (y * canvas.w + x) * 4;
+                    out.push(canvas.d[o], canvas.d[o + 1], canvas.d[o + 2], canvas.d[o + 3]);
+                }
+            }
+            return Buffer.from(out);
+        };
+        const checkSafeBounds = (label, checkTopRight40) => {
+            let lit = 0, below = 0, rightOf40 = 0;
+            for (let y = 0; y < cv.h; y++) {
+                for (let x = 0; x < cv.w; x++) {
+                    const a = cv.d[(y * cv.w + x) * 4 + 3];
+                    if (a > 0) lit++;
+                    if (y >= 456 && a > 0) below++;
+                    if (checkTopRight40 && y < 144 && x >= 352 && a > 40) rightOf40++;
+                }
+            }
+            assert(lit > 6000, label + ' must paint substantial EV widget content, got ' + lit);
+            assert.strictEqual(below, 0, label + ' must keep y >= 456 clear above page dots, got ' + below);
+            assert.strictEqual(rightOf40, 0, label + ' must stay strictly clear of right-wing "40" (x >= 352, y < 144), got ' + rightOf40);
+        };
+
+        const bevProf = { vehicleType: 'bev', isEv: true, isCold: false, brakeHeatPct: 24, alerts: [], alertsByPage: {} };
+        const bevDriveT = {
+            driveMode: 'sport', hvKw: 142, hvVolts: 388, battTempC: 24, v12: 14.2, soc12: 88, soc: 82,
+            gLat: 0.22, gLong: 0.42, peakG: 0.64, pedalPct: 76, xdriveFrontPct: 0, roadGripMu: null,
+            brakeBar: 0, frictionG: 0,
+            gearbox: { shaftRpm: 7450, shaftSource: 'emotor', inputTorqueNm: 365 },
+            tpms: { FL: { pressureBar: 2.5, tempC: 31 }, FR: { pressureBar: 2.5, tempC: 31 }, RL: { pressureBar: 2.7, tempC: 30 }, RR: { pressureBar: 2.7, tempC: 30 } },
+        };
+
+        // 1. Power output state: fills RIGHT half of bi-directional bar & latches session peak kW
+        r._paintRightPerformance(cv, bevDriveT, bevProf, unitsMod.METRIC_PRESET, 75, 'en');
+        checkSafeBounds('BEV Performance Drive', true);
+        assert.strictEqual(r._evPeakKw, 142, 'BEV Performance must record session peak output kW');
+        const zeroX = 26 + Math.round(310 * 0.34); // 131
+        let rightLit = 0, leftCyanLit = 0;
+        for (let y = 135; y <= 142; y++) {
+            for (let x = zeroX + 4; x <= 320; x++) {
+                const o = (y * cv.w + x) * 4;
+                if (cv.d[o + 3] > 200 && cv.d[o] > 180) rightLit++;
+            }
+            for (let x = 28; x <= zeroX - 4; x++) {
+                const o = (y * cv.w + x) * 4;
+                if (cv.d[o + 3] > 200 && cv.d[o + 2] > 200 && cv.d[o] < 100) leftCyanLit++;
+            }
+        }
+        assert(rightLit > 200, 'BEV power output must illuminate right side of bi-directional kW bar, got ' + rightLit);
+        assert.strictEqual(leftCyanLit, 0, 'BEV power output must leave left regen side dark, got ' + leftCyanLit);
+        const bevRotorDrive = sliceRegion(cv, 230, 262, 398, 302);
+
+        // 2. Regen + Caliper Braking state: fills LEFT cyan half of bar & keeps ROTOR top row BIT-IDENTICAL!
+        const bevBrakeT = Object.assign({}, bevDriveT, {
+            hvKw: -68, gLong: -0.45, brakeBar: 44, frictionG: 0.38, pedalPct: 0,
+            gearbox: { shaftRpm: 4200, shaftSource: 'emotor', inputTorqueNm: -210 },
+        });
+        r._paintRightPerformance(cv, bevBrakeT, bevProf, unitsMod.METRIC_PRESET, 75, 'en');
+        checkSafeBounds('BEV Performance Regen+Brake', true);
+        assert.strictEqual(r._evPeakRegenKw, 68, 'BEV Performance must record session peak regen kW');
+        let regenLeftCyan = 0;
+        for (let y = 135; y <= 142; y++) {
+            for (let x = 28; x <= zeroX - 4; x++) {
+                const o = (y * cv.w + x) * 4;
+                if (cv.d[o + 3] > 200 && cv.d[o + 2] > 200 && cv.d[o] < 100) regenLeftCyan++;
+            }
+        }
+        assert(regenLeftCyan > 200, 'BEV regen must illuminate left cyan side of bi-directional bar, got ' + regenLeftCyan);
+        const bevRotorBrake = sliceRegion(cv, 230, 262, 398, 302);
+        assert.strictEqual(Buffer.compare(bevRotorDrive, bevRotorBrake), 0,
+            'ROTOR top row (y=262..302) must remain 100% bit-identical and never shift between drive and braking on BEV');
+
+        // Verify bottom row (y=342..350) renders amber CALIPER fill during braking
+        let calAmber = 0;
+        for (let y = 342; y <= 350; y++) {
+            for (let x = 232; x <= 394; x++) {
+                const o = (y * cv.w + x) * 4;
+                if (cv.d[o + 3] > 200 && cv.d[o] > 220 && cv.d[o + 1] > 140 && cv.d[o + 2] < 100) calAmber++;
+            }
+        }
+        assert(calAmber > 200, 'Braking bottom row must render amber CALIPER bar, got ' + calAmber);
+
+        // 3. Same fixed-ROTOR invariant holds on PHEV/ICE Performance widget too
+        const iceProf = { vehicleType: 'ice', isEv: false, isCold: false, brakeHeatPct: 24 };
+        const iceDriveT = Object.assign({}, bevDriveT, { stage: 'D', program: 'D', gear: 4, rpm: 3200, oilTempC: 94, gearboxOilC: 76, iatC: 30, brakeBar: 0, frictionG: 0 });
+        r._paintRightPerformance(cv, iceDriveT, iceProf, unitsMod.US_PRESET, 75, 'en');
+        const iceRotorDrive = sliceRegion(cv, 230, 262, 398, 302);
+        r._paintRightPerformance(cv, Object.assign({}, iceDriveT, { brakeBar: 44, frictionG: 0.38, pedalPct: 0 }), iceProf, unitsMod.US_PRESET, 75, 'en');
+        const iceRotorBrake = sliceRegion(cv, 230, 262, 398, 302);
+        assert.strictEqual(Buffer.compare(iceRotorDrive, iceRotorBrake), 0,
+            'ROTOR top row must also stay fixed between drive and braking on ICE/PHEV');
+
+        // 4. BEV Efficiency, Health & Thermals widgets paint cleanly across EN / ES / ZH-CN with zero overflow
+        ['en', 'es', 'zh-CN'].forEach((lang) => {
+            r._paintRightConsumption(cv, Object.assign({}, bevDriveT, { bcAvgSpeedKmh: 58, tripDistKm: 42.5, tripMinutes: 44 }), { evKmPerKwh: 5.8 }, bevProf, unitsMod.METRIC_PRESET, lang);
+            checkSafeBounds('BEV Efficiency ' + lang, false);
+
+            r._paintRightHealth(cv, Object.assign({}, bevDriveT, { oilTempC: 140, gearboxOilC: 130 }), bevProf, unitsMod.METRIC_PRESET, lang);
+            checkSafeBounds('BEV Health ' + lang, true);
+
+            r._paintRightThermals(cv, bevDriveT, bevProf, null, unitsMod.METRIC_PRESET, { lang });
+            checkSafeBounds('BEV Thermals Nominal ' + lang, true);
+
+            const hvAlert = { id: 'hv_temp', severity: 'amber', title: 'HV BATTERY HOT', heroVal: '45°C', detail: 'HV battery temp > 42°C', advice: 'Power & regen may be reduced' };
+            r._paintRightThermals(cv, Object.assign({}, bevDriveT, { battTempC: 45 }), bevProf, hvAlert, unitsMod.METRIC_PRESET, { lang });
+            checkSafeBounds('BEV Thermals Alert ' + lang, true);
+        });
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {

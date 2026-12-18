@@ -427,6 +427,8 @@
     "ov.tag.batt": "电池",
     "ov.tag.iat": "进气",
     "ov.tag.hv": "高压",
+    "ov.tag.pack": "电压",
+    "ov.tag.brk": "刹车",
     "ov.tag.tyr": "胎温",
 
     "ov.eff.evRegen": "动能回收",
@@ -493,6 +495,9 @@
     "ov.perf.gripMed": "中",
     "ov.perf.gripLow": "偏低",
     "ov.perf.throttle": "油门",
+    "ov.perf.pedal": "电门",
+    "ov.perf.peakKw": "峰值",
+    "ov.perf.regenPeak": "回收峰值",
 
     "ov.hlth.check": "请检查",
     "ov.hlth.updatesDriving": "车辆行驶后更新胎压",
