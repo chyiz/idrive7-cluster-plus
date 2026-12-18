@@ -1656,7 +1656,9 @@ class HudAlertTracker {
     snapshot(nowMs, opts) {
         const now = isNum(nowMs) ? nowMs : Date.now();
         const o = opts || {};
-        const mode = o.mode === 'yield_only' || o.mode === 'off' ? o.mode : 'show_and_yield';
+        const mode = o.mode === 'yield_only'
+            ? 'yield_only'
+            : ((o.mode === 'always_show' || o.mode === 'off') ? 'always_show' : 'show_and_yield');
         const hudNav = o.hudNav || null;
         const units = o.units || null;
 
@@ -1690,11 +1692,7 @@ class HudAlertTracker {
             return this._out(true, true, 'safety_takeover', null, mode);
         }
 
-        if (mode === 'off') {
-            return this._out(false, false, '', null, mode);
-        }
-
-        // 2. Incoming phone call yield
+        // 2. Incoming phone call yield (ALWAYS yields so driver can answer/decline on BMW HUD)
         const callRinging = (this._call.state === 1 && now - this._call.ringAt <= CALL_MAX_RING_MS) ||
             (this._call.endedAt > 0 && now - this._call.endedAt < CALL_GRACE_MS);
         if (callRinging) {
@@ -1703,6 +1701,12 @@ class HudAlertTracker {
 
         // Compute best recreated road/foresight/navigation alert before checking stock 0x321 popup slot
         const bestAlert = this._pickBestAlert(hudNav, units, now);
+
+        // 2a. 'always_show' mode: keep Cluster+ HUD visible & redraw any detected road/hazard/traffic alerts
+        // directly on Cluster+ HUD without yielding for stock BMW popups/detours/0x321.
+        if (mode === 'always_show') {
+            return this._out(false, false, '', bestAlert, mode);
+        }
 
         // 2b. Recreated road-hazard / foresight / traffic popup alerts take precedence over stock 0x321
         // so BMW's concurrent 0x321 road-hazard popup (e.g. Uneven Road Surface / ConnectedForesight)

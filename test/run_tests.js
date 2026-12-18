@@ -10474,6 +10474,37 @@ function inBox(x, y, box) {
         });
     });
 
+    await test('hudNavAlerts options are ordered intuitively (always_show -> show_and_yield -> yield_only) with legacy off alias', () => {
+        const appSpec = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'app.json'), 'utf8'));
+        const item = appSpec.settings.find((x) => x.key === 'hudNavAlerts');
+        assert(item && Array.isArray(item.options), 'hudNavAlerts setting must exist');
+        assert.deepStrictEqual(item.options.map((o) => o[0]), ['always_show', 'show_and_yield', 'yield_only'],
+            'hudNavAlerts options must start with always_show, then show_and_yield, then yield_only');
+        assert.strictEqual(item.aliases && item.aliases.off, 'always_show', 'legacy off value must alias to always_show');
+
+        const { HudAlertTracker } = require(path.join(APP_DIR, 'hud_alert_tracker'));
+        const tracker = new HudAlertTracker({ disableFileLog: true });
+        const nav321 = { routeActive: false, slot321Active: true, slot321Content: '0x1000600', hudSlots: '0x321:2' };
+        // Standalone 0x321 does NOT yield in always_show (or legacy off), DOES yield in show_and_yield
+        assert.strictEqual(tracker.snapshot(1000, { mode: 'always_show', units: unitsMod.US_PRESET, hudNav: nav321 }).yieldHud, false);
+        assert.strictEqual(tracker.snapshot(1000, { mode: 'off', units: unitsMod.US_PRESET, hudNav: nav321 }).yieldHud, false);
+        assert.strictEqual(tracker.snapshot(1000, { mode: 'show_and_yield', units: unitsMod.US_PRESET, hudNav: nav321 }).yieldHud, true);
+
+        // Recreated hazard alert STILL shows on Cluster+ HUD in always_show, yields in yield_only
+        tracker.feedDisplayForesight({ dispForesightEvent: 'UNEVEN_ROAD', dispSpeedForesightDistance: 500 }, 2000);
+        const sAlways = tracker.snapshot(2000, { mode: 'always_show', units: unitsMod.US_PRESET, hudNav: nav321 });
+        assert.strictEqual(sAlways.yieldHud, false);
+        assert(sAlways.activeAlert && sAlways.activeAlert.icon === 'bump', 'always_show must still redraw recreated hazard alerts on Cluster+ HUD');
+        assert.strictEqual(tracker.snapshot(2000, { mode: 'yield_only', units: unitsMod.US_PRESET, hudNav: nav321 }).yieldHud, true);
+
+        // Active safety WBK & incoming call still yield even in always_show
+        tracker.feedWbk({ warnBrakeCoordinator: { wbkMode: 'CRITICAL_WARNING', wbkSym: 'CAR' } }, 2100);
+        assert.strictEqual(tracker.snapshot(2100, { mode: 'always_show', units: unitsMod.US_PRESET, hudNav: nav321 }).safetyYield, true);
+        tracker.feedWbk({ warnBrakeCoordinator: { wbkMode: 'NO_WARNING', wbkSym: 'NO_WARNING' } }, 2200);
+        tracker.feedCallState({ aggregatedCallState: 'INCOMING' }, 4500);
+        assert.strictEqual(tracker.snapshot(4500, { mode: 'always_show', units: unitsMod.US_PRESET, hudNav: nav321 }).yieldReason, 'incoming_call');
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {

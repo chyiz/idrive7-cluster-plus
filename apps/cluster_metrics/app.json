@@ -1084,18 +1084,21 @@
       "label": "Road & hazard alerts",
       "type": "choice",
       "default": "show_and_yield",
+      "aliases": {
+        "off": "always_show"
+      },
       "options": [
         [
+          "always_show",
+          "Always show Cluster+ HUD"
+        ],
+        [
           "show_and_yield",
-          "Show on Cluster+ HUD; hide for BMW alerts"
+          "Hide Cluster+ HUD for unsupported BMW alerts"
         ],
         [
           "yield_only",
-          "Hide Cluster+ HUD for all road alerts"
-        ],
-        [
-          "off",
-          "Always keep Cluster+ HUD"
+          "Hide Cluster+ HUD for all road & hazard alerts"
         ]
       ]
     },
