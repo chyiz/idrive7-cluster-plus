@@ -2817,7 +2817,10 @@ class CidUi {
                         c.fillRect(rx, ry, 4, rowH - 1, accent.hex);
                     }
                     c.fillRect(rx + 16, ry + 37, 14, 14, row.sev === 'red' ? COL.red : COL.amber);
-                    const titleTxt = stripPreviewPrefix(trRhmi(lang, row.label));
+                    const rawTitleTxt = stripPreviewPrefix(trRhmi(lang, row.label));
+                    const titleTxt = row.grp === 'HUD'
+                        ? rawTitleTxt.replace(/\s*[\(（]HUD[\)）]\s*$/i, '')
+                        : rawTitleTxt;
                     c.textClipped(titleTxt, rx + 44, ry + 40, 26, COL.textPri, colW - 196, { font: 'label' });
                     const sevTxt = row.grp === 'HUD'
                         ? (row.sev === 'red' ? tr(lang, 'cid.sev.hudCrit', 'HUD · Critical') : tr(lang, 'cid.sev.hudWarn', 'HUD · Warning'))
@@ -2886,18 +2889,18 @@ class CidUi {
                     : tr(lang, 'cid.sys.forceHudAuto', 'Auto-detected from vehicle')));
         y1 = this._drawCheckRow(c, x, y1, colW, trRhmi(lang, 'Force Head-Up Display'), forceHudSub, s.forceHud === true, () => this._setSetting('forceHud', !(s.forceHud === true)), accent, clip);
 
-        y1 = this._drawSectionHeader(c, x, y1 + 12, colW, trRhmi(lang, 'About'), null, null, clip);
+        y1 = this._drawSectionHeader(c, x, y1 + 4, colW, trRhmi(lang, 'About'), null, null, clip);
         // Cluster+ Version (info row)
-        c.textClipped(trRhmi(lang, 'Cluster+ Version'), x + 14, y1 + 47, 27, COL.textSec, colW - 196, { font: 'label' });
-        c.textClipped('v' + this.appVersion, x + colW - 14, y1 + 47, 27, COL.textPri, 166, { font: 'bold', align: 'right' });
-        c.fillRect(x, y1 + 74, colW, 1, COL.hairline);
-        y1 += 76;
+        c.textClipped(trRhmi(lang, 'Cluster+ Version'), x + 14, y1 + 43, 27, COL.textSec, colW - 196, { font: 'label' });
+        c.textClipped('v' + this.appVersion, x + colW - 14, y1 + 43, 27, COL.textPri, 166, { font: 'bold', align: 'right' });
+        c.fillRect(x, y1 + 64, colW, 1, COL.hairline);
+        y1 += 66;
 
         // GitHub Repository (info row)
-        c.textClipped(trRhmi(lang, 'GitHub Repository'), x + 14, y1 + 47, 27, COL.textSec, colW - 368, { font: 'label' });
-        c.textClipped('github.com/chyiz/mgu-apps', x + colW - 14, y1 + 47, 24, COL.textSec, 356, { font: 'label', align: 'right' });
-        c.fillRect(x, y1 + 74, colW, 1, COL.hairline);
-        y1 += 76;
+        c.textClipped(trRhmi(lang, 'GitHub Repository'), x + 14, y1 + 43, 27, COL.textSec, colW - 368, { font: 'label' });
+        c.textClipped('github.com/chyiz/mgu-apps', x + colW - 14, y1 + 43, 24, COL.textSec, 356, { font: 'label', align: 'right' });
+        c.fillRect(x, y1 + 64, colW, 1, COL.hairline);
+        y1 += 66;
 
         // Open-Source Credits clickable row (opens popup screen!)
         y1 = this._drawPickerRow(
