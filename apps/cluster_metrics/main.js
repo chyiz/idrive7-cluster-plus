@@ -683,11 +683,33 @@ mgu.run({
         const runtime = ctx.background || createBackgroundRuntime(ctx);
         const { hub, renderer, computeModel, tick } = runtime;
 
+        const CID_EMBED_STATES = ['CID_EMBED', 'CID_EMBED_SUB', 'CID_EMBED_OVL'];
+        const CID_LAYER_STATES = ['CID_LAYER', 'CID_LAYER_SUB', 'CID_LAYER_OVL'];
+        const hostStateName = (mode, depth) => {
+            const arr = mode === 'embed' ? CID_EMBED_STATES : (mode === 'layer' ? CID_LAYER_STATES : null);
+            return arr && depth >= 1 && depth <= arr.length ? arr[depth - 1] : null;
+        };
+        const hostInfoOf = (name) => {
+            const ei = CID_EMBED_STATES.indexOf(name);
+            if (ei >= 0) return { mode: 'embed', depth: ei + 1 };
+            const li = CID_LAYER_STATES.indexOf(name);
+            if (li >= 0) return { mode: 'layer', depth: li + 1 };
+            return null;
+        };
+
         let mainVisible = true;
         let cidMainShown = typeof ui.isVisible === 'function' ? Boolean(ui.isVisible('MAIN')) : false;
-        let cidEmbedVisible = typeof ui.isVisible === 'function' ? Boolean(ui.isVisible('CID_EMBED')) : false;
-        let cidLayerVisible = typeof ui.isVisible === 'function' ? Boolean(ui.isVisible('CID_LAYER')) : false;
+        const cidEmbedVis = CID_EMBED_STATES.map((n) => (typeof ui.isVisible === 'function' ? Boolean(ui.isVisible(n)) : false));
+        const cidLayerVis = CID_LAYER_STATES.map((n) => (typeof ui.isVisible === 'function' ? Boolean(ui.isVisible(n)) : false));
+        const anyHostVis = (mode) => {
+            const arr = mode === 'embed' ? cidEmbedVis : (mode === 'layer' ? cidLayerVis : null);
+            return Boolean(arr && (arr[0] || arr[1] || arr[2]));
+        };
         let cidMode = null; // null | 'embed' | 'layer'
+        let cidDepthOpeningTo = 0;
+        let cidDepthOpenTimer = null;
+        let cidHideSettleTimer = null;
+        const cidProgrammaticClose = Object.create(null);
         let clusterVisible = false;
         let widgetOrderVisible = false;
         let widgetOrderSelected = -1;
@@ -1761,6 +1783,35 @@ mgu.run({
                     tick(Date.now(), true);
                 },
                 hasEmbedHost: Boolean(ui.comp && ui.comp('CID_EMBED')),
+                onNavDepthChange: (nextDepth, prevDepth) => {
+                    if (!cidMode) return;
+                    if (!anyHostVis(cidMode)) return;
+                    if (nextDepth > prevDepth) {
+                        cidDepthOpeningTo = nextDepth;
+                        if (cidDepthOpenTimer) clearTimeout(cidDepthOpenTimer);
+                        cidDepthOpenTimer = setTimeout(() => {
+                            cidDepthOpenTimer = null;
+                            cidDepthOpeningTo = 0;
+                        }, 600);
+                        if (cidDepthOpenTimer.unref) cidDepthOpenTimer.unref();
+                        for (let d = prevDepth + 1; d <= nextDepth; d++) {
+                            const sn = hostStateName(cidMode, d);
+                            if (sn && ui.comp && ui.comp(sn)) {
+                                delete cidProgrammaticClose[sn];
+                                ui.open(sn);
+                            }
+                        }
+                    } else if (nextDepth < prevDepth) {
+                        if (cidDepthOpeningTo > nextDepth) cidDepthOpeningTo = 0;
+                        for (let d = prevDepth; d > nextDepth; d--) {
+                            const sn = hostStateName(cidMode, d);
+                            if (sn && ui.comp && ui.comp(sn)) {
+                                cidProgrammaticClose[sn] = Date.now();
+                                ui.close(sn);
+                            }
+                        }
+                    }
+                },
                 onModeChange: (mode) => {
                     cidMode = mode;
                     const targetState = mode === 'embed' ? 'CID_EMBED'
@@ -1772,7 +1823,7 @@ mgu.run({
                         hudVisible || alertsVisible || alertPreviewsVisible || systemVisible || creditsVisible || diagVisible;
                     if (mode && cidMainShown && !anySub && targetState !== 'MAIN') {
                         ui.open(targetState);
-                    } else if (!mode && (cidEmbedVisible || cidLayerVisible)) {
+                    } else if (!mode && (anyHostVis('embed') || anyHostVis('layer'))) {
                         ui.open('MAIN');
                     }
                     syncCidHostVisibility();
@@ -1789,21 +1840,45 @@ mgu.run({
             },
         });
 
-        function syncCidHostVisibility() {
+        function syncCidHostVisibility(allowSettle) {
             if (!cidUi) return;
             const anySub = clusterVisible || widgetOrderVisible || backdropCalVisible ||
                 hudVisible || alertsVisible || alertPreviewsVisible || systemVisible || creditsVisible || diagVisible;
+            let hostOn = false;
             if (cidMode === 'embed') {
-                // Embed mode lives natively inside LT_State_A4A_WelcomeApp (BMW draws popups over it automatically)
-                cidUi.setHostVisible(Boolean(cidEmbedVisible && !anySub));
+                // Embed mode lives natively inside LT_State_A4A_WelcomeApp across depths 1..3
+                hostOn = Boolean(anyHostVis('embed') && !anySub);
             } else if (cidMode === 'layer') {
                 const stateFocused = (name) => (typeof ui.hasFocus === 'function' ? Boolean(ui.hasFocus(name)) : true);
-                const hostOn = Boolean(
-                    ((cidLayerVisible && stateFocused('CID_LAYER')) || (cidMainShown && stateFocused('MAIN'))) &&
-                    !anySub
-                );
-                cidUi.setHostVisible(hostOn);
+                let anyLayerFocused = false;
+                for (let i = 0; i < CID_LAYER_STATES.length; i++) {
+                    if (cidLayerVis[i] && stateFocused(CID_LAYER_STATES[i])) {
+                        anyLayerFocused = true;
+                        break;
+                    }
+                }
+                hostOn = Boolean((anyLayerFocused || (cidMainShown && stateFocused('MAIN'))) && !anySub);
+            }
+            if (hostOn) {
+                if (cidHideSettleTimer) {
+                    clearTimeout(cidHideSettleTimer);
+                    cidHideSettleTimer = null;
+                }
+                cidUi.setHostVisible(true);
+            } else if (allowSettle && !anySub && cidUi.hostVisible && (cidDepthOpeningTo > 0 || cidUi.navDepth() > 1)) {
+                // Bridge brief RHMI transition gap between sibling host depths (e.g. CID_EMBED_SUB -> CID_EMBED)
+                if (!cidHideSettleTimer) {
+                    cidHideSettleTimer = setTimeout(() => {
+                        cidHideSettleTimer = null;
+                        syncCidHostVisibility(false);
+                    }, 120);
+                    if (cidHideSettleTimer.unref) cidHideSettleTimer.unref();
+                }
             } else {
+                if (cidHideSettleTimer) {
+                    clearTimeout(cidHideSettleTimer);
+                    cidHideSettleTimer = null;
+                }
                 cidUi.setHostVisible(false);
             }
         }
@@ -2054,25 +2129,74 @@ mgu.run({
         ui.onClick('BTN_PROBE_BRAKE', triggerProbeNow);
 
         if (typeof ui.onFocus === 'function') {
-            ui.onFocus((name) => {
-                if (name === 'CID_EMBED' || name === 'CID_LAYER' || name === 'MAIN') {
-                    syncCidHostVisibility();
+            ui.onFocus((name, focused) => {
+                const h = hostInfoOf(name);
+                if (h && h.mode === cidMode) {
+                    // Defer by one microtask so an applicationStackChanged loop that refreshes focus on
+                    // all open states [CID_EMBED, CID_EMBED_SUB] finishes updating visArr before we check!
+                    if (focused && cidUi) {
+                        const modeSnap = h.mode;
+                        const depthSnap = h.depth;
+                        Promise.resolve().then(() => {
+                            if (modeSnap !== cidMode || !cidUi) return;
+                            const visArr = modeSnap === 'embed' ? cidEmbedVis : cidLayerVis;
+                            let hasDeeperVis = false;
+                            for (let d = depthSnap + 1; d <= visArr.length; d++) {
+                                if (visArr[d - 1]) { hasDeeperVis = true; break; }
+                            }
+                            if (!hasDeeperVis && depthSnap < cidUi.navDepth() && cidDepthOpeningTo <= depthSnap) {
+                                cidUi.handleHostBackToDepth(depthSnap);
+                            }
+                            syncCidHostVisibility(true);
+                        });
+                    } else {
+                        syncCidHostVisibility(true);
+                    }
+                } else if (name === 'MAIN') {
+                    syncCidHostVisibility(false);
                 }
             });
         }
 
         ui.onVisible((name, shown) => {
-            if (name === 'CID_EMBED') {
-                cidEmbedVisible = Boolean(shown);
+            const h = hostInfoOf(name);
+            if (h) {
+                const visArr = h.mode === 'embed' ? cidEmbedVis : cidLayerVis;
+                const wasAny = anyHostVis(h.mode);
+                visArr[h.depth - 1] = Boolean(shown);
                 if (shown) {
+                    delete cidProgrammaticClose[name];
+                    if (h.depth >= cidDepthOpeningTo) {
+                        cidDepthOpeningTo = 0;
+                        if (cidDepthOpenTimer) { clearTimeout(cidDepthOpenTimer); cidDepthOpenTimer = null; }
+                    }
+                    if (cidUi && h.mode === cidMode) {
+                        if (h.depth === 1 && !wasAny && cidUi.navDepth() > 1) {
+                            // Fresh app entry (or popped back to Depth 1 after Depth 2 hid first): show Home Hub
+                            cidUi.handleHostBackToDepth(1);
+                        } else if (h.depth < cidUi.navDepth() && cidDepthOpeningTo === 0) {
+                            cidUi.handleHostBackToDepth(h.depth);
+                        }
+                    }
                     tick(Date.now(), true);
+                } else {
+                    const wasProgrammatic = Boolean(cidProgrammaticClose[name]);
+                    delete cidProgrammaticClose[name];
+                    if (!wasProgrammatic && cidUi && h.mode === cidMode && h.depth > 1 && h.depth === cidUi.navDepth()) {
+                        // BMW popped this depth via the stock left-edge `<` button while parent host stayed visible below
+                        let below = 0;
+                        for (let d = h.depth - 1; d >= 1; d--) {
+                            if (visArr[d - 1]) { below = d; break; }
+                        }
+                        if (below > 0) {
+                            cidUi.handleHostBackToDepth(below);
+                        }
+                    }
                 }
-            } else if (name === 'CID_LAYER') {
-                cidLayerVisible = Boolean(shown);
-                if (shown) {
-                    tick(Date.now(), true);
-                }
-            } else if (name === 'MAIN') {
+                syncCidHostVisibility(!shown && h.depth > 1);
+                return;
+            }
+            if (name === 'MAIN') {
                 mainVisible = shown;
                 cidMainShown = Boolean(shown);
                 if (shown) {
@@ -2156,6 +2280,8 @@ mgu.run({
         tick(Date.now(), true);
 
         const stopAll = () => {
+            if (cidDepthOpenTimer) { clearTimeout(cidDepthOpenTimer); cidDepthOpenTimer = null; }
+            if (cidHideSettleTimer) { clearTimeout(cidHideSettleTimer); cidHideSettleTimer = null; }
             if (cidUi) cidUi.stop();
             runtime.cleanup();
         };

@@ -10734,6 +10734,72 @@ function inBox(x, y, box) {
         assert.strictEqual(cid._focusableHits().length, 8, 'Forced-HUD Home Hub must restore all 8 focus targets');
     });
 
+    await test('Stock BMW left-edge return button steps back from CID detail/overlay to Home Hub instead of exiting app', () => {
+        const uiDesc = JSON.parse(fs.readFileSync(path.join(ROOT, 'dist', 'cluster_metrics', 'source', 'rhmiData', 'uiDescriptions', 'ID7', 'uiDescription.json'), 'utf8'));
+        const byName = {};
+        Object.keys(uiDesc.containers).forEach((id) => {
+            byName[uiDesc.containers[id].name] = { id: Number(id), c: uiDesc.containers[id] };
+        });
+
+        // 1. Multi-depth host states exist with exact BMW RHMI parent chain:
+        //    CID_EMBED <- CID_EMBED_SUB <- CID_EMBED_OVL, and CID_LAYER <- CID_LAYER_SUB <- CID_LAYER_OVL
+        ['CID_EMBED', 'CID_EMBED_SUB', 'CID_EMBED_OVL', 'CID_LAYER', 'CID_LAYER_SUB', 'CID_LAYER_OVL'].forEach((n) => {
+            assert(byName[n], 'Built uiDescription must include host state ' + n);
+        });
+        assert.strictEqual(byName.CID_EMBED_SUB.c.properties.ParentState.value, byName.CID_EMBED.id, 'CID_EMBED_SUB parent must be CID_EMBED');
+        assert.strictEqual(byName.CID_EMBED_OVL.c.properties.ParentState.value, byName.CID_EMBED_SUB.id, 'CID_EMBED_OVL parent must be CID_EMBED_SUB');
+        assert.strictEqual(byName.CID_LAYER_SUB.c.properties.ParentState.value, byName.CID_LAYER.id, 'CID_LAYER_SUB parent must be CID_LAYER');
+        assert.strictEqual(byName.CID_LAYER_OVL.c.properties.ParentState.value, byName.CID_LAYER_SUB.id, 'CID_LAYER_OVL parent must be CID_LAYER_SUB');
+
+        // 2. CidUi tracks navDepth 1 -> 2 -> 3 and notifies host; stock BMW `<` back pops 3 -> 2 -> 1 cleanly without double-closing!
+        const { CidUi } = require(path.join(APP_DIR, 'cid_ui'));
+        const appSpec = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'app.json'), 'utf8'));
+        const vals = {};
+        appSpec.settings.forEach((x) => { vals[x.key] = x.default; });
+        const settings = { values: vals, get: (k) => vals[k], set: (k, v) => { vals[k] = v; }, item: (k) => appSpec.settings.find((x) => x.key === k) };
+        const depthTransitions = [];
+        const cid = new CidUi({
+            settings, spec: appSpec, getLang: () => 'en',
+            getModel: () => ({ telemetry: { driveMode: 'comfort' }, units: unitsMod.US_PRESET, profile: { vehicleType: 'phev', hasHud: true, alerts: [] } }),
+            actions: { onNavDepthChange: (next, prev) => depthTransitions.push([prev, next]) },
+        });
+
+        assert.strictEqual(cid.navDepth(), 1);
+        cid.openView('cluster');
+        assert.strictEqual(cid.navDepth(), 2);
+        assert.deepStrictEqual(depthTransitions, [[1, 2]], 'Opening detail view must push RHMI depth 1 -> 2');
+
+        // Switching sibling detail views keeps depth at 2 (no extra stack push!)
+        cid.openView('hud');
+        assert.strictEqual(cid.navDepth(), 2);
+        assert.strictEqual(depthTransitions.length, 1, 'Switching detail rail tabs must stay at depth 2');
+
+        // Opening a right-side picker drawer pushes depth 2 -> 3
+        cid.openPicker('hudNavAlerts', 'Road & hazard alerts');
+        assert.strictEqual(cid.navDepth(), 3);
+        assert.deepStrictEqual(depthTransitions[1], [2, 3], 'Opening drawer must push RHMI depth 2 -> 3');
+
+        // Stock BMW `<` back from depth 3 pops back to depth 2 (closes drawer, stays on HUD detail, does NOT emit onNavDepthChange!)
+        const beforeBack = depthTransitions.length;
+        cid.handleHostBackToDepth(2);
+        assert.strictEqual(cid.picker, null, 'Stock back from depth 3 must close active drawer');
+        assert.strictEqual(cid.view, 'hud', 'Stock back from depth 3 must stay on detail page');
+        assert.strictEqual(cid.navDepth(), 2);
+        assert.strictEqual(depthTransitions.length, beforeBack, 'Host-driven back must NOT double-close via onNavDepthChange');
+
+        // Stock BMW `<` back from depth 2 pops back to depth 1 (returns to Home Hub instead of exiting app!)
+        cid.handleHostBackToDepth(1);
+        assert.strictEqual(cid.view, null, 'Stock back from depth 2 must return to Home Hub');
+        assert.strictEqual(cid.navDepth(), 1);
+        assert.strictEqual(depthTransitions.length, beforeBack, 'Host-driven back to Home Hub must NOT double-close');
+
+        // In-app navigation back (goHome) DOES emit depth 2 -> 1 so main.js closes CID_EMBED_SUB cleanly
+        cid.openView('system');
+        assert.deepStrictEqual(depthTransitions[depthTransitions.length - 1], [1, 2]);
+        cid.goHome();
+        assert.deepStrictEqual(depthTransitions[depthTransitions.length - 1], [2, 1], 'In-app Home button must close depth 2 -> 1');
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {

@@ -256,6 +256,7 @@ class CidUi {
         this._lastLang = null;
         this._lastVehicleType = null;
         this._lastHudAvailable = true;
+        this._lastHostDepth = 1;
 
         // Async optimistic setting commits + trailing slider debounce so CID GPU UI responds
         // immediately instead of blocking behind disk persistence, RHMI sync, and Cluster/HUD repaints.
@@ -665,6 +666,77 @@ class CidUi {
 
     // ==================== NAVIGATION & SETTING MUTATORS ====================
 
+    navDepth() {
+        if (this.view === null) return 1;
+        if (this.picker || this.creditsOpen || this.confirmModal || this.diagModal) return 3;
+        return 2;
+    }
+
+    _syncHostDepth(suppressAction) {
+        const next = this.navDepth();
+        if (next === this._lastHostDepth) return;
+        const prev = this._lastHostDepth;
+        this._lastHostDepth = next;
+        if (!suppressAction && this.actions && typeof this.actions.onNavDepthChange === 'function') {
+            try { this.actions.onNavDepthChange(next, prev); } catch (e) { /* ignore */ }
+        }
+    }
+
+    /**
+     * Called when BMW's native RHMI stack pops back to targetDepth (e.g., pressing the stock
+     * left-edge `<` back button or HMI Back on a detail page or drawer/modal).
+     * Never emits onNavDepthChange because BMW has already popped the deeper RHMI state.
+     */
+    handleHostBackToDepth(targetDepth) {
+        const d = Number(targetDepth) || 1;
+        // Cancel any layer-mode outside-touch hide grace so the parent page shows immediately
+        if (this._closedReshowTimer) {
+            clearTimeout(this._closedReshowTimer);
+            this._closedReshowTimer = null;
+        }
+        this.closedByOutsideTouch = false;
+
+        if (d <= 1) {
+            const prevDiag = this.view === 'diag';
+            if (this.clusterSub === 'cal') {
+                this.clusterSub = 'style';
+                if (this.actions.setCalActive) this.actions.setCalActive(false);
+            }
+            this._exitSliderEdit();
+            const changed = this.view !== null || Boolean(this.picker || this.creditsOpen || this.confirmModal || this.diagModal);
+            this.view = null;
+            this.picker = null;
+            this.creditsOpen = false;
+            this.confirmModal = null;
+            this.diagModal = null;
+            this.detailScroll = 0;
+            this.drawerScroll = 0;
+            this.focusIdx = -1;
+            this._lastHostDepth = 1;
+            if (prevDiag && this.actions.onDiagVisible) {
+                this.actions.onDiagVisible(false);
+            }
+            if (changed) this.requestRedraw();
+            this._syncVisibility();
+            return changed;
+        }
+        if (d === 2) {
+            this._exitSliderEdit();
+            const hadOverlay = Boolean(this.picker || this.creditsOpen || this.confirmModal || this.diagModal);
+            this.picker = null;
+            this.creditsOpen = false;
+            this.confirmModal = null;
+            this.diagModal = null;
+            this.drawerScroll = 0;
+            this.focusIdx = -1;
+            this._lastHostDepth = this.navDepth();
+            if (hadOverlay) this.requestRedraw();
+            this._syncVisibility();
+            return hadOverlay;
+        }
+        return false;
+    }
+
     openView(v) {
         const prevDiag = this.view === 'diag';
         if (this.clusterSub === 'cal' && v !== 'cluster') {
@@ -683,6 +755,7 @@ class CidUi {
         if (prevDiag !== nowDiag && this.actions.onDiagVisible) {
             this.actions.onDiagVisible(nowDiag);
         }
+        this._syncHostDepth(false);
         this.requestRedraw();
     }
 
@@ -723,6 +796,7 @@ class CidUi {
         this._exitSliderEdit();
         this.drawerScroll = 0;
         this.focusIdx = -1;
+        this._syncHostDepth(false);
         this.requestRedraw();
     }
 
@@ -759,6 +833,7 @@ class CidUi {
             },
         };
         this.focusIdx = -1;
+        this._syncHostDepth(false);
         this.requestRedraw();
     }
 
@@ -773,6 +848,7 @@ class CidUi {
             detail: String(detail == null ? '--' : detail),
         };
         this.focusIdx = -1;
+        this._syncHostDepth(false);
         this.requestRedraw();
     }
 
@@ -802,12 +878,14 @@ class CidUi {
         if (this.diagModal) {
             this.diagModal = null;
             this.focusIdx = -1;
+            this._syncHostDepth(false);
             this.requestRedraw();
             return true;
         }
         if (this.confirmModal) {
             this.confirmModal = null;
             this.focusIdx = -1;
+            this._syncHostDepth(false);
             this.requestRedraw();
             return true;
         }
@@ -815,6 +893,7 @@ class CidUi {
             this.picker = null;
             this.drawerScroll = 0;
             this.focusIdx = -1;
+            this._syncHostDepth(false);
             this.requestRedraw();
             return true;
         }
@@ -822,6 +901,7 @@ class CidUi {
             this.creditsOpen = false;
             this.drawerScroll = 0;
             this.focusIdx = -1;
+            this._syncHostDepth(false);
             this.requestRedraw();
             return true;
         }
@@ -836,6 +916,7 @@ class CidUi {
         this._exitSliderEdit();
         this.drawerScroll = 0;
         this.focusIdx = -1;
+        this._syncHostDepth(false);
         this.requestRedraw();
     }
 
@@ -1613,6 +1694,7 @@ class CidUi {
         this._lastHudAvailable = hudAvailable;
         if (!hudAvailable && this.view === 'hud') {
             this.view = null;
+            this._syncHostDepth(false);
         }
         if (this.editingSlider && !isSettingVisibleForVehicle(this.editingSlider.key, vtNow, vehOptsNow)) {
             this.editingSlider = null;
