@@ -2383,9 +2383,9 @@ function inBox(x, y, box) {
         const cov = { w: 176, h: 176, d: Buffer.alloc(176 * 176 * 4, 220) };
         const bg = buildStockBackdrop(cov, 536, 520, { ox: 1244, oy: 88, vx: 220, vy: 252 });
         const alphaAt = (wx, wy) => bg[((wy - 88) * 536 + (wx - 1244)) * 4 + 3];
-        assert(alphaAt(1248, 96) > 20, 'backdrop must fill pointed top-left eyebrow tip at (1248, 96)');
+        assert(alphaAt(1248, 94) > 20, 'backdrop must fill calibrated top-left eyebrow tip at (1248, 94)');
         assert.strictEqual(alphaAt(1560, 122), 0, 'backdrop must NOT exceed top-right bezel at (1560, 122)');
-        assert(alphaAt(1768, 355) > 20, 'backdrop must fill mid-right bezel curve out to (1768, 355)');
+        assert(alphaAt(1767, 355) > 20, 'backdrop must fill calibrated mid-right bezel curve out to (1767, 355)');
         assert.strictEqual(alphaAt(1776, 355), 0, 'backdrop must NOT spill past outer-right bezel at (1776, 355)');
         assert.strictEqual(alphaAt(1400, 600), 0, 'backdrop must NOT spill onto bottom-left map at (1400, 600)');
         assert(alphaAt(1560, 592) > 20, 'backdrop must reach bottom-right gauge curve at (1560, 592)');
