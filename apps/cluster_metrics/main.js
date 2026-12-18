@@ -17,7 +17,7 @@ const { installStockBmwFonts, warmupCjkAsync, getFontStatus } = require('./bmw_f
 const { SignalHub } = require('./signals');
 const { EfficiencyTracker } = require('./efficiency');
 const { VehicleProfile } = require('./vehicle_profile');
-const { OverlayRenderer } = require('./overlay_renderer');
+const { OverlayRenderer, resolveTempGaugeMode, resolveHudLine3Mode } = require('./overlay_renderer');
 const {
     getWingGeometry,
     setWingGeometry,
@@ -682,6 +682,7 @@ mgu.run({
                 'SET_GEARDISPLAY',
                 'SET_CABINTEMPDISPLAY',
                 'SET_HVSOCGAUGE',
+                'SET_TEMPGAUGEOVERLAY',
                 'SET_BRAKEINDICATOR',
                 'SET_ICECHARGEBAR',
                 'HDR_CL_CORNERS',
@@ -991,7 +992,12 @@ mgu.run({
 
             const clusExtras = [];
             if (settings.get('cabinTempDisplay') !== false) clusExtras.push(tr(lang, 'ui.main.cabin', 'Cabin'));
-            if (settings.get('hvSocGauge') !== false && model.profile.vehicleType === 'phev') clusExtras.push(tr(lang, 'ui.main.hvPct', 'HV%'));
+            if (settings.get('hvSocGauge') !== false && (model.profile.vehicleType === 'phev' || model.profile.vehicleType === 'bev')) {
+                clusExtras.push(tr(lang, 'ui.main.hvPct', 'HV%'));
+            }
+            if (resolveTempGaugeMode(settings.get('tempGaugeOverlay'), model.profile) !== 'off') {
+                clusExtras.push(tr(lang, 'ui.main.tempGauge', 'Temp'));
+            }
             const clusLine = modes.clusterMode === 'off'
                 ? trRhmi(lang, 'Off (stock BMW cluster)')
                 : (modes.clusterMode === 'map_only'
@@ -1026,11 +1032,12 @@ mgu.run({
                 off: trRhmi(lang, 'Off'),
             };
             const hwMode = settings.get('hudHeadway') || 'full';
+            const resolvedHudL3 = resolveHudLine3Mode(settings.get('hudLine3'), model.profile);
             const hudLine = !modes.wantHud
                 ? trRhmi(lang, 'Off (stock BMW HUD)')
                 : (tr(lang, 'ui.main.nav', 'Nav: {0}', navShort[settings.get('hudNavMode') || 'own_nav_minimap'] || trRhmi(lang, 'On')) +
                     '  |  ' + tr(lang, 'ui.main.headway', 'Headway: {0}', hwShort[hwMode] || trRhmi(lang, 'On')) +
-                    '  |  ' + [settings.get('hudLine1') || 'efficiency_gear', settings.get('hudLine2') || 'power', settings.get('hudLine3') || 'brake']
+                    '  |  ' + [settings.get('hudLine1') || 'efficiency_gear', settings.get('hudLine2') || 'power', resolvedHudL3]
                         .filter((v) => v && v !== 'off').map((v) => lineShort[v] || v).join(' · '));
             setTwoRow('TAB_HUD', trRhmi(lang, 'Head-Up Display'), hudLine);
 

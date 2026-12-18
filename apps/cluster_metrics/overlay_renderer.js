@@ -124,8 +124,8 @@ const GEAR_D_BASE = { x: 1461, y: 650, w: 26, h: 56 };
 // Compact stacked OEM 'CABIN' micro-header + HVAC-colored interior temp.
 // Adaptive 3-pocket X placement via resolveCabinTempX():
 //   - US (°F) PHEV: x=1488..1539 (between gear_d 1461..1487 and shorter stock +57°F at 1540+)
-//   - ICE (non-PHEV/BEV): x=1712..1763 (open black pocket right of stock ambient & left of 12V 1816+)
-//   - Metric (°C) PHEV / BEV / M-cluster safe PHEV: x=1170..1221 (left of COMFORT/HYBRID 1230+, clear of +15.0°C & EV range)
+//   - ICE & BEV (no right-side EV range): x=1712..1763 (open black pocket right of stock ambient & left of corner_right 1816+)
+//   - Metric (°C) PHEV / M-cluster safe PHEV or BEV: x=1170..1221 (left of COMFORT/HYBRID 1230+)
 const CABIN_TEMP_BASE = { x: 1488, y: 654, w: 51, h: 50 };
 const CABIN_TEMP_X_METRIC_PHEV = 1170;
 const CABIN_TEMP_X_ICE = 1712;
@@ -140,15 +140,21 @@ function resolveCabinTempX(opts) {
     const stockTempUnit = (o.carTempUnit === 'C' || o.carTempUnit === 'F') ? o.carTempUnit : o.tempUnit;
     const isMetric = stockTempUnit === 'C';
     if (!isPhev && !isBev) return CABIN_TEMP_X_ICE;
-    if (isBev || isMetric || o.mClusterSafe) return CABIN_TEMP_X_METRIC_PHEV;
+    if (isBev) return o.mClusterSafe ? CABIN_TEMP_X_METRIC_PHEV : CABIN_TEMP_X_ICE;
+    if (isMetric || o.mClusterSafe) return CABIN_TEMP_X_METRIC_PHEV;
     return CABIN_TEMP_BASE.x;
 }
 const BRAKE_RAIL_BASE = { x: 1280, y: 609, w: 296, h: 31 };
+// Compact ICE-safe brake rail X/Y strictly left of '1/min x1000' (x >= 1410) while preserving 296x31 backing buffer
+const BRAKE_RAIL_ICE_BASE = { x: 1226, y: 607, w: 296, h: 31, activeW: 174 };
 const CORNER_LEFT_BASE = { x: 8, y: 643, w: 116, h: 66 };
-// Bottom-right corner readout below battery icon (12V SoC % by default now that PHEV HV SoC overlays the HV battery gauge)
+// Bottom-right corner readout below sub-gauge icon (12V SoC % on PHEV/ICE, HV Pack V on BEV, or selectable vital)
 const CORNER_RIGHT_BASE = { x: 1816, y: 646, w: 98, h: 66 };
-// PHEV-only HV Battery SoC % overlay centered inside the upper dark pocket of the bottom-right HV battery sub-gauge (well above the 50 mark)
+// HV Battery SoC % overlay inside HV battery sub-gauge: right sub-gauge on PHEV, mirrored left sub-gauge on BEV
 const HV_SOC_GAUGE_BASE = { x: 1796, y: 452, w: 92, h: 56 };
+const HV_SOC_GAUGE_BEV_BASE = { x: 48, y: 452, w: 92, h: 56 };
+// Digital Temperature overlay inside the bottom-right temperature sub-gauge (ICE Coolant/Oil & BEV eDrive/HV Temp)
+const TEMP_GAUGE_BASE = { x: 1788, y: 456, w: 104, h: 60 };
 // Right-Wing Gauge & Widget pocket (1244..1780, 88..608): full-wing calibrated gauge-face artwork backdrop
 // (including pointed top-left eyebrow handle & full outer-right bezel curve down to y=601) with cover top-left at world (1376, 164)
 const RIGHT_WIDGET_BASE = { x: 1244, y: 88, w: 536, h: 520 };
@@ -168,7 +174,7 @@ const MAP_LEFT_RECT = { x: 186, y: 380, w: 182, h: 68 };
 const MAP_RIGHT_RECT = { x: 680, y: 374, w: 228, h: 74 };
 
 const CLUSTER_LAYER_NAMES = ['below_speed', 'gear_d', 'brake_rail', 'corner_left', 'corner_right'];
-const PANEL_ALL_LAYERS = ['below_speed', 'gear_d', 'cabin_temp', 'brake_rail', 'corner_left', 'corner_right', 'hv_soc_gauge', 'right_widget', 'right_dots'];
+const PANEL_ALL_LAYERS = ['below_speed', 'gear_d', 'cabin_temp', 'brake_rail', 'corner_left', 'corner_right', 'hv_soc_gauge', 'temp_gauge', 'right_widget', 'right_dots'];
 const MAP_LAYER_NAMES = ['map_speed', 'map_left', 'map_right'];
 
 const COL = {
@@ -798,14 +804,68 @@ function drawTopDownCarTpms(cv, opts) {
     return { anyLive, carBottomY: topCarY + carH };
 }
 
+function resolveTempGaugeMode(settingVal, profile) {
+    const raw = settingVal || 'auto';
+    if (raw === 'off') return 'off';
+    const vt = (profile && profile.vehicleType) || 'phev';
+    if (vt === 'phev') return 'off';
+    if (raw === 'auto') return vt === 'bev' ? 'batt' : 'coolant';
+    if (vt === 'bev') return raw === 'batt' ? 'batt' : 'off';
+    return (raw === 'oil' || raw === 'coolant') ? raw : 'off';
+}
+
+function resolveCornerLeftMode(settingVal, profile, t, tempGaugeMode) {
+    const mode = settingVal || 'auto';
+    if (mode === 'off') return 'off';
+    if (mode !== 'auto') return mode;
+    const vt = (profile && profile.vehicleType) || 'phev';
+    if (vt === 'bev') {
+        if (t && typeof t.soc12 === 'number' && isFinite(t.soc12)) return 'soc12';
+        if (t && typeof t.v12 === 'number' && isFinite(t.v12)) return 'v12';
+        return 'soc12';
+    }
+    if (vt === 'ice') {
+        if (tempGaugeMode === 'coolant') {
+            const isManual = Boolean(profile && profile.manualGearbox);
+            if (!isManual && t && typeof t.gearboxOilC === 'number' && isFinite(t.gearboxOilC)) {
+                return 'oil_gbx';
+            }
+            return 'oil';
+        }
+        return 'oil_cool';
+    }
+    return 'oil_cool';
+}
+
+function resolveBrakeIndicatorMode(settingVal, profile) {
+    const raw = settingVal || 'auto';
+    if (raw === 'off') return 'off';
+    if (raw === 'bar_num' || raw === 'bar_only') return raw;
+    const vt = (profile && profile.vehicleType) || 'phev';
+    return vt === 'ice' ? 'off' : 'bar_num';
+}
+
+function resolveHudLine3Mode(settingVal, profile) {
+    const raw = settingVal || 'auto';
+    if (raw !== 'auto') return raw;
+    const vt = (profile && profile.vehicleType) || 'phev';
+    return vt === 'ice' ? 'off' : 'brake';
+}
+
 function resolveCornerRightMode(settingVal, profile, t, hvSocGaugeOn) {
     const mode = settingVal || 'auto';
     if (mode === 'off') return 'off';
     if (mode !== 'auto') return mode;
-    const isPhev = Boolean((profile && profile.vehicleType === 'phev') ||
+    const vt = (profile && profile.vehicleType) || 'phev';
+    if (vt === 'bev') {
+        // BEV shows 12V % on bottom-left and BAT temp in right gauge -> default bottom-right to live HV Pack Voltage (auto-hides if unavailable)
+        if (t && typeof t.hvVolts === 'number' && isFinite(t.hvVolts)) return 'hv_volts';
+        return 'off';
+    }
+    const isPhev = Boolean(vt === 'phev' ||
         typeof (t && t.soc) === 'number' ||
         typeof (t && t.battTempC) === 'number');
-    // Now that PHEV HV Battery % overlays the HV battery gauge by default, bottom-right auto-selects 12V % (or 12V V)
+    // Bottom-right auto-selects 12V % (or 12V V) on PHEV & ICE
     if (t && typeof t.soc12 === 'number' && isFinite(t.soc12)) return 'soc12';
     if (t && typeof t.v12 === 'number' && isFinite(t.v12)) return 'v12';
     if (isPhev) {
@@ -830,6 +890,22 @@ function formatCornerRightMetric(t, units, mode, lang, tempThresh) {
             col = pct12 < 40 ? COL.red : (pct12 < 55 ? COL.amber : COL.white);
         } else {
             valText = '--%';
+        }
+    } else if (mode === 'hv_volts') {
+        tag = tr(lang, 'ov.tag.hv', 'HV');
+        if (typeof t.hvVolts === 'number' && isFinite(t.hvVolts)) {
+            valText = Math.round(t.hvVolts) + 'V';
+            col = t.hvVolts < 315 ? COL.amber : COL.white;
+        } else {
+            valText = '--V';
+        }
+    } else if (mode === 'oil') {
+        tag = tr(lang, 'ov.tag.oil', 'OIL');
+        valText = formatTemp(t.oilTempC, units).text;
+        if (typeof t.oilTempC === 'number' && isFinite(t.oilTempC)) {
+            col = t.oilTempC < thresh.coldOilC ? COL.icyBlue
+                : (t.oilTempC >= thresh.oilWarnC + 14 ? COL.red
+                    : (t.oilTempC >= thresh.oilWarnC ? COL.amber : COL.white));
         }
     } else if (mode === 'soc') {
         tag = tr(lang, 'ov.soc', 'SOC');
@@ -1353,8 +1429,9 @@ class OverlayRenderer {
         const belowSpeedLine2 = s.belowSpeedLine2 === false ? 'off' : (s.belowSpeedLine2 || 'power');
         const showBsLine1 = belowSpeedLine1 !== 'off';
         const showBsLine2 = belowSpeedLine2 !== 'off';
-        const brakeMode = s.brakeIndicator || 'bar_num';
-        const cornerLeftMode = s.cornerLeftDisplay || 'oil_cool';
+        const brakeMode = resolveBrakeIndicatorMode(s.brakeIndicator, profile);
+        const tempGaugeMode = resolveTempGaugeMode(s.tempGaugeOverlay, profile);
+        const cornerLeftMode = resolveCornerLeftMode(s.cornerLeftDisplay, profile, t, tempGaugeMode);
         const tempThresh = resolveTempThresholds(s);
         const hvSocGaugeEnabled = s.hvSocGauge !== false;
         const cabinTempEnabled = s.cabinTempDisplay !== false;
@@ -1363,7 +1440,7 @@ class OverlayRenderer {
         const hudHeadwayMode = s.hudHeadway || 'full';
         const hudLine1 = s.hudLine1 || 'efficiency_gear';
         const hudLine2 = s.hudLine2 || 'power';
-        const hudLine3 = s.hudLine3 || 'brake';
+        const hudLine3 = resolveHudLine3Mode(s.hudLine3, profile);
 
         const chg = t.charging || null;
         const isCharging = Boolean(chg && chg.active);
@@ -1551,6 +1628,11 @@ class OverlayRenderer {
                     const bFmt = formatPress(t.boostBar, true, units);
                     subText = rpmStr + ' RPM  ' + bFmt.value + ' ' + String(bFmt.unit || 'psi').toUpperCase();
                     subCol = COL.white;
+                } else if (typeof t.torqueNm === 'number' && isFinite(t.torqueNm)) {
+                    const isUsTq = units && units.system === 'us';
+                    const tqStr = isUsTq ? (Math.round(t.torqueNm * 0.737562) + ' LB-FT') : (Math.round(t.torqueNm) + ' NM');
+                    subText = rpmStr + ' RPM  ' + tqStr;
+                    subCol = COL.white;
                 } else {
                     subText = rpmStr + ' RPM';
                     subCol = COL.white;
@@ -1604,8 +1686,15 @@ class OverlayRenderer {
         const showHvSocGauge = Boolean(
             panelAllowed &&
             hvSocGaugeEnabled &&
-            profile && profile.vehicleType === 'phev' &&
+            profile && (profile.vehicleType === 'phev' || profile.vehicleType === 'bev') &&
             typeof t.soc === 'number' && isFinite(t.soc)
+        );
+        const tempGaugeVal = tempGaugeMode === 'coolant' ? t.coolantTempC
+            : (tempGaugeMode === 'oil' ? t.oilTempC : (tempGaugeMode === 'batt' ? t.battTempC : null));
+        const showTempGauge = Boolean(
+            panelAllowed &&
+            tempGaugeMode !== 'off' &&
+            typeof tempGaugeVal === 'number' && isFinite(tempGaugeVal)
         );
         const showCabinTemp = Boolean(
             panelAllowed &&
@@ -1637,7 +1726,7 @@ class OverlayRenderer {
             iceChargeActive, iceChargeKw, iceChargeLit,
             panelAllowed, sleepYield, phoneCallYield, showHud, showOwnHudNav, showHudRoad, showHudTopRow, showHudHeadway, hudHeadwayMode,
             showHudAlertCard, showHudAlertPillOnly, showHudAlertBanner, showHudAlertCoexist, hudAlertFlashing, hudNavAlert, hudContend, hudYieldedToAlert,
-            showHvSocGauge, showCabinTemp,
+            showHvSocGauge, showTempGauge, tempGaugeMode, showCabinTemp,
             wocHudOverlay, hudYieldedToNav, hudYieldReason,
             showFallbackMap: showMapOverlay, showMapOverlay, clusterSlotMode,
             rightWidgetMode, rightWidgetPage,
@@ -1727,17 +1816,26 @@ class OverlayRenderer {
                 this._setVisible('cabin_temp', false, now);
             }
 
-            // 1c. Zone 3: Slim Friction Brake Force Rail (1280..1576, 609..640; hidden in Park; alerts now live in right_widget!)
+            // 1c. Zone 3: Slim Friction Brake Force Rail (PHEV/BEV: 1280..1576; ICE manual opt-in: compact 1226..1400 clear of 1/min x1000)
             if (showBrakeRail) {
-                const brRect = {
-                    x: clamp(BRAKE_RAIL_BASE.x + cx, 1276, 1288),
-                    y: clamp(BRAKE_RAIL_BASE.y + cy, 599, 617),
-                    w: BRAKE_RAIL_BASE.w,
-                    h: BRAKE_RAIL_BASE.h,
-                };
+                const isIceBrake = Boolean(profile && profile.vehicleType === 'ice');
+                const brRect = isIceBrake
+                    ? {
+                        x: clamp(BRAKE_RAIL_ICE_BASE.x + cx, 1218, 1236),
+                        y: clamp(BRAKE_RAIL_ICE_BASE.y + cy, 599, 615),
+                        w: BRAKE_RAIL_ICE_BASE.w,
+                        h: BRAKE_RAIL_ICE_BASE.h,
+                    }
+                    : {
+                        x: clamp(BRAKE_RAIL_BASE.x + cx, 1276, 1288),
+                        y: clamp(BRAKE_RAIL_BASE.y + cy, 599, 617),
+                        w: BRAKE_RAIL_BASE.w,
+                        h: BRAKE_RAIL_BASE.h,
+                    };
                 const lBr = this._ensureOrLocal('brake_rail', Object.assign({ target: 'panel', visible: false, z: 13 }, brRect));
                 const brShowNum = brakeMode === 'bar_num' && (brakeLit === 0 || !brakeHold);
                 const brKey = [
+                    isIceBrake ? 'I' : 'E',
                     brakeLit, t.absActive ? 1 : 0, brShowNum ? 1 : 0,
                     brakeLit > 0 && brShowNum ? (Math.round(t.brakeBar || 0) + ':' + fg.toFixed(2)) : '',
                     iceChargeLit,
@@ -1747,7 +1845,8 @@ class OverlayRenderer {
                 if (brPainted) {
                     this._paintBrakeRail(
                         lBr.cv, fg, brakeLit, Boolean(t.absActive),
-                        brShowNum, t.brakeBar, iceChargeKw, iceChargeLit
+                        brShowNum, t.brakeBar, iceChargeKw, iceChargeLit,
+                        isIceBrake ? BRAKE_RAIL_ICE_BASE.activeW : BRAKE_RAIL_BASE.w
                     );
                     lBr.paintKey = brKey;
                 }
@@ -1756,7 +1855,7 @@ class OverlayRenderer {
                 this._setVisible('brake_rail', false, now);
             }
 
-            // 1d. Zone 4: Bottom-Left Oil + Coolant Temperatures (8..124, 643..709)
+            // 1d. Zone 4: Bottom-Left Vitals (PHEV: Oil+Coolant, ICE: Oil+GBX/Oil, BEV: 12V %; 8..124, 643..709)
             if (cornerLeftMode !== 'off') {
                 const clRect = {
                     x: clamp(CORNER_LEFT_BASE.x + cx, 6, 9),
@@ -1770,6 +1869,8 @@ class OverlayRenderer {
                     typeof t.oilTempC === 'number' ? Math.round(t.oilTempC) : '-',
                     typeof t.coolantTempC === 'number' ? Math.round(t.coolantTempC) : '-',
                     typeof t.gearboxOilC === 'number' ? Math.round(t.gearboxOilC) : '-',
+                    typeof t.soc12 === 'number' ? Math.round(t.soc12) : '-',
+                    typeof t.v12 === 'number' ? t.v12.toFixed(1) : '-',
                     tempThresh.coldOilC, tempThresh.oilWarnC, tempThresh.coolantWarnC, tempThresh.gearboxWarnC,
                 ].join('|');
                 const clPainted = this._layerNeedsPaint(lCl, clKey);
@@ -1782,7 +1883,7 @@ class OverlayRenderer {
                 this._setVisible('corner_left', false, now);
             }
 
-            // 1e. Zone 5: Bottom-Right 12V Battery % / Vital (1816..1914, 646..712; separated from battery icon)
+            // 1e. Zone 5: Bottom-Right Vital (12V % on PHEV/ICE, HV Pack V on BEV, or Oil/GBX/Batt/IAT; 1816..1914, 646..712)
             if (cornerRightMode !== 'off') {
                 const crRect = {
                     x: clamp(CORNER_RIGHT_BASE.x + cx, 1815, 1820),
@@ -1796,10 +1897,12 @@ class OverlayRenderer {
                     typeof t.soc === 'number' ? Math.round(t.soc) : '-',
                     typeof t.soc12 === 'number' ? Math.round(t.soc12) : '-',
                     typeof t.v12 === 'number' ? t.v12.toFixed(1) : '-',
+                    typeof t.hvVolts === 'number' ? Math.round(t.hvVolts) : '-',
+                    typeof t.oilTempC === 'number' ? Math.round(t.oilTempC) : '-',
                     typeof t.battTempC === 'number' ? Math.round(t.battTempC) : '-',
                     typeof t.iatC === 'number' ? Math.round(t.iatC) : '-',
                     typeof t.gearboxOilC === 'number' ? Math.round(t.gearboxOilC) : '-',
-                    tempThresh.gearboxWarnC,
+                    tempThresh.coldOilC, tempThresh.oilWarnC, tempThresh.gearboxWarnC,
                 ].join('|');
                 const crPainted = this._layerNeedsPaint(lCr, crKey);
                 if (crPainted) {
@@ -1811,13 +1914,14 @@ class OverlayRenderer {
                 this._setVisible('corner_right', false, now);
             }
 
-            // 1e2. PHEV HV Battery SoC % Overlay Inside HV Battery Sub-Gauge (1796..1888, 452..508; well above 50 mark)
+            // 1e2. HV Battery SoC % Overlay Inside HV Sub-Gauge (PHEV: right 1796..1888; BEV: mirrored left 48..140)
             if (showHvSocGauge) {
+                const hgBase = isBevCar ? HV_SOC_GAUGE_BEV_BASE : HV_SOC_GAUGE_BASE;
                 const hgRect = {
-                    x: clamp(HV_SOC_GAUGE_BASE.x + cx, 1788, 1804),
-                    y: clamp(HV_SOC_GAUGE_BASE.y + cy, 446, 458),
-                    w: HV_SOC_GAUGE_BASE.w,
-                    h: HV_SOC_GAUGE_BASE.h,
+                    x: clamp(hgBase.x + cx, hgBase.x - 8, hgBase.x + 8),
+                    y: clamp(hgBase.y + cy, hgBase.y - 6, hgBase.y + 6),
+                    w: hgBase.w,
+                    h: hgBase.h,
                 };
                 const lHg = this._ensureOrLocal('hv_soc_gauge', Object.assign({ target: 'panel', visible: false, z: 15 }, hgRect));
                 const hgKey = lang + '|' + clamp(Math.round(t.soc), 0, 100);
@@ -1829,6 +1933,30 @@ class OverlayRenderer {
                 this._finishLayer('hv_soc_gauge', lHg, hgPainted);
             } else {
                 this._setVisible('hv_soc_gauge', false, now);
+            }
+
+            // 1e3. Temperature Overlay Inside Right Temperature Sub-Gauge (ICE Coolant/Oil & BEV eDrive/HV Temp: 1788..1892, 456..516)
+            if (showTempGauge) {
+                const tgRect = {
+                    x: clamp(TEMP_GAUGE_BASE.x + cx, TEMP_GAUGE_BASE.x - 8, TEMP_GAUGE_BASE.x + 8),
+                    y: clamp(TEMP_GAUGE_BASE.y + cy, TEMP_GAUGE_BASE.y - 6, TEMP_GAUGE_BASE.y + 6),
+                    w: TEMP_GAUGE_BASE.w,
+                    h: TEMP_GAUGE_BASE.h,
+                };
+                const lTg = this._ensureOrLocal('temp_gauge', Object.assign({ target: 'panel', visible: false, z: 15 }, tgRect));
+                const tgKey = [
+                    lang, tempGaugeMode, units.tempUnit,
+                    Math.round(tempGaugeVal),
+                    tempThresh.coldOilC, tempThresh.oilWarnC, tempThresh.coolantWarnC,
+                ].join('|');
+                const tgPainted = this._layerNeedsPaint(lTg, tgKey);
+                if (tgPainted) {
+                    this._paintTempGauge(lTg.cv, t, units, tempGaugeMode, tempThresh, lang);
+                    lTg.paintKey = tgKey;
+                }
+                this._finishLayer('temp_gauge', lTg, tgPainted);
+            } else {
+                this._setVisible('temp_gauge', false, now);
             }
 
             // 1f. Zone 6: Right-Wing Charging / Media / Trip / TPMS Widget (1244..1780, 88..608)
@@ -2284,11 +2412,12 @@ class OverlayRenderer {
             // (users who want Efficiency + Power in Map-Only select 'eff_power' on the visible Left readout!)
             this._setVisible('map_speed', false, now);
 
-            const mapLeftMode = s.mapLeftDisplay !== undefined ? s.mapLeftDisplay : cornerLeftMode;
+            const mapLeftRaw = s.mapLeftDisplay !== undefined ? s.mapLeftDisplay : cornerLeftMode;
+            const mapLeftMode = mapLeftRaw === 'auto' ? resolveCornerLeftMode('auto', profile, t, tempGaugeMode) : mapLeftRaw;
             const mapRightSetting = s.mapRightDisplay !== undefined ? s.mapRightDisplay : s.cornerRightDisplay;
             const mapRightMode = resolveCornerRightMode(mapRightSetting, profile, t, hvSocGaugeEnabled);
             const mapGearOn = s.mapRightGear !== undefined ? (s.mapRightGear !== false) : (gearDisplay === 'next_to_d');
-            const mapBrakeMode = s.mapRightBrake !== undefined ? s.mapRightBrake : brakeMode;
+            const mapBrakeMode = s.mapRightBrake !== undefined ? resolveBrakeIndicatorMode(s.mapRightBrake, profile) : brakeMode;
             const mapShowBrake = mapBrakeMode !== 'off' && !isParked;
 
             const mlx = s.mapLeftX !== undefined ? clamp(Number(s.mapLeftX) || 0, -48, 48) : cx;
@@ -2357,6 +2486,7 @@ class OverlayRenderer {
                     typeof t.soc === 'number' ? Math.round(t.soc) : '-',
                     typeof t.soc12 === 'number' ? Math.round(t.soc12) : '-',
                     typeof t.v12 === 'number' ? t.v12.toFixed(1) : '-',
+                    typeof t.hvVolts === 'number' ? Math.round(t.hvVolts) : '-',
                     typeof t.battTempC === 'number' ? Math.round(t.battTempC) : '-',
                     typeof t.iatC === 'number' ? Math.round(t.iatC) : '-',
                     typeof t.oilTempC === 'number' ? Math.round(t.oilTempC) : '-',
@@ -2551,8 +2681,8 @@ class OverlayRenderer {
     }
 
     /**
-     * PHEV-only HV Battery State of Charge (%) centered in the upper dark pocket of the bottom-right HV battery gauge,
-     * with the 'SOC' micro-label tucked tightly above the digits and ample clearance above the '50' mark.
+     * HV Battery State of Charge (%) centered in the upper dark pocket of BMW's HV battery sub-gauge
+     * (bottom-right on PHEV, mirrored bottom-left on BEV), with crisp clearance above the '50' mark.
      */
     _paintHvSocGauge(cv, soc, lang) {
         cv.clear(COL.clear);
@@ -2562,27 +2692,74 @@ class OverlayRenderer {
         drawTextOutline(cv, pct + '%', 46, 47, 29, col, { font: 'num', align: 'center' });
     }
 
-    _paintBrakeRail(cv, fg, litCount, absActive, showNum, brakeBar, iceChargeKw, iceChargeLit) {
+    /**
+     * Digital Temperature Overlay centered in the upper dark pocket of BMW's bottom-right
+     * temperature sub-gauge (ICE Engine Coolant / Engine Oil, or BEV HV Battery / eDrive Temp).
+     */
+    _paintTempGauge(cv, t, units, mode, tempThresh, lang) {
         cv.clear(COL.clear);
-        const SEG_N = 20;
+        const thresh = (tempThresh && typeof tempThresh === 'object') ? tempThresh : resolveTempThresholds(null);
+        let tag = tr(lang, 'ov.tag.cl', 'CL');
+        let tagCol = COL.tagGray;
+        let valC = t && t.coolantTempC;
+        let valCol = COL.white;
+        if (mode === 'batt') {
+            tag = tr(lang, 'ov.tag.batt', 'BAT');
+            tagCol = COL.tagBlue;
+            valC = t && t.battTempC;
+            if (typeof valC === 'number' && isFinite(valC)) {
+                valCol = valC < 18 ? COL.icyBlue : (valC >= 40 ? COL.red : (valC > 32 ? COL.amber : COL.white));
+            }
+        } else if (mode === 'oil') {
+            tag = tr(lang, 'ov.tag.oil', 'OIL');
+            tagCol = COL.tagGray;
+            valC = t && t.oilTempC;
+            if (typeof valC === 'number' && isFinite(valC)) {
+                valCol = valC < thresh.coldOilC ? COL.icyBlue
+                    : (valC >= thresh.oilWarnC + 14 ? COL.red
+                        : (valC >= thresh.oilWarnC ? COL.amber : COL.white));
+            }
+        } else if (typeof valC === 'number' && isFinite(valC)) {
+            valCol = valC < 70 ? COL.icyBlue
+                : (valC >= thresh.coolantWarnC ? COL.red
+                    : (valC >= thresh.coolantWarnC - 3 ? COL.amber : COL.white));
+        }
+        const cx = Math.round(cv.w / 2);
+        const txt = formatTemp(valC, units).text;
+        const fit = fitTextLine(cv, txt, cv.w - 6, [28, 25, 22, 19], 'num');
+        drawTextOutline(cv, tag, cx, 20, 13, tagCol, { font: 'bold', align: 'center' });
+        drawTextOutline(cv, fit.text, cx, 49, fit.size, valCol, { font: 'num', align: 'center' });
+    }
+
+    _paintBrakeRail(cv, fg, litCount, absActive, showNum, brakeBar, iceChargeKw, iceChargeLit, activeWidthPx) {
+        cv.clear(COL.clear);
+        const spanW = (typeof activeWidthPx === 'number' && activeWidthPx > 40 && activeWidthPx < cv.w)
+            ? activeWidthPx : cv.w;
+        const compact = spanW < 220;
+        const SEG_N = compact ? 12 : 20;
         const barX0 = 2;
-        const barX1 = 294;
+        const barX1 = spanW - 2;
         const segW = (barX1 - barX0) / SEG_N;
-        const chgLit = (litCount === 0 && typeof iceChargeLit === 'number' && iceChargeLit > 0) ? iceChargeLit : 0;
+        const effLit = compact && litCount > 0
+            ? (litCount === 1 && fg <= 0.02 ? 1 : clamp(Math.round((fg / 0.55) * SEG_N), 1, SEG_N))
+            : litCount;
+        const chgLit = (!compact && effLit === 0 && typeof iceChargeLit === 'number' && iceChargeLit > 0) ? iceChargeLit : 0;
 
         for (let i = 0; i < SEG_N; i++) {
             const sx1 = Math.round(barX1 - i * segW) - 1;
             const sx0 = Math.round(barX1 - (i + 1) * segW) + 2;
             let col = COL.railDim;
-            if (litCount > 0 && i < litCount) {
-                col = i >= 13 ? COL.red : (i >= 6 ? COL.orange : COL.amber);
+            if (effLit > 0 && i < effLit) {
+                const redAt = compact ? 8 : 13;
+                const orgAt = compact ? 4 : 6;
+                col = i >= redAt ? COL.red : (i >= orgAt ? COL.orange : COL.amber);
             } else if (chgLit > 0 && (SEG_N - 1 - i) < chgLit) {
                 col = COL.cyan;
             }
             cv.fillRect(sx0, 21, Math.max(2, sx1 - sx0), 7, col);
         }
 
-        if (litCount > 0 && showNum) {
+        if (effLit > 0 && showNum) {
             const hasBar = typeof brakeBar === 'number' && isFinite(brakeBar) && brakeBar >= 1.5;
             const valStr = hasBar ? (Math.round(brakeBar) + ' bar') : (fg.toFixed(2) + 'g');
             const lbl = (absActive ? 'ABS ' : '') + valStr;
@@ -2599,12 +2776,27 @@ class OverlayRenderer {
         const thresh = (coldOrThresh && typeof coldOrThresh === 'object')
             ? coldOrThresh
             : resolveTempThresholds({ coldOilC: coldOrThresh });
+        if (mode === 'soc12' || mode === 'v12') {
+            const m = formatCornerRightMetric(t, units, mode, lang, thresh);
+            const tagSz = 14;
+            const gap = 5;
+            const tagW = cv.textWidth(m.tag, tagSz, { font: 'bold' });
+            const valFit = fitTextLine(cv, m.valText, Math.max(34, cv.w - 6 - tagW - gap), [22, 20, 18, 16], 'num');
+            drawTextOutline(cv, m.tag, 3, 55, tagSz, COL.tagGray, { font: 'bold', align: 'left' });
+            drawTextOutline(cv, valFit.text, 3 + tagW + gap, 56, valFit.size, m.col, { font: 'num', align: 'left' });
+            return;
+        }
         const oil = formatTemp(t.oilTempC, units);
         const isColdOil = typeof t.oilTempC === 'number' && t.oilTempC < thresh.coldOilC;
         const isCritOil = typeof t.oilTempC === 'number' && t.oilTempC >= thresh.oilWarnC + 14;
         const isHotOil = typeof t.oilTempC === 'number' && t.oilTempC >= thresh.oilWarnC;
         const colOil = isColdOil ? COL.icyBlue : (isCritOil ? COL.red : (isHotOil ? COL.amber : COL.white));
         const oilStr = tr(lang, 'ov.tag.oil', 'OIL') + ' ' + oil.text;
+        if (mode === 'oil') {
+            const oilFit = fitTextLine(cv, oilStr, cv.w - 8, [20, 18, 16, 15], 'bold');
+            drawTextOutline(cv, oilFit.text, 3, 55, oilFit.size, colOil, { font: 'bold', align: 'left' });
+            return;
+        }
         // Slightly compact typography + extra right margin on top line so longer localized tags stay clear of the fuel gauge curve
         const oilFit = fitTextLine(cv, oilStr, cv.w - 14, [18, 17, 16, 15], 'bold');
         drawTextOutline(cv, oilFit.text, 3, 26, oilFit.size, colOil, { font: 'bold', align: 'left' });
@@ -4653,11 +4845,23 @@ class OverlayRenderer {
             return;
         }
 
+        if (mode === 'soc12' || mode === 'v12') {
+            const m = formatCornerRightMetric(t, units, mode, lang, thresh);
+            drawTextOutline(cv, m.tag, 4, 46, 18, COL.tagGray, { font: 'bold', align: 'left' });
+            drawTextOutline(cv, m.valText, 50, 47, 25, m.col, { font: 'num', align: 'left' });
+            return;
+        }
+
         const oil = formatTemp(t.oilTempC, units);
         const isColdOil = typeof t.oilTempC === 'number' && t.oilTempC < thresh.coldOilC;
         const isCritOil = typeof t.oilTempC === 'number' && t.oilTempC >= thresh.oilWarnC + 14;
         const isHotOil = typeof t.oilTempC === 'number' && t.oilTempC >= thresh.oilWarnC;
         const colOil = isColdOil ? COL.icyBlue : (isCritOil ? COL.red : (isHotOil ? COL.amber : COL.white));
+        if (mode === 'oil') {
+            drawTextOutline(cv, tr(lang, 'ov.tag.oil', 'OIL'), 4, 46, 18, COL.tagBlue, { font: 'bold', align: 'left' });
+            drawTextOutline(cv, oil.text, 50, 47, 25, colOil, { font: 'bold', align: 'left' });
+            return;
+        }
         drawTextOutline(cv, tr(lang, 'ov.tag.oil', 'OIL'), 4, 27, 18, COL.tagBlue, { font: 'bold', align: 'left' });
         drawTextOutline(cv, oil.text, 50, 28, 24, colOil, { font: 'bold', align: 'left' });
 
@@ -4909,7 +5113,11 @@ module.exports = {
     ALERT_CYCLE_MS,
     inspectClusterSlotConfig,
     changes,
+    resolveTempGaugeMode,
+    resolveCornerLeftMode,
     resolveCornerRightMode,
+    resolveBrakeIndicatorMode,
+    resolveHudLine3Mode,
     resolveCabinTempX,
     resolveTempThresholds,
     formatCornerRightMetric,
@@ -4921,9 +5129,12 @@ module.exports = {
     GEAR_D_BASE,
     CABIN_TEMP_BASE,
     BRAKE_RAIL_BASE,
+    BRAKE_RAIL_ICE_BASE,
     CORNER_LEFT_BASE,
     CORNER_RIGHT_BASE,
     HV_SOC_GAUGE_BASE,
+    HV_SOC_GAUGE_BEV_BASE,
+    TEMP_GAUGE_BASE,
     RIGHT_WIDGET_BASE,
     HUD_BASE,
     HUD_HEADWAY_BASE,

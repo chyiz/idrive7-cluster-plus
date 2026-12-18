@@ -939,7 +939,7 @@ function inBox(x, y, box) {
             hu.ui.comp('SET_HUDNAVMODE').emit('action', { row: 1 }); // 'own_nav_minimap'
             await wait(15);
             assert.strictEqual(hu.settings.get('hudNavMode'), 'own_nav_minimap');
-            hu.ui.comp('SET_HUDLINE3').emit('action', { row: 1 }); // 'soc'
+            hu.ui.comp('SET_HUDLINE3').emit('action', { row: 2 }); // 'soc' (after 'auto', 'brake')
             await wait(15);
             assert.strictEqual(hu.settings.get('hudLine3'), 'soc');
 
@@ -6974,13 +6974,15 @@ function inBox(x, y, box) {
         assert.strictEqual(r.layers.gear_d.visible, false);
     });
 
-    /* 55. Adaptive 3-pocket Cabin Temp placement (US PHEV stays 1488, Metric PHEV/BEV/M-guard -> 1170, ICE -> 1712) */
-    await test('Adaptive cabin_temp placement keeps US PHEV at 1488, moves Metric PHEV/BEV/M-guard to 1170 & ICE to 1712', () => {
+    /* 55. Adaptive 3-pocket Cabin Temp placement (US PHEV stays 1488, Metric PHEV/M-guard -> 1170, ICE & standard BEV -> 1712) */
+    await test('Adaptive cabin_temp placement keeps US PHEV at 1488, moves Metric PHEV/M-guard to 1170 & ICE/BEV to 1712', () => {
         const { resolveCabinTempX } = require(path.join(APP_DIR, 'overlay_renderer'));
         assert.strictEqual(resolveCabinTempX({ vehicleType: 'phev', tempUnit: 'F', mClusterSafe: false }), 1488);
         assert.strictEqual(resolveCabinTempX({ vehicleType: 'phev', tempUnit: 'C', mClusterSafe: false }), 1170);
         assert.strictEqual(resolveCabinTempX({ vehicleType: 'phev', tempUnit: 'F', mClusterSafe: true }), 1170);
-        assert.strictEqual(resolveCabinTempX({ vehicleType: 'bev', tempUnit: 'F', mClusterSafe: false }), 1170);
+        assert.strictEqual(resolveCabinTempX({ vehicleType: 'bev', tempUnit: 'F', mClusterSafe: false }), 1712);
+        assert.strictEqual(resolveCabinTempX({ vehicleType: 'bev', tempUnit: 'C', mClusterSafe: false }), 1712);
+        assert.strictEqual(resolveCabinTempX({ vehicleType: 'bev', tempUnit: 'F', mClusterSafe: true }), 1170);
         assert.strictEqual(resolveCabinTempX({ vehicleType: 'ice', tempUnit: 'C', mClusterSafe: false }), 1712);
         assert.strictEqual(resolveCabinTempX({ vehicleType: 'ice', tempUnit: 'F', mClusterSafe: false }), 1712);
         assert.strictEqual(resolveCabinTempX({ vehicleType: 'ice', tempUnit: 'C', mClusterSafe: true }), 1712);
@@ -7003,9 +7005,11 @@ function inBox(x, y, box) {
         assert(r.layers.cabin_temp.rect.x + r.layers.cabin_temp.rect.w < visible.DRIVE_MODE_STOCK_D[0],
             '1170..1221 must stay strictly left of DRIVE_MODE_STOCK_D (1230)');
 
-        // 3. BEV & M-cluster PHEV move to 1170..1221
+        // 3. Standard BEV sits in open right pocket 1712..1763; M-cluster PHEV & BEV move to 1170..1221
         r.render(mkModel('bev', unitsMod.US_PRESET, false), { enabled: true }, 1200);
-        assert.strictEqual(r.layers.cabin_temp.rect.x, 1170, 'BEV cabin_temp must sit at x=1170');
+        assert.strictEqual(r.layers.cabin_temp.rect.x, 1712, 'Standard BEV cabin_temp must sit at x=1712');
+        r.render(mkModel('bev', unitsMod.US_PRESET, true), { enabled: true, clusterLayout: 'auto' }, 1250);
+        assert.strictEqual(r.layers.cabin_temp.rect.x, 1170, 'M-cluster BEV cabin_temp must sit at x=1170');
         r.render(mkModel('phev', unitsMod.US_PRESET, true), { enabled: true, clusterLayout: 'auto' }, 1300);
         assert.strictEqual(r.layers.cabin_temp.rect.x, 1170, 'M-cluster PHEV cabin_temp must sit at x=1170');
 
@@ -9674,6 +9678,170 @@ function inBox(x, y, box) {
         assert.strictEqual(dBev.fuelUds, false, 'Detected BEV must not poll DME fuel UDS');
         assert.strictEqual(dBev.oilUds, false, 'Detected BEV must not poll DME oil UDS');
         assert.strictEqual(dBev.gbxUds, false, 'Detected BEV must not poll EGS gearbox UDS');
+    });
+
+    /* 81. Powertrain-aware defaults, sub-gauge overlays (BEV mirrored HV%, ICE CL/BEV BAT), compact ICE brake rail & full turn-offability */
+    await test('Powertrain-aware layouts, sub-gauge overlays, compact ICE brake rail & turning off every entry', () => {
+        const ov = require(path.join(APP_DIR, 'overlay_renderer'));
+        const {
+            OverlayRenderer,
+            resolveTempGaugeMode,
+            resolveCornerLeftMode,
+            resolveCornerRightMode,
+            resolveBrakeIndicatorMode,
+            resolveHudLine3Mode,
+            HV_SOC_GAUGE_BASE,
+            HV_SOC_GAUGE_BEV_BASE,
+            TEMP_GAUGE_BASE,
+            BRAKE_RAIL_BASE,
+            BRAKE_RAIL_ICE_BASE,
+        } = ov;
+
+        // 1. Pure resolvers across PHEV / ICE / BEV
+        const pPhev = { vehicleType: 'phev', manualGearbox: false, engineOn: false, mode: 'ev_drive', isEv: true, alerts: [], alertsByPage: {} };
+        const pIceAuto = { vehicleType: 'ice', manualGearbox: false, engineOn: true, mode: 'gas_warm', isEv: false, alerts: [], alertsByPage: {} };
+        const pIceMt = { vehicleType: 'ice', manualGearbox: true, engineOn: true, mode: 'gas_warm', isEv: false, alerts: [], alertsByPage: {} };
+        const pBev = { vehicleType: 'bev', manualGearbox: false, engineOn: false, mode: 'ev_drive', isEv: true, alerts: [], alertsByPage: {} };
+
+        assert.strictEqual(resolveTempGaugeMode('auto', pPhev), 'off', 'PHEV right gauge is HV battery, never temp_gauge');
+        assert.strictEqual(resolveTempGaugeMode('auto', pIceAuto), 'coolant', 'ICE auto tempGaugeOverlay -> coolant');
+        assert.strictEqual(resolveTempGaugeMode('oil', pIceAuto), 'oil', 'ICE user-selected oil tempGaugeOverlay -> oil');
+        assert.strictEqual(resolveTempGaugeMode('off', pIceAuto), 'off');
+        assert.strictEqual(resolveTempGaugeMode('auto', pBev), 'batt', 'BEV auto tempGaugeOverlay -> batt');
+        assert.strictEqual(resolveTempGaugeMode('coolant', pBev), 'off', 'BEV coolant selection safely disables temp_gauge');
+
+        assert.strictEqual(resolveCornerLeftMode('auto', pPhev, { oilTempC: 90, coolantTempC: 88, gearboxOilC: 72 }, 'off'), 'oil_cool');
+        assert.strictEqual(resolveCornerLeftMode('auto', pIceAuto, { oilTempC: 94, coolantTempC: 90, gearboxOilC: 74 }, 'coolant'), 'oil_gbx');
+        assert.strictEqual(resolveCornerLeftMode('auto', pIceAuto, { oilTempC: 94, coolantTempC: 90 }, 'coolant'), 'oil', 'ICE without GBX temp simplifies cleanly to single-line OIL');
+        assert.strictEqual(resolveCornerLeftMode('auto', pIceMt, { oilTempC: 94, coolantTempC: 90, gearboxOilC: 74 }, 'coolant'), 'oil', '6MT ICE simplifies to single-line OIL');
+        assert.strictEqual(resolveCornerLeftMode('auto', pIceAuto, { oilTempC: 94, coolantTempC: 90, gearboxOilC: 74 }, 'off'), 'oil_cool', 'ICE falls back to OIL+CL when right coolant overlay is off');
+        assert.strictEqual(resolveCornerLeftMode('auto', pBev, { soc12: 88 }, 'batt'), 'soc12', 'BEV bottom-left auto -> 12V %');
+        assert.strictEqual(resolveCornerLeftMode('auto', pBev, { v12: 14.2 }, 'batt'), 'v12', 'BEV bottom-left falls back to 12V V');
+
+        assert.strictEqual(resolveCornerRightMode('auto', pPhev, { soc12: 88 }, true), 'soc12');
+        assert.strictEqual(resolveCornerRightMode('auto', pIceAuto, { soc12: 86 }, true), 'soc12');
+        assert.strictEqual(resolveCornerRightMode('auto', pBev, { hvVolts: 388, soc12: 88 }, true), 'hv_volts', 'BEV bottom-right defaults to HV pack voltage');
+        assert.strictEqual(resolveCornerRightMode('auto', pBev, { soc12: 88 }, true), 'off', 'BEV bottom-right auto-hides cleanly when HV voltage unavailable');
+
+        assert.strictEqual(resolveBrakeIndicatorMode('auto', pPhev), 'bar_num');
+        assert.strictEqual(resolveBrakeIndicatorMode('auto', pBev), 'bar_num');
+        assert.strictEqual(resolveBrakeIndicatorMode('auto', pIceAuto), 'off', 'ICE brake rail defaults off to clear 1/min x1000');
+        assert.strictEqual(resolveBrakeIndicatorMode('bar_num', pIceAuto), 'bar_num', 'ICE user can still manually enable brake rail');
+
+        assert.strictEqual(resolveHudLine3Mode('auto', pPhev), 'brake');
+        assert.strictEqual(resolveHudLine3Mode('auto', pBev), 'brake');
+        assert.strictEqual(resolveHudLine3Mode('auto', pIceAuto), 'off', 'ICE HUD Line 3 defaults off');
+        assert.strictEqual(resolveHudLine3Mode('temps', pIceAuto), 'temps');
+
+        // 2. Full render verification on ICE: temp_gauge CL on right, OIL+GBX on left, 12V on right, brake_rail off by default, compact when enabled
+        const r = new OverlayRenderer({ allowPanel: true });
+        const iceModel = {
+            units: unitsMod.METRIC_PRESET,
+            profile: pIceAuto,
+            efficiency: { fuelLPer100km: 7.8, isDfco: false },
+            telemetry: {
+                speedKmh: 72, rpm: 2100, torqueNm: 260, stage: 'D', program: 'D', gear: 5,
+                oilTempC: 94, coolantTempC: 90, gearboxOilC: 74, soc12: 86, cabinTempC: 22.0, cabinHvacMode: 'cooling',
+                frictionG: 0.25, brakeBar: 32, driverBraking: true,
+            },
+        };
+        const autoSettings = {
+            clusterSlotMode: 'panel_only', hudMode: 'on',
+            tempGaugeOverlay: 'auto', cornerLeftDisplay: 'auto', cornerRightDisplay: 'auto',
+            brakeIndicator: 'auto', hudLine3: 'auto', hvSocGauge: true, cabinTempDisplay: true,
+        };
+        r.render(iceModel, autoSettings, 1000);
+        assert.strictEqual(Boolean(r.layers.hv_soc_gauge && r.layers.hv_soc_gauge.visible), false, 'ICE must hide hv_soc_gauge');
+        assert.strictEqual(r.layers.temp_gauge.visible, true, 'ICE must show coolant temp_gauge');
+        assert.strictEqual(r.layers.temp_gauge.rect.x, TEMP_GAUGE_BASE.x);
+        assert.strictEqual(Boolean(r.layers.brake_rail && r.layers.brake_rail.visible), false, 'ICE auto brake_rail must default off');
+        assert.strictEqual(r.lastSummary.tempGaugeMode, 'coolant');
+        assert.strictEqual(r.lastSummary.cornerLeftMode, 'oil_gbx');
+        assert.strictEqual(r.lastSummary.cornerRightMode, 'soc12');
+        assert.strictEqual(r.lastSummary.hudLine3, 'off');
+        assert(r.lastSummary.subText.indexOf('260 NM') >= 0, 'ICE warm Line 2 without boost must show RPM + Torque fallback, got: ' + r.lastSummary.subText);
+
+        // User-customizable ICE layout: 12V % bottom-left + OIL bottom-right
+        r.render(iceModel, Object.assign({}, autoSettings, { cornerLeftDisplay: 'soc12', cornerRightDisplay: 'oil' }), 1050);
+        assert.strictEqual(r.lastSummary.cornerLeftMode, 'soc12');
+        assert.strictEqual(r.lastSummary.cornerRightMode, 'oil');
+        assert.strictEqual(r.layers.corner_left.visible, true);
+        assert.strictEqual(r.layers.corner_right.visible, true);
+
+        // Manually enabling brakeIndicator on ICE uses compact left-aligned rail clearing 1/min x1000 (x < 1410)
+        r.render(iceModel, Object.assign({}, autoSettings, { brakeIndicator: 'bar_num' }), 1100);
+        assert.strictEqual(r.layers.brake_rail.visible, true, 'Manual brakeIndicator=bar_num on ICE must show brake_rail');
+        assert.strictEqual(r.layers.brake_rail.rect.x, BRAKE_RAIL_ICE_BASE.x, 'ICE brake_rail must shift left to compact pocket');
+        assert(BRAKE_RAIL_ICE_BASE.x + BRAKE_RAIL_ICE_BASE.activeW <= 1405, 'ICE compact brake rail active area must stay strictly left of 1/min x1000 (1410)');
+        // Verify no opaque pixels are drawn past activeW in the 296x31 backing buffer!
+        const brBuf = r.layers.brake_rail.cv.d;
+        let strayPx = 0;
+        for (let py = 0; py < BRAKE_RAIL_ICE_BASE.h; py++) {
+            for (let px = BRAKE_RAIL_ICE_BASE.activeW + 1; px < BRAKE_RAIL_ICE_BASE.w; px++) {
+                if (brBuf[(py * BRAKE_RAIL_ICE_BASE.w + px) * 4 + 3] > 0) strayPx++;
+            }
+        }
+        assert.strictEqual(strayPx, 0, 'ICE compact brake rail must not paint past activeW into 1/min x1000');
+
+        // 3. Full render verification on BEV: mirrored hv_soc_gauge at x=48, temp_gauge BAT at x=1788, 12V left, HV 388V right, brake_rail full width
+        const bevModel = {
+            units: unitsMod.METRIC_PRESET,
+            profile: pBev,
+            efficiency: { evKmPerKwh: 5.8 },
+            telemetry: {
+                speedKmh: 65, hvKw: 18, soc: 82, hvVolts: 388, battTempC: 24, soc12: 88,
+                cabinTempC: 21.5, cabinHvacMode: 'cooling', stage: 'D', program: 'D',
+                frictionG: 0.15, brakeBar: 18, driverBraking: true,
+            },
+        };
+        r.render(bevModel, autoSettings, 1200);
+        assert.strictEqual(r.layers.hv_soc_gauge.visible, true, 'BEV must show hv_soc_gauge');
+        assert.strictEqual(r.layers.hv_soc_gauge.rect.x, HV_SOC_GAUGE_BEV_BASE.x, 'BEV hv_soc_gauge must mirror to left HV battery gauge (x=48)');
+        assert.strictEqual(r.layers.temp_gauge.visible, true, 'BEV must show BAT temp_gauge on right');
+        assert.strictEqual(r.layers.temp_gauge.rect.x, TEMP_GAUGE_BASE.x);
+        assert.strictEqual(r.layers.corner_left.visible, true, 'BEV corner_left must show 12V %');
+        assert.strictEqual(r.layers.corner_right.visible, true, 'BEV corner_right must show HV pack voltage');
+        assert.strictEqual(r.lastSummary.cornerLeftMode, 'soc12');
+        assert.strictEqual(r.lastSummary.cornerRightMode, 'hv_volts');
+        assert.strictEqual(r.layers.brake_rail.visible, true, 'BEV brake_rail defaults on at full width');
+        assert.strictEqual(r.layers.brake_rail.rect.x, BRAKE_RAIL_BASE.x);
+        assert.strictEqual(r.layers.gear_d.visible, false, 'BEV hides gear_d');
+
+        // BEV without hvVolts hides corner_right cleanly
+        const bevNoHvV = Object.assign({}, bevModel, { telemetry: Object.assign({}, bevModel.telemetry, { hvVolts: null }) });
+        r.render(bevNoHvV, autoSettings, 1300);
+        assert.strictEqual(r.layers.corner_right.visible, false, 'BEV corner_right must auto-hide when hvVolts is unavailable');
+
+        // 4. PHEV keeps right hv_soc_gauge at x=1796 and temp_gauge hidden
+        const phevModel = {
+            units: unitsMod.US_PRESET,
+            profile: pPhev,
+            efficiency: { evKmPerKwh: 3.4 },
+            telemetry: {
+                speedKmh: 55, hvKw: 12, soc: 74, battTempC: 26, oilTempC: 82, coolantTempC: 85, soc12: 88,
+                cabinTempC: 21.5, cabinHvacMode: 'cooling', stage: 'D', program: 'D', gear: 4,
+            },
+        };
+        r.render(phevModel, autoSettings, 1400);
+        assert.strictEqual(r.layers.hv_soc_gauge.visible, true);
+        assert.strictEqual(r.layers.hv_soc_gauge.rect.x, HV_SOC_GAUGE_BASE.x, 'PHEV hv_soc_gauge must stay on right sub-gauge (x=1796)');
+        assert.strictEqual(r.layers.temp_gauge.visible, false, 'PHEV must keep temp_gauge hidden');
+
+        // 5. Every single overlay entry can be turned Off independently
+        const allOffSettings = {
+            clusterSlotMode: 'panel_only', hudMode: 'on',
+            widgetMedia: false, widgetEfficiency: false, widgetPerformance: false, widgetHealth: false,
+            belowSpeedLine1: 'off', belowSpeedLine2: 'off',
+            gearDisplay: 'off', cabinTempDisplay: false,
+            hvSocGauge: false, tempGaugeOverlay: 'off',
+            brakeIndicator: 'off', iceChargeBar: false,
+            cornerLeftDisplay: 'off', cornerRightDisplay: 'off',
+            hudHeadway: 'off', hudLine1: 'off', hudLine2: 'off', hudLine3: 'off',
+        };
+        r.render(bevModel, allOffSettings, 1500);
+        ['below_speed', 'gear_d', 'cabin_temp', 'brake_rail', 'corner_left', 'corner_right', 'hv_soc_gauge', 'temp_gauge', 'right_widget', 'right_dots', 'hud', 'hud_headway'].forEach((ln) => {
+            assert.strictEqual(Boolean(r.layers[ln] && r.layers[ln].visible), false, 'All-off must hide layer ' + ln);
+        });
     });
 
     console.log('\nAll ' + passed + ' tests passed.');

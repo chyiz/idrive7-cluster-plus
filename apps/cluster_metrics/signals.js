@@ -3371,7 +3371,7 @@ class SignalHub {
 
         const l1 = s.hudLine1 || 'efficiency_gear';
         const l2 = s.hudLine2 || 'power';
-        const l3 = s.hudLine3 || 'brake';
+        const l3 = s.hudLine3 || 'auto';
         const anyHudHeadway = l1 === 'headway' || l2 === 'headway' || l3 === 'headway';
         const anyHudBrake = l1 === 'brake' || l2 === 'brake' || l3 === 'brake';
         const anyHudEff = l1 === 'efficiency_gear' || l1 === 'efficiency';
@@ -3387,9 +3387,9 @@ class SignalHub {
         const healthEnabled = s.widgetHealth !== undefined ? (s.widgetHealth !== false) : (s.widgetTpms !== false);
 
         const wantMap = modes.wantMap;
-        const mapLeftMode = s.mapLeftDisplay !== undefined ? s.mapLeftDisplay : (s.cornerLeftDisplay || 'oil_cool');
+        const mapLeftMode = s.mapLeftDisplay !== undefined ? s.mapLeftDisplay : (s.cornerLeftDisplay || 'auto');
         const mapRightMode = s.mapRightDisplay !== undefined ? s.mapRightDisplay : (s.cornerRightDisplay || 'auto');
-        const mapBrakeMode = s.mapRightBrake !== undefined ? s.mapRightBrake : (s.brakeIndicator || 'bar_num');
+        const mapBrakeMode = s.mapRightBrake !== undefined ? s.mapRightBrake : (s.brakeIndicator || 'auto');
 
         const wantBelow1 = wantPanel && s.belowSpeedLine1 !== false && (s.belowSpeedLine1 || 'efficiency') !== 'off';
         const wantBelow2 = wantPanel && s.belowSpeedLine2 !== false && (s.belowSpeedLine2 || 'power') !== 'off';
@@ -3442,8 +3442,8 @@ class SignalHub {
         )) || forceAll;
         const wantFuelUds = (anyDisplayOn && !isBev && (wantBelow1 || (wantMap && mapLeftMode === 'eff_power') || (wantPanel && (effEnabled || perfEnabled)) || (wantHud && anyHudEff))) || forceAll;
         const wantOilUds = (anyDisplayOn && !isBev && (wantThermAlerts || wantColdRpmAlerts ||
-            (wantPanel && (perfEnabled || healthEnabled || clMode !== 'off' || crMode === 'oil' || tempGaugeMode === 'oil')) ||
-            (wantMap && (mapLeftMode === 'oil_cool' || mapLeftMode === 'oil_gbx' || mapLeftMode === 'hv_temp' || mapLeftMode === 'auto')) ||
+            (wantPanel && (perfEnabled || healthEnabled || (clMode !== 'off' && clMode !== 'soc12') || crMode === 'oil' || tempGaugeMode === 'oil')) ||
+            (wantMap && (mapLeftMode === 'oil_cool' || mapLeftMode === 'oil_gbx' || mapLeftMode === 'oil' || mapLeftMode === 'hv_temp' || mapLeftMode === 'auto' || mapRightMode === 'oil')) ||
             (wantHud && anyHudTemps))) || forceAll;
 
         this._demand = {
@@ -3464,8 +3464,8 @@ class SignalHub {
             hvUds: wantHvUds,
             fuelUds: wantFuelUds,
             oilUds: wantOilUds,
-            v12Uds: (anyDisplayOn && (wantElecAlerts || (wantPanel && (healthEnabled || perfEnabled || crMode === 'auto' || crMode === 'soc12' || crMode === 'v12' || clMode === 'soc12' || (isBev && clMode === 'auto'))) || (wantMap && (mapRightMode === 'auto' || mapRightMode === 'soc12' || mapRightMode === 'v12')) || (wantHud && anyHudSoc12))) || forceAll,
-            gbxUds: (anyDisplayOn && !isBev && (wantThermAlerts || (wantPanel && (perfEnabled || healthEnabled || clMode === 'oil_gbx' || (isIce && clMode === 'auto') || crMode === 'gbx')) || (wantMap && (mapLeftMode === 'oil_gbx' || mapRightMode === 'gbx')))) || forceAll,
+            v12Uds: (anyDisplayOn && (wantElecAlerts || (wantPanel && (healthEnabled || perfEnabled || crMode === 'auto' || crMode === 'soc12' || crMode === 'v12' || clMode === 'soc12' || (isBev && clMode === 'auto'))) || (wantMap && (mapRightMode === 'auto' || mapRightMode === 'soc12' || mapRightMode === 'v12' || mapLeftMode === 'soc12' || (isBev && mapLeftMode === 'auto'))) || (wantHud && anyHudSoc12))) || forceAll,
+            gbxUds: (anyDisplayOn && !isBev && (wantThermAlerts || (wantPanel && (perfEnabled || healthEnabled || clMode === 'oil_gbx' || (isIce && clMode === 'auto') || crMode === 'gbx')) || (wantMap && (mapLeftMode === 'oil_gbx' || (isIce && mapLeftMode === 'auto') || mapRightMode === 'gbx')))) || forceAll,
             iatUds: (anyDisplayOn && !isBev && ((wantPanel && perfEnabled && resolvedVeh !== 'phev') || (wantPanel && (crMode === 'iat' || crMode === 'auto')) || (wantMap && (mapRightMode === 'iat' || mapRightMode === 'auto')))) || forceAll,
         };
 

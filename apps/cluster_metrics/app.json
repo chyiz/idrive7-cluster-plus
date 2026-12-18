@@ -404,6 +404,7 @@
         "gearDisplay",
         "cabinTempDisplay",
         "hvSocGauge",
+        "tempGaugeOverlay",
         "brakeIndicator",
         "iceChargeBar",
         [
@@ -1206,8 +1207,13 @@
       "key": "hudLine3",
       "label": "HUD Line 3 (bottom)",
       "type": "choice",
-      "default": "brake",
+      "default": "auto",
+      "reset": 2,
       "options": [
+        [
+          "auto",
+          "Auto (Brake on EV / Hybrid)"
+        ],
         [
           "brake",
           "Friction brake bar"
@@ -1250,9 +1256,37 @@
     },
     {
       "key": "hvSocGauge",
-      "label": "HV battery % on gauge (PHEV)",
+      "label": "HV battery % on gauge",
       "type": "bool",
       "default": true
+    },
+    {
+      "key": "tempGaugeOverlay",
+      "label": "Temperature on gauge",
+      "type": "choice",
+      "default": "auto",
+      "options": [
+        [
+          "auto",
+          "Auto (by vehicle)"
+        ],
+        [
+          "coolant",
+          "Coolant temp"
+        ],
+        [
+          "oil",
+          "Engine oil temp"
+        ],
+        [
+          "batt",
+          "HV battery temp"
+        ],
+        [
+          "off",
+          "Off"
+        ]
+      ]
     },
     {
       "key": "cornerRightDisplay",
@@ -1263,7 +1297,7 @@
       "options": [
         [
           "auto",
-          "Auto (12V % / 12V V / IAT)"
+          "Auto (by vehicle)"
         ],
         [
           "soc12",
@@ -1272,6 +1306,14 @@
         [
           "batt",
           "HV battery temp"
+        ],
+        [
+          "hv_volts",
+          "HV pack voltage"
+        ],
+        [
+          "oil",
+          "Engine oil temp"
         ],
         [
           "gbx",
@@ -1297,10 +1339,15 @@
     },
     {
       "key": "cornerLeftDisplay",
-      "label": "Bottom-left temperatures",
+      "label": "Bottom-left indicator",
       "type": "choice",
-      "default": "oil_cool",
+      "default": "auto",
+      "reset": 2,
       "options": [
+        [
+          "auto",
+          "Auto (by vehicle)"
+        ],
         [
           "oil_cool",
           "Oil + Coolant"
@@ -1308,6 +1355,14 @@
         [
           "oil_gbx",
           "Oil + Gearbox oil"
+        ],
+        [
+          "oil",
+          "Engine oil only"
+        ],
+        [
+          "soc12",
+          "12V battery %"
         ],
         [
           "off",
@@ -1371,8 +1426,13 @@
       "key": "brakeIndicator",
       "label": "Friction brake indicator",
       "type": "choice",
-      "default": "bar_num",
+      "default": "auto",
+      "reset": 2,
       "options": [
+        [
+          "auto",
+          "Auto (by vehicle)"
+        ],
         [
           "bar_num",
           "Bar + Force"
@@ -1699,8 +1759,13 @@
       "key": "mapLeftDisplay",
       "label": "Map left readout",
       "type": "choice",
-      "default": "oil_cool",
+      "default": "auto",
+      "reset": 2,
       "options": [
+        [
+          "auto",
+          "Auto (by vehicle)"
+        ],
         [
           "oil_cool",
           "Oil + Coolant"
@@ -1708,6 +1773,14 @@
         [
           "oil_gbx",
           "Oil + Gearbox oil"
+        ],
+        [
+          "oil",
+          "Engine oil only"
+        ],
+        [
+          "soc12",
+          "12V battery %"
         ],
         [
           "eff_power",
@@ -1731,7 +1804,7 @@
       "options": [
         [
           "auto",
-          "Auto (12V % / 12V V / IAT)"
+          "Auto (by vehicle)"
         ],
         [
           "soc12",
@@ -1740,6 +1813,14 @@
         [
           "batt",
           "HV battery temp"
+        ],
+        [
+          "hv_volts",
+          "HV pack voltage"
+        ],
+        [
+          "oil",
+          "Engine oil temp"
         ],
         [
           "gbx",
@@ -1777,8 +1858,13 @@
       "key": "mapRightBrake",
       "label": "Map friction brake bar",
       "type": "choice",
-      "default": "bar_num",
+      "default": "auto",
+      "reset": 2,
       "options": [
+        [
+          "auto",
+          "Auto (by vehicle)"
+        ],
         [
           "bar_num",
           "Bar + Force"
