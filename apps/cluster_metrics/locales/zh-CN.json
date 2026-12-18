@@ -815,6 +815,10 @@
     "cid.warn.gearBody1": "在部分宝马仪表盘（如插电混动车型）上，将挡位数字向左移至 1461 px 以内可能会在右侧表盘触发黑色遮挡框。",
     "cid.warn.gearBody2": "如出现黑框，请将此滑块调回 1461 px（或关闭“D 挡旁”显示），然后挂入 P 挡再切回 D 挡即可消除。",
     "cid.warn.dontShow": "不再显示此提示",
-    "cid.warn.confirm": "我已知晓，继续解锁"
+    "cid.warn.confirm": "我已知晓，继续解锁",
+    "cid.veh.phev": "插电混动",
+    "cid.veh.ice": "燃油车",
+    "cid.veh.bev": "纯电动",
+    "cid.desc.vehicle": "启动时自动识别您的 BMW 车型。可在下方手动选择，自定义仪表布局与显示项。"
   }
 }

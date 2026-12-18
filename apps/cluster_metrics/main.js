@@ -1054,9 +1054,14 @@ mgu.run({
                         ? ('  |  ' + tr(lang, 'ui.main.activeAlerts', 'Active: {0}', model.profile.alerts.length)) : ''));
             setTwoRow('TAB_ALERTS', trRhmi(lang, 'Smart Alerts'), alLine);
 
+            const vehLabel = model.profile.vehicleType === 'bev'
+                ? tr(lang, 'cid.veh.bev', 'Pure Electric')
+                : (model.profile.vehicleType === 'ice'
+                    ? tr(lang, 'cid.veh.ice', 'Gas / Diesel')
+                    : tr(lang, 'cid.veh.phev', 'Plug-in Hybrid'));
             const sysLine = tr(lang, 'ui.main.units', 'Units: {0}', units.system.toUpperCase()) +
                 '  |  ' + lang.toUpperCase() +
-                '  |  ' + model.profile.vehicleType.toUpperCase();
+                '  |  ' + vehLabel;
             setTwoRow('TAB_SYSTEM', trRhmi(lang, 'Units, Language & Vehicle'), sysLine);
 
             const diagLine = (t.demo ? tr(lang, 'ui.main.demo', 'Demo') : tr(lang, 'ui.main.live', 'Live')) +

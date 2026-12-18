@@ -9962,6 +9962,79 @@ function inBox(x, y, box) {
         });
     });
 
+    /* 83. CID Settings UI: Vehicle type override with detected chassis subtitle, tempGaugeOverlay & cornerLeftDisplay pickers, and every readout turn-offable */
+    await test('CID UI exposes vehicle model override, tempGaugeOverlay & corner pickers, and Off option on every readout', () => {
+        const { CidUi } = require(path.join(APP_DIR, 'cid_ui'));
+        const appSpec = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'app.json'), 'utf8'));
+        const vals = {};
+        appSpec.settings.forEach((x) => { vals[x.key] = x.default; });
+        const settings = {
+            values: vals,
+            get: (k) => vals[k],
+            set: (k, v) => { vals[k] = v; },
+            item: (k) => appSpec.settings.find((x) => x.key === k),
+        };
+        let curLang = 'en';
+        let curProfile = { vehicleType: 'ice', chassis: 'G20', alerts: [] };
+        const cid = new CidUi({
+            settings, spec: appSpec,
+            getLang: () => curLang,
+            getModel: () => ({
+                telemetry: { driveMode: 'comfort' },
+                units: { system: 'metric', tempUnit: 'C', pressUnit: 'bar' },
+                profile: curProfile,
+            }),
+        });
+
+        // 1. Auto vehicle label shows detected powertrain + chassis; manual override switches cleanly
+        assert.strictEqual(cid._vehicleDisplayLabel({ profile: { vehicleType: 'ice', chassis: 'G20' } }, vals, 'en'), 'Auto (Gas / Diesel · G20)');
+        assert.strictEqual(cid._vehicleDisplayLabel({ profile: { vehicleType: 'bev', chassis: 'G08' } }, vals, 'en'), 'Auto (Pure Electric · G08)');
+        assert.strictEqual(cid._vehicleDisplayLabel({ profile: { vehicleType: 'phev', chassis: 'G30' } }, vals, 'en'), 'Auto (Plug-in Hybrid · G30)');
+
+        // Open Units & System -> open Vehicle type picker -> pick Pure Electric ('bev')
+        cid.openView('system');
+        cid.renderToSurface(cid._rec);
+        cid.openPicker('vehicle', 'Vehicle type', 'desc');
+        assert.deepStrictEqual(cid.picker.opts.map((o) => o[0]), ['auto', 'phev', 'ice', 'bev'], 'Vehicle type picker must offer Auto, PHEV, ICE & BEV');
+        cid.renderToSurface(cid._rec);
+        const bevHit = cid.hits.find((h) => h.overlay && h.focusable && h.y >= 400);
+        assert(bevHit, 'BEV choice row must have an interactive hit in picker drawer');
+        vals.vehicle = 'bev';
+        assert(cid._vehicleDisplayLabel({ profile: curProfile }, vals, 'en').indexOf('Pure Electric') >= 0, 'Manual BEV override must display Pure Electric label');
+        cid.closeOverlay();
+
+        // 2. Every choice readout setting exposes an explicit 'off' option
+        ['cornerLeftDisplay', 'cornerRightDisplay', 'tempGaugeOverlay', 'brakeIndicator', 'gearDisplay',
+            'belowSpeedLine1', 'belowSpeedLine2', 'mapLeftDisplay', 'mapRightDisplay', 'mapRightBrake',
+            'hudLine1', 'hudLine2', 'hudLine3', 'hudHeadway', 'clusterSlotMode', 'hudMode'].forEach((k) => {
+            const opts = cid._settingChoices(k, 'en').map((o) => o[0]);
+            assert(opts.indexOf('off') >= 0, 'Setting ' + k + ' must include an "off" option');
+        });
+        assert(cid._settingChoices('tempGaugeOverlay', 'en').map((o) => o[0]).includes('coolant'));
+        assert(cid._settingChoices('tempGaugeOverlay', 'en').map((o) => o[0]).includes('oil'));
+        assert(cid._settingChoices('tempGaugeOverlay', 'en').map((o) => o[0]).includes('batt'));
+        assert(cid._settingChoices('cornerLeftDisplay', 'en').map((o) => o[0]).includes('soc12'));
+        assert(cid._settingChoices('cornerRightDisplay', 'en').map((o) => o[0]).includes('hv_volts'));
+        assert(cid._settingChoices('cornerRightDisplay', 'en').map((o) => o[0]).includes('oil'));
+
+        // 3. Render all updated CID views cleanly in EN, ES, ZH-CN without throwing
+        ['en', 'es', 'zh-CN'].forEach((l) => {
+            curLang = l;
+            cid.goHome();
+            cid.renderToSurface(cid._rec);
+            cid.openView('cluster');
+            cid.setClusterSub('readouts');
+            cid.renderToSurface(cid._rec);
+            vals.clusterSlotMode = 'map_only';
+            cid.renderToSurface(cid._rec);
+            vals.clusterSlotMode = 'panel_only';
+            cid.openView('hud');
+            cid.renderToSurface(cid._rec);
+            cid.openView('system');
+            cid.renderToSurface(cid._rec);
+        });
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {

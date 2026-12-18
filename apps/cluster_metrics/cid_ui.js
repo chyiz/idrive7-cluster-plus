@@ -934,6 +934,23 @@ class CidUi {
         return String(val == null ? '' : val);
     }
 
+    _vehicleDisplayLabel(model, s, lang) {
+        const pref = (s && s.vehicle) || 'auto';
+        if (pref !== 'auto') {
+            return this._settingOptionLabel('vehicle', pref, lang);
+        }
+        const prof = model && model.profile;
+        const vt = prof && prof.vehicleType;
+        const detName = vt === 'bev'
+            ? tr(lang, 'cid.veh.bev', 'Pure Electric')
+            : (vt === 'ice'
+                ? tr(lang, 'cid.veh.ice', 'Gas / Diesel')
+                : (vt === 'phev' ? tr(lang, 'cid.veh.phev', 'Plug-in Hybrid') : ''));
+        if (!detName) return this._settingOptionLabel('vehicle', 'auto', lang);
+        const ch = prof && prof.chassis ? (' · ' + prof.chassis) : '';
+        return trRhmi(lang, 'Auto') + ' (' + detName + ch + ')';
+    }
+
     // ==================== TOUCH & ROTARY CONTROLLER INPUT ====================
 
     handleTouch(phase, x, y) {
@@ -1605,7 +1622,7 @@ class CidUi {
         const alOn = modes.alertsEnabled;
 
         const wNames = activeWidgets.map((id) => tr(lang, 'widget.' + id + '.short', WIDGET_META[id].shortDef)).join(', ');
-        const mapLeftVal = s.mapLeftDisplay !== undefined ? s.mapLeftDisplay : (s.cornerLeftDisplay || 'oil_cool');
+        const mapLeftVal = s.mapLeftDisplay !== undefined ? s.mapLeftDisplay : (s.cornerLeftDisplay || 'auto');
         const mapRightVal = s.mapRightDisplay !== undefined ? s.mapRightDisplay : (s.cornerRightDisplay || 'auto');
         const mapLeftLbl = this._settingOptionLabel('mapLeftDisplay', mapLeftVal, lang);
         const mapRightLbl = this._settingOptionLabel('mapRightDisplay', mapRightVal, lang);
@@ -1737,7 +1754,7 @@ class CidUi {
         const langDisplay = this._settingOptionLabel('language', s.language || 'auto', lang);
         const unitDisplay = units.system === 'metric' ? tr(lang, 'cid.unit.metric', 'Metric') : units.system.toUpperCase();
         const sysSummary = unitDisplay + ' · ' + langDisplay + ' · ' +
-            this._settingOptionLabel('vehicle', s.vehicle || 'auto', lang);
+            this._vehicleDisplayLabel(model, s, lang);
         c.textClipped(sysSummary, sx + 88, botY + 124, 26, COL.textMute, botW - 140, { font: 'label' });
         this._drawChevronRight(c, sx + botW - 36, botY + Math.round(botH / 2), COL.textMute);
         this._addHit(sx, botY, botW, botH, () => this.openView('system'));
@@ -1945,7 +1962,7 @@ class CidUi {
         let maxBottom = bodyY;
 
         if (modes.clusterMode === 'map_only') {
-            const mapLeftVal = s.mapLeftDisplay !== undefined ? s.mapLeftDisplay : (s.cornerLeftDisplay || 'oil_cool');
+            const mapLeftVal = s.mapLeftDisplay !== undefined ? s.mapLeftDisplay : (s.cornerLeftDisplay || 'auto');
             const mapRightVal = s.mapRightDisplay !== undefined ? s.mapRightDisplay : (s.cornerRightDisplay || 'auto');
             const mapRightGearOn = s.mapRightGear !== undefined ? (s.mapRightGear !== false) : ((s.gearDisplay || 'next_to_d') === 'next_to_d');
 
@@ -1986,6 +2003,7 @@ class CidUi {
             y2 = this._drawCheckRow(c, col2X, y2, colW, trRhmi(lang, 'Show current gear (D1-D8)'), null,
                 mapRightGearOn, () => this._setSetting('mapRightGear', !mapRightGearOn), accent, clip);
             y2 = this._drawSegmentRow(c, col2X, y2, colW, trRhmi(lang, 'Map friction brake bar'), 'mapRightBrake', [
+                ['auto', trRhmi(lang, 'Auto')],
                 ['bar_num', tr(lang, 'cid.short.barForce', 'Bar + Force')],
                 ['bar_only', trRhmi(lang, 'Bar only')],
                 ['off', trRhmi(lang, 'Off')],
@@ -2085,11 +2103,9 @@ class CidUi {
             y1 = this._drawCheckRow(c, x, y1, colW, trRhmi(lang, 'Below speed Line 2 (bottom)'), trRhmi(lang, 'Power / RPM & Boost'),
                 bs2On, () => this._setSetting('belowSpeedLine2', bs2On ? 'off' : 'power'), accent, clip);
             y1 = this._drawSectionHeader(c, x, y1 + 8, colW, trRhmi(lang, 'Bottom Corners'), null, null, clip);
-            y1 = this._drawSegmentRow(c, x, y1, colW, trRhmi(lang, 'Bottom-left temperatures'), 'cornerLeftDisplay', [
-                ['oil_cool', trRhmi(lang, 'Oil + Coolant')],
-                ['oil_gbx', trRhmi(lang, 'Oil + Gearbox oil')],
-                ['off', trRhmi(lang, 'Off')],
-            ], accent, clip);
+            y1 = this._drawPickerRow(c, x, y1, colW, trRhmi(lang, 'Bottom-left indicator'),
+                this._settingOptionLabel('cornerLeftDisplay', s.cornerLeftDisplay || 'auto', lang),
+                () => this.openPicker('cornerLeftDisplay', trRhmi(lang, 'Bottom-left indicator')), clip);
             y1 = this._drawPickerRow(c, x, y1, colW, trRhmi(lang, 'Bottom-right indicator'),
                 this._settingOptionLabel('cornerRightDisplay', s.cornerRightDisplay || 'auto', lang),
                 () => this.openPicker('cornerRightDisplay', trRhmi(lang, 'Bottom-right indicator')), clip);
@@ -2102,14 +2118,18 @@ class CidUi {
                 ['off', trRhmi(lang, 'Off')],
             ], accent, clip);
             y2 = this._drawSegmentRow(c, col2X, y2, colW, trRhmi(lang, 'Friction brake indicator'), 'brakeIndicator', [
+                ['auto', trRhmi(lang, 'Auto')],
                 ['bar_num', tr(lang, 'cid.short.barForce', 'Bar + Force')],
                 ['bar_only', trRhmi(lang, 'Bar only')],
                 ['off', trRhmi(lang, 'Off')],
             ], accent, clip);
             y2 = this._drawCheckRow(c, col2X, y2, colW, trRhmi(lang, 'Cabin temperature'), null,
                 s.cabinTempDisplay !== false, () => this._toggleSetting('cabinTempDisplay'), accent, clip);
-            y2 = this._drawCheckRow(c, col2X, y2, colW, trRhmi(lang, 'HV battery % on gauge (PHEV)'), null,
+            y2 = this._drawCheckRow(c, col2X, y2, colW, trRhmi(lang, 'HV battery % on gauge'), null,
                 s.hvSocGauge !== false, () => this._toggleSetting('hvSocGauge'), accent, clip);
+            y2 = this._drawPickerRow(c, col2X, y2, colW, trRhmi(lang, 'Temperature on gauge'),
+                this._settingOptionLabel('tempGaugeOverlay', s.tempGaugeOverlay || 'auto', lang),
+                () => this.openPicker('tempGaugeOverlay', trRhmi(lang, 'Temperature on gauge')), clip);
             y2 = this._drawCheckRow(c, col2X, y2, colW, trRhmi(lang, 'Engine battery-charge bar (PHEV)'), null,
                 s.iceChargeBar !== false, () => this._toggleSetting('iceChargeBar'), accent, clip);
             maxBottom = Math.max(y1, y2) + this.detailScroll;
@@ -2376,7 +2396,7 @@ class CidUi {
             this._settingOptionLabel('hudLine2', s.hudLine2 || 'power', lang),
             () => this.openPicker('hudLine2', trRhmi(lang, 'HUD Line 2 (middle)')), clip);
         y2 = this._drawPickerRow(c, col2X, y2, colW, tr(lang, 'cid.hud.line3', 'Line 3 (bottom)'),
-            this._settingOptionLabel('hudLine3', s.hudLine3 || 'brake', lang),
+            this._settingOptionLabel('hudLine3', s.hudLine3 || 'auto', lang),
             () => this.openPicker('hudLine3', trRhmi(lang, 'HUD Line 3 (bottom)')), clip);
         y2 = this._drawSectionHeader(c, col2X, y2 + 8, colW, trRhmi(lang, 'Position'), null, null, clip);
         y2 = this._drawSliderRow(c, col2X, y2, colW, tr(lang, 'cid.hud.offsetX', 'Horizontal offset'), 'hudNudgeX', -40, 40, 10, fmtSignedPx(s.hudNudgeX), accent, clip);
@@ -2629,8 +2649,12 @@ class CidUi {
             this._settingOptionLabel('language', s.language || 'auto', lang),
             () => this.openPicker('language', trRhmi(lang, 'Language')), clip);
         y1 = this._drawPickerRow(c, x, y1, colW, trRhmi(lang, 'Vehicle type'),
-            this._settingOptionLabel('vehicle', s.vehicle || 'auto', lang),
-            () => this.openPicker('vehicle', trRhmi(lang, 'Vehicle type')), clip);
+            this._vehicleDisplayLabel(model, s, lang),
+            () => this.openPicker(
+                'vehicle',
+                trRhmi(lang, 'Vehicle type'),
+                tr(lang, 'cid.desc.vehicle', 'Automatically detected at startup from your BMW. Select a vehicle type below to override layouts and indicators.')
+            ), clip);
 
         y1 = this._drawSectionHeader(c, x, y1 + 12, colW, trRhmi(lang, 'About'), null, null, clip);
         // Cluster+ Version (info row)

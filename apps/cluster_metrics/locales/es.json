@@ -808,6 +808,10 @@
     "cid.warn.gearBody1": "En algunos cuadros BMW (como híbridos enchufables), mover el número de marcha a la izquierda de 1461 px puede mostrar un recuadro negro en el indicador derecho.",
     "cid.warn.gearBody2": "Si aparece, mueve este control de nuevo a 1461 px (o desactiva Junto a D) y luego cambia a P y de nuevo a D para borrarlo.",
     "cid.warn.dontShow": "No volver a mostrar este aviso",
-    "cid.warn.confirm": "Entiendo, desbloquear"
+    "cid.warn.confirm": "Entiendo, desbloquear",
+    "cid.veh.phev": "Híbrido enchufable",
+    "cid.veh.ice": "Gasolina / Diésel",
+    "cid.veh.bev": "Eléctrico puro",
+    "cid.desc.vehicle": "Detectado automáticamente al iniciar según tu BMW. Selecciona un tipo de vehículo abajo para cambiar el diseño y los indicadores."
   }
 }
