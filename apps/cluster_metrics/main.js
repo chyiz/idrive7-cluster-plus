@@ -427,12 +427,16 @@ function createBackgroundRuntime(bg) {
     const effTracker = new EfficiencyTracker();
     const profileCachePath = dataDir ? path.join(dataDir, 'vehicle_profile.json') : null;
     const profileEval = new VehicleProfile({ cachePath: profileCachePath, log });
-    let prevAnyDisplayOn = resolveDisplayModes(settings.values).anyDisplayOn;
     let lastDemandVehicleType = (profileEval.cachedIdentity && profileEval.cachedIdentity.vehicleType) || null;
+    let lastDemandHudAvailable = Boolean(
+        settings.get('forceHud') === true ||
+        !(profileEval.cachedIdentity && profileEval.cachedIdentity.hasHud === false)
+    );
+    let prevAnyDisplayOn = resolveDisplayModes(settings.values, { hudAvailable: lastDemandHudAvailable }).anyDisplayOn;
     const deferSecMs = process.env.CLUSTER_METRICS_BENCH === '1' ? 0 : 250;
     const hub = new SignalHub(bg, {
         deferSecondaryMs: deferSecMs,
-        initialDemand: { diagVisible: false, vehicleType: lastDemandVehicleType },
+        initialDemand: { diagVisible: false, vehicleType: lastDemandVehicleType, hudAvailable: lastDemandHudAvailable },
         onFirstLiveSignal: () => {
             if (log && typeof log.info === 'function') {
                 log.info('[boot] first live signal (+' + bootMs() + 'ms)');
@@ -508,9 +512,15 @@ function createBackgroundRuntime(bg) {
             const units = hub.resolvedUnits();
             const lang = resolveLanguage(settings.get('language'), telemetry.displayLanguage);
             const profile = profileEval.evaluate(telemetry, settings.values, units, now, lang);
-            if (profile.vehicleType && profile.vehicleType !== lastDemandVehicleType) {
-                lastDemandVehicleType = profile.vehicleType;
-                hub.syncDemand(settings.values, { diagVisible: state.diagVisible, vehicleType: lastDemandVehicleType });
+            const effHudAvail = Boolean(profile.hasHud !== false);
+            if ((profile.vehicleType && profile.vehicleType !== lastDemandVehicleType) || effHudAvail !== lastDemandHudAvailable) {
+                if (profile.vehicleType) lastDemandVehicleType = profile.vehicleType;
+                lastDemandHudAvailable = effHudAvail;
+                hub.syncDemand(settings.values, {
+                    diagVisible: state.diagVisible,
+                    vehicleType: lastDemandVehicleType,
+                    hudAvailable: lastDemandHudAvailable,
+                });
             }
             const efficiency = effTracker.update({
                 speedKmh: telemetry.speedKmh,
@@ -609,7 +619,7 @@ function createBackgroundRuntime(bg) {
         try { state.tick(Date.now(), false); } catch (e) { /* ignore */ }
     };
     hub.onCallStateChange = () => {
-        const modes = resolveDisplayModes(settings.values);
+        const modes = resolveDisplayModes(settings.values, { hudAvailable: lastDemandHudAvailable });
         if ((modes.wantCluster && settings.get('clusterCallYield') === true) || modes.wantHud) {
             try { state.tick(Date.now(), false); } catch (e) { /* ignore */ }
         }
@@ -619,8 +629,16 @@ function createBackgroundRuntime(bg) {
     hub.start();
 
     settings.onChange(() => {
-        hub.syncDemand(settings.values, { diagVisible: state.diagVisible, vehicleType: lastDemandVehicleType });
-        const nowAnyOn = resolveDisplayModes(settings.values).anyDisplayOn;
+        lastDemandHudAvailable = Boolean(
+            settings.get('forceHud') === true ||
+            profileEval.detectedHasHud !== false
+        );
+        hub.syncDemand(settings.values, {
+            diagVisible: state.diagVisible,
+            vehicleType: lastDemandVehicleType,
+            hudAvailable: lastDemandHudAvailable,
+        });
+        const nowAnyOn = resolveDisplayModes(settings.values, { hudAvailable: lastDemandHudAvailable }).anyDisplayOn;
         if (!prevAnyDisplayOn && nowAnyOn) {
             if (hub.mediaTracker && typeof hub.mediaTracker.refresh === 'function') {
                 hub.mediaTracker.refresh();
@@ -915,8 +933,14 @@ mgu.run({
 
         function syncAlertPreviewVisibility(force, modelArg) {
             const vc = currentVehicleContext(modelArg);
-            if (!force && lastAlertPrevVis === vc.key) return;
-            lastAlertPrevVis = vc.key;
+            const hudAvail = Boolean(
+                settings.get('forceHud') === true ||
+                !(modelArg && modelArg.profile && modelArg.profile.hasHud === false) &&
+                !(runtime.profileEval && runtime.profileEval.detectedHasHud === false)
+            );
+            const sig = vc.key + '|hud:' + (hudAvail ? 1 : 0);
+            if (!force && lastAlertPrevVis === sig) return;
+            lastAlertPrevVis = sig;
             const previewMap = [
                 ['ALERT_TPMS_LOW', 'tpms_low'],
                 ['ALERT_TPMS_CRIT', 'tpms_crit'],
@@ -933,6 +957,10 @@ mgu.run({
                 const compName = previewMap[i][0];
                 const pk = previewMap[i][1];
                 if (ui.comp(compName)) ui.visible(compName, isAlertPreviewVisibleForVehicle(pk, vc.vt));
+            }
+            const navPrevComps = ['ALERT_NAV_TRAFFIC', 'ALERT_NAV_UNEVEN', 'ALERT_NAV_CAMERA', 'ALERT_NAV_CURVE'];
+            for (let i = 0; i < navPrevComps.length; i++) {
+                if (ui.comp(navPrevComps[i])) ui.visible(navPrevComps[i], hudAvail);
             }
         }
 
@@ -1175,8 +1203,10 @@ mgu.run({
             const units = model.units;
             const sum = renderer.lastSummary || {};
             const hero = sum.hero || { value: '--', unit: '' };
-            const modes = resolveDisplayModes(settings.values);
+            const hudAvail = Boolean(settings.get('forceHud') === true || !(model.profile && model.profile.hasHud === false));
+            const modes = resolveDisplayModes(settings.values, { hudAvailable: hudAvail });
             const anyOn = modes.anyDisplayOn;
+            if (ui.comp('TAB_HUD')) ui.visible('TAB_HUD', hudAvail);
 
             if (renderer.slotStatus && renderer.slotStatus.conflictSlot) {
                 setTwoRow(
@@ -1323,10 +1353,14 @@ mgu.run({
                     : (sum.phoneCallYield ? 'phone call yield'
                         : (sum.showMapOverlay ? 'map 0x100 (BC widget OK)'
                             : (sum.panelAllowed ? ('panel ' + renderer.slotStatus.panelSlot + ' [RW:' + (sum.rightWidgetPage || 'off') + ']') : 'cluster idle'))));
-            const hudNote = sum.hudYieldedToNav ? ('HUD yielded (' + (sum.hudYieldReason || 'nav') + ')')
-                : (sum.wocHudOverlay ? 'HUD 3-line over Waze'
-                    : (sum.showHudAlertCard ? ('HUD Alert (' + (sum.hudNavAlert ? sum.hudNavAlert.title : 'Road') + (sum.hudAlertFlashing ? ' flash' : '') + ')')
-                        : (sum.showOwnHudNav ? ('HUD ' + ((sum.showHudAlertCoexist || sum.showHudAlertBanner) ? 'Alert+Nav' : (sum.showHudRoad ? 'RoadBanner+Nav' : 'FullNav'))) : (sum.showHud ? 'HUD 3-line' : 'HUD off'))));
+            const hudEquipped = Boolean(settings.get('forceHud') === true || !(profile && profile.hasHud === false));
+            const hudForced = Boolean(settings.get('forceHud') === true && profile && profile.detectedHasHud === false);
+            const hudNote = !hudEquipped
+                ? 'HUD not equipped (auto-disabled)'
+                : (sum.hudYieldedToNav ? ('HUD yielded (' + (sum.hudYieldReason || 'nav') + ')')
+                    : (sum.wocHudOverlay ? 'HUD 3-line over Waze'
+                        : (sum.showHudAlertCard ? ('HUD Alert (' + (sum.hudNavAlert ? sum.hudNavAlert.title : 'Road') + (sum.hudAlertFlashing ? ' flash' : '') + ')')
+                            : (sum.showOwnHudNav ? ('HUD ' + ((sum.showHudAlertCoexist || sum.showHudAlertBanner) ? 'Alert+Nav' : (sum.showHudRoad ? 'RoadBanner+Nav' : 'FullNav'))) : (sum.showHud ? ('HUD 3-line' + (hudForced ? ' [forced]' : '')) : 'HUD off')))));
             const fSt = getFontStatus();
             const fontTag = fSt.source === 'bmw_stock_ttf'
                 ? 'BMW TTF'
@@ -1342,24 +1376,30 @@ mgu.run({
 
             const hn = t.hudNav || {};
             const navModeLabel = settings.get('hudNavMode') || 'own_nav_minimap';
-            const navDetail = (hn.summary || tr(lang, 'ui.diag.noActiveRoute', 'No active route')) +
-                (hn.grcDiag ? (' | GRC: ' + hn.grcDiag) : '') +
-                (hn.hudSlots ? (' | DCSM: ' + hn.hudSlots) : '') +
-                ' | ' + tr(lang, 'ui.diag.modePrefix', 'Mode: ') + navModeLabel;
+            const navDetail = !hudEquipped
+                ? tr(lang, 'ui.diag.hudAbsent', 'No Head-Up Display detected (disabled — enable Force HUD in System to override)')
+                : ((hn.summary || tr(lang, 'ui.diag.noActiveRoute', 'No active route')) +
+                    (hn.grcDiag ? (' | GRC: ' + hn.grcDiag) : '') +
+                    (hn.hudSlots ? (' | DCSM: ' + hn.hudSlots) : '') +
+                    ' | ' + tr(lang, 'ui.diag.modePrefix', 'Mode: ') + navModeLabel);
             rows.DIAG_NAV = { title: trRhmi(lang, 'HUD Navigation & Mini-Map Detector'), detail: navDetail };
 
             const ha = t.hudAlerts || {};
             const haStats = ha.stats || {};
             const haMode = settings.get('hudNavAlerts') || 'show_and_yield';
-            const haState = ha.yieldHud
-                ? tr(lang, 'ui.diag.alertsYield', 'YIELDING: {0}', ha.yieldReason || 'alert')
-                : (ha.activeAlert ? tr(lang, 'ui.diag.alertsAlert', 'ALERT: {0}', ha.activeAlert.title) : tr(lang, 'ui.diag.alertsWatching', 'Watching ({0})', haMode));
-            const haDetail = 'Rendered:' + (haStats.rendered || 0) +
-                ' Yielded:' + (haStats.yielded || 0) +
-                ' Unseen:' + (haStats.unseenLogged || 0) +
-                ' | Watchers:' + (haStats.watchers || 0) +
-                (haStats.lastEvent ? (' | Last: ' + haStats.lastEvent) : '') +
-                (ha.logPath ? (' | Log: ' + ha.logPath) : '');
+            const haState = !hudEquipped
+                ? tr(lang, 'ui.diag.hudAbsentShort', 'No HUD')
+                : (ha.yieldHud
+                    ? tr(lang, 'ui.diag.alertsYield', 'YIELDING: {0}', ha.yieldReason || 'alert')
+                    : (ha.activeAlert ? tr(lang, 'ui.diag.alertsAlert', 'ALERT: {0}', ha.activeAlert.title) : tr(lang, 'ui.diag.alertsWatching', 'Watching ({0})', haMode)));
+            const haDetail = !hudEquipped
+                ? tr(lang, 'ui.diag.hudAbsent', 'No Head-Up Display detected (disabled — enable Force HUD in System to override)')
+                : ('Rendered:' + (haStats.rendered || 0) +
+                    ' Yielded:' + (haStats.yielded || 0) +
+                    ' Unseen:' + (haStats.unseenLogged || 0) +
+                    ' | Watchers:' + (haStats.watchers || 0) +
+                    (haStats.lastEvent ? (' | Last: ' + haStats.lastEvent) : '') +
+                    (ha.logPath ? (' | Log: ' + ha.logPath) : ''));
             rows.DIAG_HUD_ALERTS = {
                 title: tr(lang, 'ui.diag.alertsTitle', 'HUD Road Alerts & Auto-Yield ({0})', haState),
                 detail: haDetail,
@@ -1368,7 +1408,9 @@ mgu.run({
             const lv = t.leadVehicle || {};
             const hwSetting = settings.get('hudHeadway') || 'full';
             let lvDetail;
-            if (hwSetting === 'off' && !hub.activeWatchers().gapAhead) {
+            if (!hudEquipped) {
+                lvDetail = tr(lang, 'ui.diag.hudAbsent', 'No Head-Up Display detected (disabled — enable Force HUD in System to override)');
+            } else if (hwSetting === 'off' && !hub.activeWatchers().gapAhead) {
                 lvDetail = tr(lang, 'ui.diag.hwOff', 'Disabled in HUD settings (GapVehicleAhead unsubscribed)');
             } else if (lv.active && typeof lv.gapM === 'number') {
                 const distTxt = units.distUnit === 'mi'
@@ -1567,7 +1609,11 @@ mgu.run({
             runtime.diagVisible = anyDiag;
             const pe = runtime.profileEval;
             const curVt = (pe && (pe.detectedType || (pe.cachedIdentity && pe.cachedIdentity.vehicleType))) || null;
-            hub.syncDemand(settings.values, { diagVisible: anyDiag, vehicleType: curVt });
+            const curHudAvail = Boolean(
+                settings.get('forceHud') === true ||
+                !(pe && pe.detectedHasHud === false)
+            );
+            hub.syncDemand(settings.values, { diagVisible: anyDiag, vehicleType: curVt, hudAvailable: curHudAvail });
         }
 
         function triggerReadUdsNow() {

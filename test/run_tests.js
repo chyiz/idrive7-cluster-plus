@@ -7753,7 +7753,7 @@ function inBox(x, y, box) {
 
         // 1. Direct per-surface modes + legacy compatibility
         assert.deepStrictEqual(resolveDisplayModes({ clusterSlotMode: 'off', hudMode: 'off' }), {
-            clusterMode: 'off', hudMode: 'off', alertsEnabled: true,
+            clusterMode: 'off', hudMode: 'off', hudAvailable: true, forceHud: false, alertsEnabled: true,
             wantCluster: false, wantPanel: false, wantMap: false, wantHud: false, anyDisplayOn: false,
         });
         assert.strictEqual(resolveDisplayModes({ clusterSlotMode: 'map_only', hudMode: 'on' }).wantMap, true);
@@ -10599,6 +10599,139 @@ function inBox(x, y, box) {
             },
         }, { hudMode: 'on', hudNavAlerts: 'always_show' }, 2500);
         assert.strictEqual(r.layers.hud_nav.visible, false, 'Active safety WBK yield must ALWAYS override HUD nav preview');
+    });
+
+    await test('Physical HUD auto-detection disables HUD menus, rendering & watchers when absent; Force HUD overrides cleanly', async () => {
+        const { SignalHub, decodeHudHardware } = require(path.join(APP_DIR, 'signals'));
+        const { VehicleProfile } = require(path.join(APP_DIR, 'vehicle_profile'));
+        const { resolveDisplayModes } = require(path.join(APP_DIR, 'lib', 'modes'));
+        const { OverlayRenderer } = require(path.join(APP_DIR, 'overlay_renderer'));
+        const { CidUi } = require(path.join(APP_DIR, 'cid_ui'));
+
+        // 1. decodeHudHardware handles equipped, dimmed/turned-off HUD, unequipped, and empty boot structs cleanly
+        assert.strictEqual(decodeHudHardware(null, null, null).hasHud, null, 'Empty boot state must remain unknown');
+        assert.strictEqual(decodeHudHardware({ displayRadioButton: 255, displayCheckbox: 2147483647 }, null, null).hasHud, null, 'Sentinel-only config must remain unknown');
+        assert.strictEqual(decodeHudHardware({ displayRadioButton: 1, displayCheckbox: 31 }, null, null).hasHud, true, 'Non-zero configurationHUD proves physical HUD');
+        assert.strictEqual(decodeHudHardware(null, null, { statusBacklightHUD3: 'HUD_ANZEIGEBEREIT' }).hasHud, true, 'HUD_ANZEIGEBEREIT proves physical HUD');
+        assert.strictEqual(decodeHudHardware(null, null, { statusBacklightHUD3: 'HUD_NICHT_ANZEIGEBEREIT', statusBrightnessOffsetHUD3: 'HELLIGKEITSSTUFE_0' }).hasHud, true, 'Turned-off HUD with valid brightness step still proves physical HUD');
+        assert.strictEqual(decodeHudHardware({ displayRadioButton: 0, displaySlideController: 0, displayLink: 0, displayCheckbox: 0, listRegisterSportDisplayHUD: 0 }, { listEntryAdditionalDisplayHUD: 0 }, { statusBacklightHUD3: 'SIGNAL_UNBEFUELLT', statusBrightnessOffsetHUD3: 31, statusHeightAdjustmentHUD3: 31, statusRotationAdjustmentHUD: 31 }).hasHud, false, 'Explicit zero configurationHUD + unfilled status proves no HUD');
+
+        // 2. resolveDisplayModes gates HUD when hudAvailable=false, overridden by forceHud=true
+        assert.strictEqual(resolveDisplayModes({ hudMode: 'on', forceHud: false }, { hudAvailable: false }).wantHud, false);
+        assert.strictEqual(resolveDisplayModes({ hudMode: 'on', forceHud: false }, { hudAvailable: false }).hudAvailable, false);
+        assert.strictEqual(resolveDisplayModes({ hudMode: 'on', forceHud: true }, { hudAvailable: false }).wantHud, true);
+        assert.strictEqual(resolveDisplayModes({ hudMode: 'on', forceHud: true }, { hudAvailable: false }).hudAvailable, true);
+
+        // 3. VehicleProfile persists hasHud=false in vehicle_profile.json and restores it on cold boot
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-hud-det-'));
+        const cachePath = path.join(tmpDir, 'vehicle_profile.json');
+        const vp1 = new VehicleProfile({ cachePath });
+        const pNoHud = vp1.evaluate({ hudDetected: false, hudDetectSource: 'kombi_cfg', speedKmh: 0, rpm: 0 }, { vehicle: 'auto', forceHud: false }, unitsMod.US_PRESET, 1000);
+        assert.strictEqual(pNoHud.hasHud, false, 'VehicleProfile must report hasHud=false when detected absent');
+        assert.strictEqual(pNoHud.detectedHasHud, false);
+        const vp2 = new VehicleProfile({ cachePath });
+        assert.strictEqual(vp2.cachedIdentity && vp2.cachedIdentity.hasHud, false, 'hasHud=false must persist across restarts');
+        // Force HUD overrides cached false without overwriting detectedHasHud
+        const pForced = vp2.evaluate({ speedKmh: 0, rpm: 0 }, { vehicle: 'auto', forceHud: true }, unitsMod.US_PRESET, 2000);
+        assert.strictEqual(pForced.hasHud, true, 'forceHud=true must override absent HUD');
+        assert.strictEqual(pForced.detectedHasHud, false);
+
+        // 4. SignalHub never starts NavTracker / HudAlertTracker / GapVehicleAhead when HUD is absent (even with diagVisible=true)
+        const watched = [];
+        const watchHandlers = {};
+        const appSpec = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'app.json'), 'utf8'));
+        const defVals = {};
+        appSpec.settings.forEach((x) => { defVals[x.key] = x.default; });
+        const hub = new SignalHub({
+            signals: {
+                watch(iface, inst, handlers) {
+                    watched.push(iface);
+                    watchHandlers[iface] = handlers;
+                    return Promise.resolve({ shutdown() {} });
+                },
+                proxy(iface) { watched.push(iface); return Promise.resolve({ shutdown() {} }); },
+                on() {},
+            },
+            settings: { values: defVals, get: (k) => defVals[k] },
+            spec: appSpec,
+            log: { info() {}, warn() {}, error() {}, debug() {} },
+        }, { deferSecondaryMs: 0, noDiag: true, initialDemand: { diagVisible: true, hudAvailable: false } });
+        try {
+            hub.start();
+            await new Promise((r) => setTimeout(r, 30));
+            assert.strictEqual(hub.activeWatchers().nav, false, 'NavTracker must stay OFF when car has no HUD');
+            assert.strictEqual(hub.activeWatchers().hudAlerts, false, 'HudAlertTracker must stay OFF when car has no HUD');
+            assert.strictEqual(hub.activeWatchers().gapAhead, false, 'GapVehicleAhead must stay OFF when car has no HUD');
+            assert(watched.indexOf('de.bmw.dass.GapVehicleAhead') < 0, 'Must never subscribe to GapVehicleAhead on non-HUD car');
+            assert(watched.indexOf('de.bmw.infotainment.navigation.guiding.Guidance') < 0, 'Must never subscribe to Guidance on non-HUD car');
+            // SignalHub.snapshot skips HUD tracker polling & returns null hudNav / hudAlerts
+            watchHandlers['de.bmw.infotainment.KombiIF'].configurationHUD({ displayRadioButton: 0, displaySlideController: 0, displayLink: 0, displayCheckbox: 0, listRegisterSportDisplayHUD: 0 });
+            const snap = hub.snapshot(Date.now());
+            assert.strictEqual(snap.hudDetected, false);
+            assert.strictEqual(snap.hudNav, null, 'Must skip NavTracker.snapshot() when HUD is absent');
+            assert.strictEqual(snap.hudAlerts, null, 'Must skip HudAlertTracker.snapshot() when HUD is absent');
+
+            // Enabling forceHud immediately starts HUD trackers
+            defVals.forceHud = true;
+            hub.syncDemand(defVals, { diagVisible: false, hudAvailable: true });
+            assert.strictEqual(hub.activeWatchers().nav, true, 'Force HUD must start NavTracker');
+            assert.strictEqual(hub.activeWatchers().hudAlerts, true, 'Force HUD must start HudAlertTracker');
+        } finally {
+            hub.stop();
+        }
+
+        // 5. OverlayRenderer hides HUD layers completely when profile.hasHud === false
+        const r = new OverlayRenderer({ allowPanel: true, log: { info() {}, warn() {}, error() {} } });
+        r.render({
+            lang: 'en',
+            units: unitsMod.US_PRESET,
+            profile: { vehicleType: 'phev', hasHud: false, detectedHasHud: false, mode: 'ev', alerts: [], alertsByPage: {} },
+            efficiency: {},
+            telemetry: { speedKmh: 50, rpm: 0 },
+        }, { hudMode: 'on', forceHud: false }, 3000);
+        assert.strictEqual(r.lastSummary.showHud, false, 'OverlayRenderer must disable HUD when profile.hasHud=false');
+        assert(!r.layers.hud_metrics || r.layers.hud_metrics.visible === false, 'hud_metrics layer must stay hidden without HUD');
+
+        // 6. CID UI hides HUD Home card, HUD rail item & HUD nav alert previews when absent, and exposes Force HUD in System
+        const vals = Object.assign({}, defVals, { forceHud: false });
+        const settings = { values: vals, get: (k) => vals[k], set: (k, v) => { vals[k] = v; }, item: (k) => appSpec.settings.find((x) => x.key === k) };
+        const cid = new CidUi({
+            settings, spec: appSpec, getLang: () => 'en',
+            getModel: () => ({
+                telemetry: { driveMode: 'comfort' },
+                units: unitsMod.US_PRESET,
+                profile: { vehicleType: 'phev', hasHud: vals.forceHud === true, detectedHasHud: false, alerts: [] },
+            }),
+        });
+        const collectText = () => {
+            const out = [];
+            cid._rec.reset();
+            const spy = Object.create(cid._rec);
+            spy.text = function (s) { out.push(String(s || '')); return cid._rec.text.apply(cid._rec, arguments); };
+            spy.textClipped = function (s) { out.push(String(s || '')); return cid._rec.textClipped.apply(cid._rec, arguments); };
+            cid.renderToSurface(spy);
+            return out;
+        };
+        cid.goHome();
+        const homeNoHud = collectText();
+        assert(!homeNoHud.some((t) => /Head-Up Display/i.test(t)), 'Home Hub must omit Head-Up Display card when HUD is absent');
+        // 2 top cards (2 focusables each) + 2 bottom cards = 6 focusables
+        assert.strictEqual(cid._focusableHits().length, 6, 'No-HUD Home Hub must have 6 focus targets (2 top cards + 2 bottom cards)');
+        cid.openView('system');
+        const sysNoHud = collectText();
+        assert(sysNoHud.some((t) => /Force Head-Up Display/i.test(t)), 'Units & System must expose Force Head-Up Display toggle');
+        assert(!sysNoHud.some((t) => t === 'HUD'), 'Left rail must omit HUD tab when HUD is absent');
+        cid.openView('alerts');
+        cid.setAlertsSub('previews');
+        const prevNoHud = collectText();
+        assert(!prevNoHud.some((t) => /Navigation & Road Alerts/i.test(t)), 'Alert Previews must hide HUD nav alert previews when HUD is absent');
+
+        // Turning Force HUD ON restores HUD card, rail item & previews immediately!
+        vals.forceHud = true;
+        cid.goHome();
+        const homeForced = collectText();
+        assert(homeForced.some((t) => /Head-Up Display/i.test(t)), 'Force Head-Up Display must restore HUD card on Home Hub');
+        assert.strictEqual(cid._focusableHits().length, 8, 'Forced-HUD Home Hub must restore all 8 focus targets');
     });
 
     console.log('\nAll ' + passed + ' tests passed.');

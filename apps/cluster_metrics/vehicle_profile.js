@@ -589,6 +589,8 @@ class VehicleProfile {
         this.chassis = null;
         this.gearboxType = null;
         this.manualGearbox = false;
+        this.detectedHasHud = null; // null until definitively observed (true | false)
+        this.hudDetectSource = 'default';
         this.cachedIdentity = null;
         this._startupWindowStartMs = 0;
         this._seenEv = false;
@@ -605,33 +607,45 @@ class VehicleProfile {
             if (!fs.existsSync(this.cachePath)) return;
             const raw = JSON.parse(fs.readFileSync(this.cachePath, 'utf8'));
             const vt = normalizeVehicleType(raw && raw.vehicleType);
-            if (!vt) return;
+            const cachedHud = (raw && typeof raw.hasHud === 'boolean') ? raw.hasHud : null;
+            if (!vt && cachedHud === null) return;
             this.cachedIdentity = {
                 vehicleType: vt,
                 chassis: typeof raw.chassis === 'string' && raw.chassis ? raw.chassis : null,
                 gearboxType: typeof raw.gearboxType === 'string' && raw.gearboxType ? raw.gearboxType : null,
                 manualGearbox: Boolean(raw.manualGearbox),
+                hasHud: cachedHud,
             };
             this.chassis = this.cachedIdentity.chassis;
             this.gearboxType = this.cachedIdentity.gearboxType;
             this.manualGearbox = this.cachedIdentity.manualGearbox;
+            if (cachedHud !== null) {
+                this.detectedHasHud = cachedHud;
+                this.hudDetectSource = 'cache';
+            }
         } catch (e) { /* ignore malformed cache */ }
     }
 
     _saveCache() {
-        if (!this.cachePath || !this.detectedType) return;
+        const vtToSave = this.detectedType || (this.cachedIdentity && this.cachedIdentity.vehicleType) || null;
+        const hudToSave = typeof this.detectedHasHud === 'boolean'
+            ? this.detectedHasHud
+            : (this.cachedIdentity && typeof this.cachedIdentity.hasHud === 'boolean' ? this.cachedIdentity.hasHud : null);
+        if (!this.cachePath || (!vtToSave && hudToSave === null)) return;
         const payload = {
-            vehicleType: this.detectedType,
+            vehicleType: vtToSave,
             chassis: this.chassis || null,
             gearboxType: this.gearboxType || null,
             manualGearbox: Boolean(this.manualGearbox),
+            hasHud: hudToSave,
             source: this.detectedSource || 'spec',
         };
         if (this.cachedIdentity &&
             this.cachedIdentity.vehicleType === payload.vehicleType &&
             this.cachedIdentity.chassis === payload.chassis &&
             this.cachedIdentity.gearboxType === payload.gearboxType &&
-            this.cachedIdentity.manualGearbox === payload.manualGearbox) {
+            this.cachedIdentity.manualGearbox === payload.manualGearbox &&
+            this.cachedIdentity.hasHud === payload.hasHud) {
             return;
         }
         this.cachedIdentity = {
@@ -639,6 +653,7 @@ class VehicleProfile {
             chassis: payload.chassis,
             gearboxType: payload.gearboxType,
             manualGearbox: payload.manualGearbox,
+            hasHud: payload.hasHud,
         };
         try {
             const dir = path.dirname(this.cachePath);
@@ -829,6 +844,24 @@ class VehicleProfile {
             lang,
         });
 
+        // 1b. Physical Head-Up Display hardware detection (cached in vehicle_profile.json; Force HUD always overrides)
+        if (!t.demo && typeof t.hudDetected === 'boolean') {
+            if (t.hudDetected === true && this.detectedHasHud !== true) {
+                this.detectedHasHud = true;
+                this.hudDetectSource = t.hudDetectSource || 'kombi';
+                this._saveCache();
+            } else if (t.hudDetected === false && this.detectedHasHud !== true) {
+                const changed = this.detectedHasHud !== false;
+                this.detectedHasHud = false;
+                this.hudDetectSource = t.hudDetectSource || 'kombi';
+                if (changed) this._saveCache();
+            }
+        }
+        const detectedHasHud = t.demo ? true : this.detectedHasHud;
+        const forceHud = s.forceHud === true;
+        const hasHud = forceHud ? true : (detectedHasHud !== false);
+        const hudDetectSource = forceHud ? 'override' : (t.demo ? 'demo' : this.hudDetectSource);
+
         return {
             vehicleType,
             detectedType: this.detectedType || (this.cachedIdentity && this.cachedIdentity.vehicleType) || null,
@@ -837,6 +870,9 @@ class VehicleProfile {
             chassis: activeChassis,
             gearboxType: this.gearboxType,
             manualGearbox: Boolean(activeManualGearbox),
+            hasHud,
+            detectedHasHud,
+            hudDetectSource,
             engineOn: this.engineOn,
             mode,
             isEv: mode === 'ev_drive' || mode === 'ev_regen',

@@ -175,7 +175,10 @@
       "statusDisplayElectricalPowerDistribution": "rs",
       "statusShowTimeDate": "rs",
       "timeDateUTC": "rs",
-      "statusActiveCCMessage": "rs"
+      "statusActiveCCMessage": "rs",
+      "configurationHUD": "rs",
+      "configurationHUD2": "rs",
+      "statusHUDSelection": "rs"
     },
     "de.bmw.infotainment.resetlogic.ResetLogic3": {
       "_optional": "Car Status trip range selection (start of trip, last charge, last refuel, individual, factory) and fuel/electric consumption averages",
@@ -745,6 +748,7 @@
         ],
         "language",
         "vehicle",
+        "forceHud",
         [
           "header",
           "HDR_SYS_UNITS",
@@ -1011,6 +1015,12 @@
           "Off (stock BMW HUD)"
         ]
       ]
+    },
+    {
+      "key": "forceHud",
+      "label": "Force Head-Up Display",
+      "type": "bool",
+      "default": false
     },
     {
       "key": "alertsEnabled",

@@ -1298,7 +1298,8 @@ class OverlayRenderer {
             this.slotStatus = inspectClusterSlotConfig(this.confDir);
             this._lastSlotConfAt = now;
         }
-        const modes = resolveDisplayModes(s);
+        const hudAvailable = s.forceHud === true || !(model && model.profile && model.profile.hasHud === false);
+        const modes = resolveDisplayModes(s, { hudAvailable });
         const wantHud = modes.wantHud;
         const wantCluster = modes.wantCluster;
 

@@ -12,8 +12,9 @@
  * Strict Node 8.16.2 (ES2017): zero external dependencies.
  */
 
-function resolveDisplayModes(settingsObj) {
+function resolveDisplayModes(settingsObj, opts) {
     const s = settingsObj || {};
+    const o = opts || {};
     const legacyOff = s.enabled === false;
     const legacyTarget = s.displayTarget;
 
@@ -24,8 +25,11 @@ function resolveDisplayModes(settingsObj) {
         clusterMode = 'map_only';
     }
 
+    const forceHud = s.forceHud === true;
+    const hudAvailable = forceHud ? true : (o.hudAvailable !== false);
+
     let hudMode = 'on';
-    if (legacyOff || legacyTarget === 'cluster' || s.hudMode === 'off') {
+    if (!hudAvailable || legacyOff || legacyTarget === 'cluster' || s.hudMode === 'off') {
         hudMode = 'off';
     }
 
@@ -37,12 +41,14 @@ function resolveDisplayModes(settingsObj) {
     const wantCluster = clusterMode !== 'off';
     const wantPanel = clusterMode === 'panel_only';
     const wantMap = clusterMode === 'map_only';
-    const wantHud = hudMode !== 'off';
+    const wantHud = hudAvailable && hudMode !== 'off';
     const anyDisplayOn = wantCluster || wantHud;
 
     return {
         clusterMode,
         hudMode,
+        hudAvailable,
+        forceHud,
         alertsEnabled,
         wantCluster,
         wantPanel,

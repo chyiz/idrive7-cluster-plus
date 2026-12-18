@@ -303,6 +303,81 @@ function decodeCylindersSpec(raw) {
     return null;
 }
 
+function decodeHudHardware(cfgHud, cfgHud2, statusHud) {
+    const isObj = (v) => Boolean(v && typeof v === 'object' && !Array.isArray(v));
+    const numPos = (v, sentinel) => typeof v === 'number' && isFinite(v) && v > 0 && v < sentinel;
+    const enumStr = (v) => {
+        const u = unwrapEnum(v);
+        return typeof u === 'string' ? u.trim().toUpperCase() : u;
+    };
+
+    let sawCfg = false;
+    let sawCfgExplicitZero = false;
+    if (isObj(cfgHud)) {
+        sawCfg = true;
+        if (numPos(cfgHud.displayRadioButton, 255) ||
+            numPos(cfgHud.displaySlideController, 255) ||
+            numPos(cfgHud.displayLink, 255) ||
+            numPos(cfgHud.listRegisterSportDisplayHUD, 255) ||
+            numPos(cfgHud.displayCheckbox, 2147483647)) {
+            return { hasHud: true, source: 'kombi_cfg' };
+        }
+        if (cfgHud.displayRadioButton === 0 ||
+            cfgHud.displaySlideController === 0 ||
+            cfgHud.displayLink === 0 ||
+            cfgHud.displayCheckbox === 0 ||
+            cfgHud.listRegisterSportDisplayHUD === 0) {
+            sawCfgExplicitZero = true;
+        }
+    }
+    if (isObj(cfgHud2)) {
+        if (numPos(cfgHud2.listEntryAdditionalDisplayHUD, 255)) {
+            return { hasHud: true, source: 'kombi_cfg2' };
+        }
+    }
+    let sawStatus = false;
+    let statusAllInvalid = false;
+    if (isObj(statusHud)) {
+        sawStatus = true;
+        const bl = enumStr(statusHud.statusBacklightHUD3);
+        if (bl === 2 || bl === 'HUD_ANZEIGEBEREIT') {
+            return { hasHud: true, source: 'kombi_status' };
+        }
+        const br = enumStr(statusHud.statusBrightnessOffsetHUD3);
+        const ht = enumStr(statusHud.statusHeightAdjustmentHUD3);
+        const rot = enumStr(statusHud.statusRotationAdjustmentHUD);
+        const validStep = (val, pfx) => {
+            if (typeof val === 'number') return val >= 1 && val <= 21;
+            if (typeof val === 'string') return val.indexOf(pfx) === 0;
+            return false;
+        };
+        if (validStep(br, 'HELLIGKEITSSTUFE_') ||
+            validStep(ht, 'HOEHENSTUFE_') ||
+            validStep(rot, 'DREHSTUFE_')) {
+            return { hasHud: true, source: 'kombi_status' };
+        }
+        if (numPos(statusHud.statusSelectionDisplayHUD3, 2147483647)) {
+            return { hasHud: true, source: 'kombi_status' };
+        }
+        const rb = enumStr(statusHud.statusSelectionRadiobuttonHUD);
+        if ((typeof rb === 'number' && rb >= 0 && rb <= 3) ||
+            (typeof rb === 'string' && rb.indexOf('BEDIENUNG_RADIOBUTTON_') === 0)) {
+            return { hasHud: true, source: 'kombi_status' };
+        }
+        const blUnfilled = bl === 3 || bl === 'SIGNAL_UNBEFUELLT' || bl === 0 || bl === 'INTERNER_FEHLER';
+        const brInvalid = br === 31 || br === 'SIGNAL_UNGUELTIG' || br === 0 || br === 'KEINE_AENDERUNG';
+        const htInvalid = ht === 31 || ht === 'SIGNAL_UNBEFUELLT' || ht === 0 || ht === 'KEINE_AENDERUNG';
+        const rotInvalid = rot === 31 || rot === 'SIGNAL_UNGUELTIG' || rot === 0 || rot === 'KEINE_AENDERUNG';
+        if (blUnfilled && brInvalid && htInvalid && rotInvalid) {
+            statusAllInvalid = true;
+        }
+    }
+    if (sawCfgExplicitZero || (sawCfg && sawStatus && statusAllInvalid)) {
+        return { hasHud: false, source: sawCfgExplicitZero ? 'kombi_cfg' : 'kombi_status' };
+    }
+    return { hasHud: null, source: null };
+}
+
 function decodeVehiclePartType(v) {
     if (!v || typeof v !== 'object') return null;
     const chassis = decodeChassisCode(v.typeVehicle);
@@ -3150,9 +3225,43 @@ class SignalHub {
             },
         });
 
+        const updateHudHardware = () => {
+            const res = decodeHudHardware(this.live.hudCfgRaw, this.live.hudCfg2Raw, this.live.hudStatusRaw);
+            if (res.hasHud === null) return;
+            // Once physical HUD is definitively proven present on this car, never regress to false
+            if (res.hasHud === false && this.live.hudDetected === true) return;
+            const prev = this.live.hudDetected;
+            this.live.hudDetected = res.hasHud;
+            this.live.hudDetectSource = res.source || 'kombi';
+            if (prev !== res.hasHud) {
+                if (this.log && typeof this.log.info === 'function') {
+                    this.log.info('hud hardware detected: ' + (res.hasHud ? 'equipped' : 'absent') + ' (' + this.live.hudDetectSource + ')');
+                }
+                const sVals = (this.ctx && this.ctx.settings && this.ctx.settings.values) || {};
+                const nextExtra = Object.assign({}, this._demandExtra || {}, {
+                    hudAvailable: Boolean(sVals.forceHud === true || res.hasHud !== false),
+                });
+                this.syncDemand(sVals, nextExtra);
+            }
+        };
+
         watch('de.bmw.infotainment.KombiIF', {
             statusActiveCCMessage: (v) => {
                 if (this.hudAlertTracker) this.hudAlertTracker.feedCheckControl(v, Date.now());
+            },
+            configurationHUD: (v) => {
+                this.live.hudCfgRaw = v;
+                updateHudHardware();
+                markReal();
+            },
+            configurationHUD2: (v) => {
+                this.live.hudCfg2Raw = v;
+                updateHudHardware();
+            },
+            statusHUDSelection: (v) => {
+                this.live.hudStatusRaw = v;
+                updateHudHardware();
+                markReal();
             },
             statusRangeTankStatus: (v) => {
                 if (!v || typeof v !== 'object') return;
@@ -3431,7 +3540,14 @@ class SignalHub {
         const ex = this._demandExtra || {};
         const forceAll = Boolean(ex.diagVisible || this.probe.untilMs > Date.now());
 
-        const modes = resolveDisplayModes(s);
+        const hudAvailable = s.forceHud === true
+            ? true
+            : (this.live.hudDetected === true
+                ? true
+                : (this.live.hudDetected === false
+                    ? false
+                    : (ex.hudAvailable !== false)));
+        const modes = resolveDisplayModes(s, { hudAvailable });
         const wantHud = modes.wantHud;
         const wantCluster = modes.wantCluster;
         const wantPanel = modes.wantPanel;
@@ -3462,13 +3578,13 @@ class SignalHub {
 
         const wantBelow1 = wantPanel && s.belowSpeedLine1 !== false && (s.belowSpeedLine1 || 'efficiency') !== 'off';
         const wantBelow2 = wantPanel && s.belowSpeedLine2 !== false && (s.belowSpeedLine2 || 'power') !== 'off';
-        const wantGapAhead = (wantHud && ((s.hudHeadway || 'full') !== 'off' || anyHudHeadway)) || forceAll;
+        const wantGapAhead = hudAvailable && ((wantHud && ((s.hudHeadway || 'full') !== 'off' || anyHudHeadway)) || forceAll);
         const wantClimate = (wantPanel && s.cabinTempDisplay !== false) || (wantMap && mapRightMode === 'cabin') || forceAll;
         const wantMedia = (wantPanel && mediaEnabled) || forceAll;
         const wantConsumption = (wantPanel && effEnabled) || forceAll;
         const wantPerformance = (wantPanel && perfEnabled) || forceAll;
-        const wantNav = wantHud || forceAll;
-        const wantHudAlerts = wantHud || forceAll;
+        const wantNav = hudAvailable && (wantHud || forceAll);
+        const wantHudAlerts = hudAvailable && (wantHud || forceAll);
         const wantClusterCallYield = Boolean(wantCluster && s.clusterCallYield === true);
         const wantCallState = wantClusterCallYield || wantHudAlerts || forceAll;
 
@@ -4703,15 +4819,16 @@ class SignalHub {
             brakeBar,
         });
 
-        const hudNav = this.navTracker.snapshot(now);
+        const runHudTrackers = Boolean(!this._started || this._navActive || this._hudAlertsActive);
+        const hudNav = runHudTrackers ? this.navTracker.snapshot(now) : null;
         const hudAlertsMode = (this.ctx && this.ctx.settings && this.ctx.settings.values && this.ctx.settings.values.hudNavAlerts) || 'show_and_yield';
-        const hudAlerts = this.hudAlertTracker.snapshot(now, {
+        const hudAlerts = runHudTrackers ? this.hudAlertTracker.snapshot(now, {
             mode: hudAlertsMode,
             units: this.resolvedUnits(),
             hudNav,
-        });
-        const navRouteActive = hudNav.routeActive;
-        const navHasLanes = hudNav.hasLanes;
+        }) : null;
+        const navRouteActive = Boolean(hudNav && hudNav.routeActive);
+        const navHasLanes = Boolean(hudNav && hudNav.hasLanes);
         const localClockOffsetMin = (typeof l.carClockOffsetMin === 'number' && isFinite(l.carClockOffsetMin))
             ? l.carClockOffsetMin : null;
         const charging = computeChargingState(this.chargingRaw, {
@@ -4868,6 +4985,8 @@ class SignalHub {
             gbxSecureProgram: l.gbxSecureProgram || null,
             gbxSecureRaw: l.gbxSecureRaw || '',
             vehicleSpec: l.vehicleSpec || (l.vehicleChassis ? { chassis: l.vehicleChassis } : null),
+            hudDetected: typeof l.hudDetected === 'boolean' ? l.hudDetected : null,
+            hudDetectSource: l.hudDetectSource || null,
             hasEv: l.hasEv === true,
             hasFuelTank: l.hasFuelTank !== undefined ? l.hasFuelTank : null,
             hvMaxCapacity: l.hvMaxCapacity !== undefined ? l.hvMaxCapacity : null,
@@ -4944,5 +5063,5 @@ module.exports = {
     decodePositiveEngagement, decodeSailingState, decodeSportPowertrain, decodeBasicDataSetExtras,
     decodeDscPressure, decodeDscPedal, decodeDscRegen, bcToL100, bcEvToKmPerKwh, decodeResetOption, decodeResetLogicData,
     flagActive, gearOf, stageOf, selectionOf, programOf, driveModeOf, decodeMDriveGearbox,
-    decodeVehiclePartType, decodeVehicleType, decodeGearboxSecure,
+    decodeVehiclePartType, decodeVehicleType, decodeGearboxSecure, decodeHudHardware,
 };

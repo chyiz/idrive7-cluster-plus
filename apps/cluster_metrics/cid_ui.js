@@ -54,6 +54,7 @@ const MODEL_DERIVED_KEYS = {
     evEffUnit: true,
     fuelEffUnit: true,
     vehicle: true,
+    forceHud: true,
     demo: true,
 };
 
@@ -254,6 +255,7 @@ class CidUi {
         this._lastDriveMode = 'comfort';
         this._lastLang = null;
         this._lastVehicleType = null;
+        this._lastHudAvailable = true;
 
         // Async optimistic setting commits + trailing slider debounce so CID GPU UI responds
         // immediately instead of blocking behind disk persistence, RHMI sync, and Cluster/HUD repaints.
@@ -451,15 +453,25 @@ class CidUi {
         return this.shown;
     }
 
+    _isHudAvailable(model, settingsObj) {
+        const s = settingsObj || this._effectiveSettings();
+        if (s && s.forceHud === true) return true;
+        const m = model || (this.getModel ? this.getModel() : null);
+        if (m && m.profile && m.profile.hasHud === false) return false;
+        return true;
+    }
+
     onModelTick(model) {
         if (!this.shown) return;
         const lang = this.getLang(model);
         const dm = (model && model.telemetry && model.telemetry.driveMode) || 'comfort';
         const vt = this._vehicleType(model);
-        if (dm !== this._lastDriveMode || lang !== this._lastLang || vt !== this._lastVehicleType) {
+        const hudAvail = this._isHudAvailable(model);
+        if (dm !== this._lastDriveMode || lang !== this._lastLang || vt !== this._lastVehicleType || hudAvail !== this._lastHudAvailable) {
             this._lastDriveMode = dm;
             this._lastLang = lang;
             this._lastVehicleType = vt;
+            this._lastHudAvailable = hudAvail;
             this.requestRedraw(false);
             return;
         }
@@ -1590,13 +1602,18 @@ class CidUi {
         const lang = this.getLang(model);
         const accent = this._accent(model);
         const s = this._effectiveSettings();
-        const modes = resolveDisplayModes(s);
+        const hudAvailable = this._isHudAvailable(model, s);
+        const modes = resolveDisplayModes(s, { hudAvailable });
 
         this._lastDriveMode = (model && model.telemetry && model.telemetry.driveMode) || 'comfort';
         this._lastLang = lang;
         const vtNow = this._vehicleType(model, s);
         const vehOptsNow = this._vehicleOpts(model, s);
         this._lastVehicleType = vtNow;
+        this._lastHudAvailable = hudAvailable;
+        if (!hudAvailable && this.view === 'hud') {
+            this.view = null;
+        }
         if (this.editingSlider && !isSettingVisibleForVehicle(this.editingSlider.key, vtNow, vehOptsNow)) {
             this.editingSlider = null;
         }
@@ -1708,11 +1725,10 @@ class CidUi {
                         savedAlertCount, totalAlertCount)))
             : tr(lang, 'cid.home.alOffSub', 'All alerts paused · {0} monitor preferences saved', savedAlertCount);
 
-        // Top Row: 3 uniform BMW panels filling exact native width & height
+        // Top Row: 3 uniform BMW panels when HUD is equipped, or 2 full-width balanced panels when car has no HUD
         const padX = 28, topY = 20, gap = 20, botH = 174;
-        const cardW = Math.floor((this.w - padX * 2 - gap * 2) / 3);
         const cardH = this.h - topY - gap - botH - 20;
-        const cards = [
+        const allCards = [
             {
                 id: 'cluster',
                 icon: 'cluster',
@@ -1762,6 +1778,8 @@ class CidUi {
                 foot: tr(lang, 'cid.home.alFoot', 'Alerts & previews'),
             },
         ];
+        const cards = modes.hudAvailable ? allCards : allCards.filter((item) => item.id !== 'hud');
+        const cardW = Math.floor((this.w - padX * 2 - gap * (cards.length - 1)) / cards.length);
 
         for (let i = 0; i < cards.length; i++) {
             const card = cards[i];
@@ -1859,7 +1877,7 @@ class CidUi {
         const vt = this._vehicleType(model, s);
         const alertCount = countActiveAlertMonitors(s, vt).active;
 
-        const navItems = [
+        const allNavItems = [
             {
                 id: 'cluster',
                 icon: 'cluster',
@@ -1892,6 +1910,7 @@ class CidUi {
                 sub: tr(lang, 'cid.nav.sensors', '13 live sensors'),
             },
         ];
+        const navItems = modes.hudAvailable ? allNavItems : allNavItems.filter((it) => it.id !== 'hud');
 
         const itemH = Math.floor((this.h - homeH) / navItems.length);
         for (let i = 0; i < navItems.length; i++) {
@@ -2741,9 +2760,11 @@ class CidUi {
             const visiblePreviews = ALERT_PREVIEW_ROWS.filter((row) => isAlertPreviewVisibleForVehicle(row.key, vt));
             y = drawPreviewGrid(visiblePreviews, y);
 
-            // Section 2: Navigation & Road Hazard HUD previews
-            y = this._drawSectionHeader(c, x, y + 12, w, tr(lang, 'cid.hdr.navAlertsPrev', 'Navigation & Road Alerts (HUD)'), null, null, clip);
-            y = drawPreviewGrid(HUD_NAV_PREVIEW_ROWS, y);
+            // Section 2: Navigation & Road Hazard HUD previews (only when HUD is available)
+            if (modes.hudAvailable) {
+                y = this._drawSectionHeader(c, x, y + 12, w, tr(lang, 'cid.hdr.navAlertsPrev', 'Navigation & Road Alerts (HUD)'), null, null, clip);
+                y = drawPreviewGrid(HUD_NAV_PREVIEW_ROWS, y);
+            }
             maxBottom = y + this.detailScroll;
         }
 
@@ -2773,6 +2794,15 @@ class CidUi {
                 trRhmi(lang, 'Vehicle type'),
                 tr(lang, 'cid.desc.vehicle', 'Automatically detected at startup from your BMW. Select a vehicle type below to override layouts and indicators.')
             ), clip);
+        const detHud = model && model.profile ? model.profile.detectedHasHud : null;
+        const forceHudSub = s.forceHud === true
+            ? tr(lang, 'cid.sys.forceHudOn', 'Forced on (override active)')
+            : (detHud === false
+                ? tr(lang, 'cid.sys.forceHudAbsent', 'No HUD detected · Turn on to override')
+                : (detHud === true
+                    ? tr(lang, 'cid.sys.forceHudFound', 'Head-Up Display detected on vehicle')
+                    : tr(lang, 'cid.sys.forceHudAuto', 'Auto-detected from vehicle')));
+        y1 = this._drawCheckRow(c, x, y1, colW, trRhmi(lang, 'Force Head-Up Display'), forceHudSub, s.forceHud === true, () => this._setSetting('forceHud', !(s.forceHud === true)), accent, clip);
 
         y1 = this._drawSectionHeader(c, x, y1 + 12, colW, trRhmi(lang, 'About'), null, null, clip);
         // Cluster+ Version (info row)
