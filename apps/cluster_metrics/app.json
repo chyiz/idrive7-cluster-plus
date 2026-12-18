@@ -4,6 +4,8 @@
   "description": "Stock+ instrument cluster & HUD overlay for BMW iDrive 7: live efficiency & power, active gear, cabin & powertrain temps, HV battery %, hydraulic brake & charging bars, Media/Efficiency/Performance/Health widgets, and HUD navigation",
   "version": "0.10.0",
   "autostart": true,
+  "priority": "PRIO_MEDIUM",
+  "backgroundPriority": 150,
   "license": "GPL-3.0-only",
   "vendor": "chyiz",
   "bundleNotices": [

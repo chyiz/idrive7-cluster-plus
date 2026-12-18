@@ -276,8 +276,19 @@ function buildPreviewAlertByKey(key, units, seq, liveTpms, lang) {
     return null;
 }
 
+function monoMs() {
+    const t = process.hrtime();
+    return Math.max(1, Math.floor(t[0] * 1000 + t[1] / 1e6));
+}
+
+const PROC_START_MONO_MS = monoMs();
+
 function createBackgroundRuntime(bg) {
     const { settings, log, dataDir } = bg;
+    const bootMs = () => Math.max(0, monoMs() - PROC_START_MONO_MS);
+    if (log && typeof log.info === 'function') {
+        log.info('[boot] background start (+' + bootMs() + 'ms)');
+    }
     installStockBmwFonts(fontsMod, { cacheDir: dataDir, log });
     // Only prewarm the 3.8 MB CJK TTF pack asynchronously when Simplified Chinese is actively selected;
     // otherwise load lazily on the first CJK glyph (saves ~10 MB RSS at boot for Latin/ES/EN setups).
@@ -316,13 +327,36 @@ function createBackgroundRuntime(bg) {
     // Migrate legacy global enabled / displayTarget / smartAlerts into per-display modes & alertsEnabled once
     migrateLegacyDisplayModes(settings);
 
-    const hub = new SignalHub(bg);
     const effTracker = new EfficiencyTracker();
     const profileCachePath = dataDir ? path.join(dataDir, 'vehicle_profile.json') : null;
     const profileEval = new VehicleProfile({ cachePath: profileCachePath, log });
-    const renderer = new OverlayRenderer({ log, dataDir });
     let prevAnyDisplayOn = resolveDisplayModes(settings.values).anyDisplayOn;
     let lastDemandVehicleType = (profileEval.cachedIdentity && profileEval.cachedIdentity.vehicleType) || null;
+    const deferSecMs = process.env.CLUSTER_METRICS_BENCH === '1' ? 0 : 250;
+    const hub = new SignalHub(bg, {
+        deferSecondaryMs: deferSecMs,
+        initialDemand: { diagVisible: false, vehicleType: lastDemandVehicleType },
+        onFirstLiveSignal: () => {
+            if (log && typeof log.info === 'function') {
+                log.info('[boot] first live signal (+' + bootMs() + 'ms)');
+            }
+        },
+    });
+    let firstPaintLogged = false;
+    let firstReadyLogged = false;
+    const renderer = new OverlayRenderer({
+        log,
+        dataDir,
+        onReady: () => {
+            if (!firstReadyLogged) {
+                firstReadyLogged = true;
+                if (log && typeof log.info === 'function') {
+                    log.info('[boot] cluster-render ready (+' + bootMs() + 'ms)');
+                }
+            }
+            try { state.tick(Date.now(), false); } catch (e) { /* ignore */ }
+        },
+    });
 
     const state = {
         hub,
@@ -419,6 +453,12 @@ function createBackgroundRuntime(bg) {
             const now = typeof nowMs === 'number' ? nowMs : Date.now();
             const model = state.computeModel(now);
             renderer.render(model, settings.values, now);
+            if (!firstPaintLogged && renderer.ready && renderer.bytesSent > 0) {
+                firstPaintLogged = true;
+                if (log && typeof log.info === 'function') {
+                    log.info('[boot] first cluster paint (+' + bootMs() + 'ms, ' + renderer.layerCount() + ' layers)');
+                }
+            }
             const animating = Boolean(
                 (model.telemetry && model.telemetry.hudNav && model.telemetry.hudNav.laneAnimating) ||
                 (typeof renderer.isPageDotsFading === 'function' && renderer.isPageDotsFading(now))
@@ -463,9 +503,9 @@ function createBackgroundRuntime(bg) {
             try { state.tick(Date.now(), false); } catch (e) { /* ignore */ }
         }
     };
-    hub.start();
+    // Connect cluster-render socket FIRST so panel/HUD handshake starts immediately before SOME/IP proxy queue
     renderer.connect();
-    hub.syncDemand(settings.values, { diagVisible: false, vehicleType: lastDemandVehicleType });
+    hub.start();
 
     settings.onChange(() => {
         hub.syncDemand(settings.values, { diagVisible: state.diagVisible, vehicleType: lastDemandVehicleType });

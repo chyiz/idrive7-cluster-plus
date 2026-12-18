@@ -4584,19 +4584,27 @@ function inBox(x, y, box) {
         };
         const roLog = { info() {}, warn() {}, error() {} };
         const realNow = Date.now;
+        const realHrtime = process.hrtime;
         let fakeNow = realNow();
+        let fakeMonoSec = 1000;
         Date.now = () => fakeNow;
+        process.hrtime = () => [fakeMonoSec, 0];
         try {
             const ro = await new ReadOnlyDiag(roSig, roLog, { gapMs: 1, silentAfter: 3 }).init();
             watches['de.bmw.infrastructure.VehicleCondition@1'].vehicleConditionNoCrc({ statusConditionVehicle: 'STANDFUNKTIONEN_KUNDE_NICHT_IM_FZG' });
-            fakeNow += 61000;
-            assert.strictEqual(ro.parked, true, 'ReadOnlyDiag.parked must activate after 60s on vehicleConditionNoCrc');
+            // Wall-clock jump (+3 years at cold boot) must NOT trip parked() prematurely
+            fakeNow += 3 * 365 * 86400 * 1000;
+            assert.strictEqual(ro.parked, false, 'ReadOnlyDiag.parked must ignore wall-clock RTC jumps');
+            // Real monotonic 61s elapsed DOES activate parked()
+            fakeMonoSec += 61;
+            assert.strictEqual(ro.parked, true, 'ReadOnlyDiag.parked must activate after 60s monotonic on vehicleConditionNoCrc');
             for (let i = 0; i < 5; i++) await ro.read(0x07, 0x4304, 10);
             assert.strictEqual(ro.stats.sent, 0, 'sleep-guard holds must not increment ReadOnlyDiag stats.sent');
             assert.strictEqual(ro.stats.missed, 0, 'sleep-guard holds must not increment ReadOnlyDiag stats.missed');
             assert.strictEqual(ro.silent(0x07), false, 'sleep-guard holds must never mark healthy ECUs silent');
         } finally {
             Date.now = realNow;
+            process.hrtime = realHrtime;
         }
     });
 
@@ -10306,6 +10314,91 @@ function inBox(x, y, box) {
             if (prevBench === undefined) delete process.env.CLUSTER_METRICS_BENCH; else process.env.CLUSTER_METRICS_BENCH = prevBench;
             try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (e) { /* ignore */ }
         }
+    });
+
+    /* 86. Cold-boot startup optimizations: PRIO_MEDIUM/150, tiered deduped watches, monotonic clock-jump guard & onReady hook */
+    await test('Cold-boot startup uses PRIO_MEDIUM/150, tiered deduped SOME/IP watches, monotonic sleep guard & onReady hook', async () => {
+        const builtPkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'dist', 'cluster_metrics', 'source', 'package.json'), 'utf8'));
+        assert.strictEqual(builtPkg.mguAppStartType, 'autostart', 'cluster_metrics must stay autostart');
+        assert.strictEqual(builtPkg.oapAppSettings.priority, 'PRIO_MEDIUM', 'cluster_metrics must request PRIO_MEDIUM');
+        assert.strictEqual(builtPkg.oapAppSettings.backgroundPriority, 150, 'cluster_metrics must request backgroundPriority 150');
+
+        // 1. Tiered startup watch order + deduplication (zero duplicate FES/Powertrain/Efficiencytainment proxies)
+        const { SignalHub } = require(path.join(APP_DIR, 'signals'));
+        const { OverlayRenderer } = require(path.join(APP_DIR, 'overlay_renderer'));
+        const watchedOrder = [];
+        const watchHandlers = {};
+        const mockSignals = {
+            watch(iface, inst, handlers) {
+                watchedOrder.push(iface);
+                watchHandlers[iface] = handlers;
+                return Promise.resolve({ shutdown: () => Promise.resolve() });
+            },
+        };
+        const appSpec = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'app.json'), 'utf8'));
+        const defVals = {};
+        appSpec.settings.forEach((x) => { defVals[x.key] = x.default; });
+        const settingsMock = { values: defVals, get: (k) => defVals[k] };
+        let firstLiveFired = 0;
+        const hub = new SignalHub(
+            { signals: mockSignals, settings: settingsMock, spec: appSpec, log: { info() {}, warn() {}, error() {}, debug() {} } },
+            { deferSecondaryMs: 35, noDiag: true, onFirstLiveSignal: () => { firstLiveFired++; } }
+        );
+        try {
+            hub.start();
+            await Promise.resolve();
+            // Sleep guard (VehicleCondition + Lifecycle) & core Tier-1 MUST queue immediately on cold boot
+            assert.strictEqual(watchedOrder[0], 'de.bmw.infrastructure.VehicleCondition', 'VehicleCondition must be first watch at boot');
+            assert(watchedOrder.indexOf('de.bmw.infotainment.lifecycle.lifecycle.Lifecycle') >= 0, 'Lifecycle powerStateDetailed must queue in Tier-1 at boot');
+            // Tier-2 watches must NOT flood queue ahead of Tier-1 while deferSecondaryMs is active
+            assert(watchedOrder.indexOf('de.bmw.infotainment.vehicle.CDS') >= 0, 'Tier-1 CDS must queue immediately');
+            assert(watchedOrder.indexOf('de.bmw.infrastructure.analytics.BasicDataSet') < 0, 'Tier-2 BasicDataSet must wait for secondary stagger');
+            assert(watchedOrder.indexOf('de.bmw.powertrain.Powertrain') < 0, 'Tier-2 Powertrain must wait for secondary stagger');
+
+            // Wait for Tier-2 stagger to fire
+            await new Promise((r) => setTimeout(r, 60));
+            assert(watchedOrder.indexOf('de.bmw.infrastructure.analytics.BasicDataSet') >= 0, 'Tier-2 BasicDataSet must start after stagger');
+            const countOf = (name) => watchedOrder.filter((x) => x === name).length;
+            assert.strictEqual(countOf('de.bmw.infotainment.drivingexcitement.FES'), 1, 'FES must open exactly 1 proxy (no duplicate sportPt proxy)');
+            assert.strictEqual(countOf('de.bmw.powertrain.Powertrain'), 1, 'Powertrain must open exactly 1 shared proxy (gearSecure + engagement)');
+            assert.strictEqual(countOf('de.bmw.infotainment.drivingexcitement.Efficiencytainment'), 1, 'Efficiencytainment must open exactly 1 shared proxy (reason + sailing)');
+
+            // First live signal callback fires exactly once
+            watchHandlers['de.bmw.infotainment.vehicle.CDS'].statusEngineSpeed2({ actualValueRPMEngineCrankshaft: 3200 });
+            watchHandlers['de.bmw.infotainment.vehicle.CDS'].statusEngineSpeed2({ actualValueRPMEngineCrankshaft: 3600 });
+            assert.strictEqual(firstLiveFired, 1, 'onFirstLiveSignal must fire once on first real SOME/IP signal');
+
+            // 2. Monotonic ignition grace survives +3 year cold-boot RTC jump (2023 -> 2026)
+            const vc = watchHandlers['de.bmw.infrastructure.VehicleCondition'];
+            const lc = watchHandlers['de.bmw.infotainment.lifecycle.lifecycle.Lifecycle'];
+            const realDateNow = Date.now;
+            try {
+                Date.now = () => Date.UTC(2023, 0, 18, 8, 42, 21);
+                vc.VehicleCondition({ statusConditionVehicle: 10 });
+                lc.powerStateDetailed(50); // brief USER_OFF while ignition active
+                vc.VehicleCondition({ statusConditionVehicle: 15 }); // enters 3001ms monotonic grace
+                assert.strictEqual(hub.isSleepActive(), false, 'ignition grace must hold initially');
+                // Jump wall clock forward 3 years (BMW MGU cold-boot GPS/KOMBI sync)
+                Date.now = () => Date.UTC(2026, 11, 18, 8, 42, 21);
+                assert.strictEqual(hub.isSleepActive(Date.now()), false, '+3 year RTC jump must NOT expire monotonic ignition grace');
+            } finally {
+                Date.now = realDateNow;
+            }
+        } finally {
+            hub.stop();
+        }
+
+        // 3. OverlayRenderer.onReady invokes immediate callback on cluster-render ready
+        const EventEmitter = require('events');
+        let readyCalls = 0;
+        class FakeCr extends EventEmitter {
+            connect() { this.targets = 'panel,hud'; this.emit('ready'); }
+            close() {}
+        }
+        const rr = new OverlayRenderer({ ClusterRender: FakeCr, onReady: () => { readyCalls++; } });
+        rr.connect();
+        assert.strictEqual(readyCalls, 1, 'OverlayRenderer.onReady must fire on cluster-render ready');
+        rr.close();
     });
 
     console.log('\nAll ' + passed + ' tests passed.');

@@ -982,6 +982,7 @@ class OverlayRenderer {
     constructor(opts) {
         const o = opts || {};
         this.log = o.log || { info: () => {}, warn: () => {}, error: () => {} };
+        this.onReady = typeof o.onReady === 'function' ? o.onReady : null;
         installStockBmwFonts(fontsMod, { cacheDir: o.dataDir, fontDir: o.fontDir, log: this.log });
         this.socketPath = o.socketPath || process.env.CLUSTER_METRICS_SOCKET || process.env.HUD_CLUSTER_SOCKET || DEFAULT_PATH;
         this.confDir = o.confDir || process.env.CLUSTER_RENDER_CONF_DIR || DEFAULT_CONF_DIR;
@@ -1269,6 +1270,9 @@ class OverlayRenderer {
             }
             this._flushPendingVisible();
             this.log.info('cluster-render ready (panelSlot=' + this.slotStatus.panelSlot + ', canPanel=' + this.canUsePanel() + ')');
+            if (typeof this.onReady === 'function') {
+                try { this.onReady(); } catch (e) { /* ignore */ }
+            }
         });
         cr.on('disconnected', () => {
             this.ready = false;
