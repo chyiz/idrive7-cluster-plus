@@ -11677,6 +11677,65 @@ function inBox(x, y, box) {
         }
     });
 
+    /* FM / HD Radio & SiriusXM station logos and slideshow artwork */
+    await test('MediaTracker displays FM/HD & SiriusXM station logos/art, isolates from CarPlay & clears on station/source switch', async () => {
+        const { MediaTracker } = require(path.join(APP_DIR, 'media_tracker'));
+        const iconPng = fs.readFileSync(path.join(APP_DIR, 'icon.png'));
+        const mt = new MediaTracker({ log: { info() {}, warn() {}, debug() {} } });
+
+        // Simulate switching HMI menu to FM Radio (iconKind = 5 = FM)
+        mt.feedHmiMenu({
+            sink: 0,
+            selectedEntryId: 'fm_1',
+            menuEntries: [
+                { id: 'fm_1', name: 'FM', iconKind: 5 },
+                { id: 'cp_1', name: 'CarPlay', iconKind: 16 },
+                { id: 'sxm_1', name: 'SiriusXM', iconKind: 4 },
+            ],
+        });
+        assert.strictEqual(mt.source, 'FM Radio');
+
+        // Feed TunerFmAmDab.currentStationFmDabAm with ByteBufferData stationIconPicture
+        const okFm = mt.feedTunerStation({
+            stationListEntry: {
+                stationLongName: 'KQED 88.5 FM',
+                stationIconPicture: { format: 'PNG', data: new Uint8Array(iconPng) },
+            },
+        }, true, 'fm');
+        assert.strictEqual(okFm, true, 'FM stationIconPicture must decode cleanly');
+        assert(mt.cover && mt.cover.w === 176 && mt._coverSource === 'tuner', 'FM station logo must populate cover');
+
+        // Switching to CarPlay clears the FM station logo so it never bleeds into CarPlay
+        mt.feedHmiMenu({ sink: 0, selectedEntryId: 'cp_1' });
+        assert.strictEqual(mt.cover, null, 'Switching to CarPlay must clear FM tuner logo');
+
+        // While CarPlay is actively playing, background FM station updates must NOT hijack cover
+        mt.feedMediaPlayerState('PLAY', Date.now(), 'CarPlayMedia');
+        mt.feedTunerStation({
+            stationListEntry: {
+                stationLongName: 'KCBS 106.9 FM',
+                stationIconPicture: { format: 'PNG', data: iconPng },
+            },
+        }, true, 'fm');
+        assert.strictEqual(mt.cover, null, 'Background FM update must not overwrite active CarPlay playback');
+
+        // Switching to SiriusXM and feeding TunerSdars stationIconPicture populates cover
+        mt.feedHmiMenu({ sink: 0, selectedEntryId: 'sxm_1' });
+        mt.feedTunerStation({
+            stationListEntry: {
+                stationLongName: 'SiriusXM Chill',
+                stationIconPicture: { format: 'PNG', data: iconPng },
+            },
+        }, true, 'sxm');
+        assert(mt.cover && mt._coverSource === 'tuner', 'SiriusXM station logo must populate cover');
+
+        // Switching to a new SiriusXM station without artwork clears stale logo
+        mt.feedTunerStation({
+            stationListEntry: { stationLongName: 'No Logo Station' },
+        }, true, 'sxm');
+        assert.strictEqual(mt.cover, null, 'Tuning to a station without logo must clear stale previous logo');
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {

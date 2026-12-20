@@ -232,6 +232,17 @@
       "currentItemTime": "rs",
       "playerState": "rs"
     },
+    "de.bmw.infotainment.tuner.fmamdab.tunerfmamdab.TunerFmAmDab": {
+      "_optional": "FM/AM/DAB/HD radio station logos and slideshow artwork (stationIconPicture, albumCoverPicture, pictureSlideShow)",
+      "_instances": "*",
+      "currentStationFmDabAm": "rs",
+      "currentStationFmDab": "rs"
+    },
+    "de.bmw.infotainment.tuner.sdars.tunersdars.TunerSdars": {
+      "_optional": "SiriusXM satellite radio station logos and album artwork (stationIconPicture, albumCoverPicture)",
+      "_instances": "*",
+      "currentStationSdars": "rs"
+    },
     "de.bmw.body.Light": {
       "_optional": "left steering-column stalk BC button click detection",
       "IndicatorSteeringColumn": "s",
