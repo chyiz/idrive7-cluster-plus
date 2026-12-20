@@ -11552,6 +11552,63 @@ function inBox(x, y, box) {
         assert.strictEqual(typeof decodeCoverThumb, 'function');
     });
 
+    /* HUD list yield (0x322/0x371/0x372), decodeCallState negative strings, recommended lane hi & sentinel caps */
+    await test('HUD yields to steering-wheel lists, decodeCallState handles NO_ACTIVE_CALL, split lanes share stem & 4090..4092 sentinels filtered', async () => {
+        const { parseHudStatusText, decodeLanes } = require(path.join(APP_DIR, 'nav_tracker'));
+        const { HudAlertTracker, decodeCallState } = require(path.join(APP_DIR, 'hud_alert_tracker'));
+        const { drawHudNav, NW, NH } = require(path.join(APP_DIR, 'hud_nav_renderer'));
+        const { decodeResetLogicData } = require(path.join(APP_DIR, 'signals'));
+        const { Canvas } = require(path.join(APP_DIR, 'lib', 'canvas'));
+
+        // 1. Steering-wheel media/radio/phone scroll list in 0x322 / 0x371 / 0x372
+        const parked = parseHudStatusText('slot 0x322 status 1: 0x00401234 class 2 map 3\nslot 0x371 status 1: 0x01000312 class 1 map 1');
+        assert.strictEqual(parked.listSlot, '', 'Parked map=3 and stock guidance 0x01000312 must not trigger HUD list yield');
+        const activeList = parseHudStatusText('slot 0x322 status 1: 0x00401234 class 2 map 2');
+        assert.strictEqual(activeList.listSlot, '0x322', 'Active map=2 content in 0x322 must trigger HUD list yield');
+        const hat = new HudAlertTracker({ logPath: path.join(os.tmpdir(), 'cm-hat-list-test.jsonl') });
+        const evalRes = hat.snapshot(10000, { hudNav: { hudListSlot: '0x322', hudListContent: '0x401234' }, units: { distUnit: 'mi' }, mode: 'always_show' });
+        assert.strictEqual(evalRes.yieldHud, true, 'HUD must yield to steering-wheel scroll list even in always_show mode');
+        assert.strictEqual(evalRes.yieldReason, 'hud_list_0x322');
+
+        // 2. decodeCallState negative-prefix ordering & empty values
+        for (const idleVal of ['NO_ACTIVE_CALL', 'INACTIVE', 'NOT_CONNECTED', 'CALL_ENDED', false, [], {}, 0, 5, '7']) {
+            assert.strictEqual(decodeCallState(idleVal), 0, 'decodeCallState must map ' + JSON.stringify(idleVal) + ' to idle 0');
+        }
+        assert.strictEqual(decodeCallState('INCOMING_CALL'), 1);
+        assert.strictEqual(decodeCallState('ACTIVE_CALL'), 2);
+        assert.strictEqual(decodeCallState('DIALING'), 3);
+        assert.strictEqual(decodeCallState('ON_HOLD'), 4);
+
+        // 3. Recommended lane highlight fallback + Left+Right split lane shared stem render
+        const decL = decodeLanes({
+            rows: [{
+                recommendedCarPositionLaneIndex: 1,
+                lanes: [
+                    { directionsToFollow: [], otherDirections: ['LEFT'], isHighlighted: false },
+                    { directionsToFollow: ['LEFT'], otherDirections: ['RIGHT'], isHighlighted: false },
+                ],
+            }],
+        });
+        assert(decL && decL.rec === 1 && decL.lanes[1].hi === true, 'recommended lane with follows must auto-highlight');
+        const cv = new Canvas(NW, NH);
+        drawHudNav(cv, { kind: 'turn', dir: 'LEFT', road: 'Main St', dist: '200', unit: 'ft', lanes: decL });
+        let litPx = 0;
+        for (let i = 3; i < cv.d.length; i += 4) if (cv.d[i] > 20) litPx++;
+        assert(litPx > 200, 'Left+Right split lane must render cleanly');
+
+        // 4. BN2020 4090..4092 sentinel rejection & upper sanity caps
+        const badAvg = decodeResetLogicData({ consumptionCombustionCurrentDigit: 4091, combustionUnit: 1 });
+        assert.strictEqual(badAvg.avgFuelL100, null, '4091 sentinel must be rejected on averageConsumption fallback');
+        const crazyAvg = decodeResetLogicData({ consumptionCombustionCurrentDigit: 1500, combustionUnit: 1 });
+        assert.strictEqual(crazyAvg.avgFuelL100, null, 'avgFuelL100 > 99.9 must be capped out');
+        const crazySpd = decodeResetLogicData({
+            bcData3: [{ resetOption: 1, speedAverage: 4091, counterDistance: 65533 }],
+            bcUnits: { tachoDigital: 1 },
+        });
+        assert.strictEqual(crazySpd.avgSpeedKmh, null, '4091 speedAverage sentinel must be rejected');
+        assert.strictEqual(crazySpd.tripDistKm, null, '65533 counterDistance sentinel must be rejected');
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {

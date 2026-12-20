@@ -1397,8 +1397,10 @@ function decodeResetLogicData(v, fallbackUnits, opts) {
                 ? entry.consumptionCombustionAverageDigit : entry.consumptionAverage;
             const rawEv = entry.consumptionElectricAverageDigit !== undefined
                 ? entry.consumptionElectricAverageDigit : entry.consumptionElectricAverage;
-            const fuelValid = typeof rawFuel === 'number' && isFinite(rawFuel) && rawFuel > 0 && rawFuel < 4093;
-            const avgFuelL100 = fuelValid ? bcToL100(rawFuel * 0.1, fuelUnit) : null;
+            const fuelValid = typeof rawFuel === 'number' && isFinite(rawFuel) && rawFuel > 0 &&
+                !(rawFuel >= 4090 && rawFuel <= 4095) && rawFuel < 65530;
+            const rawL100 = fuelValid ? bcToL100(rawFuel * 0.1, fuelUnit) : null;
+            const avgFuelL100 = (rawL100 !== null && rawL100 <= 99.9) ? rawL100 : null;
             const avgEvKmPerKwh = bcEvToKmPerKwh(rawEv, evUnitRaw, null, true, fbEvKind);
             return { entry, meta, rawFuel, rawEv, avgFuelL100, avgEvKmPerKwh };
         };
@@ -1507,7 +1509,8 @@ function decodeResetLogicData(v, fallbackUnits, opts) {
         const rawEv = picked ? picked.rawEv : undefined;
 
         const isValidU32Dist = (val) => typeof val === 'number' && isFinite(val) &&
-            val >= 0 && val < 0xFFFFFFF0 && !(val >= 16777213 && val <= 16777215);
+            val >= 0 && val < 0xFFFFFFF0 && !(val >= 16777213 && val <= 16777215) &&
+            !(val >= 65530 && val <= 65535);
         let edriveDistKm = null;
         if (isValidU32Dist(entry.counterDistanceEDrive)) {
             edriveDistKm = entry.counterDistanceEDrive * distScale;
@@ -1521,10 +1524,12 @@ function decodeResetLogicData(v, fallbackUnits, opts) {
             coastingDistKm = entry.counterDistanceCoasting * distScale;
         }
         let avgSpeedKmh = null;
-        // BMW 12-bit BN2020 dash/invalid sentinels: 4093 (0xFFD), 4094 (0xFFE), 4095 (0xFFF) + 16-bit 65530..65535
+        // BMW 12-bit BN2020 dash/invalid sentinels (4090..4095) + 16-bit 65530..65535 + physical sanity cap
         if (typeof entry.speedAverage === 'number' && isFinite(entry.speedAverage) &&
-            entry.speedAverage > 0 && entry.speedAverage < 4093) {
-            avgSpeedKmh = entry.speedAverage * distScale;
+            entry.speedAverage > 0 && !(entry.speedAverage >= 4090 && entry.speedAverage <= 4095) &&
+            entry.speedAverage < 65530) {
+            const spdCand = entry.speedAverage * distScale;
+            if (spdCand <= 350) avgSpeedKmh = spdCand;
         }
         let tripMinutes = null;
         if (entry.dateTimeTrip && typeof entry.dateTimeTrip === 'object') {
@@ -1563,13 +1568,15 @@ function decodeResetLogicData(v, fallbackUnits, opts) {
             ? v.combustionUnit : fbFuelEnum;
         const rawF = v.consumptionCombustionCurrentDigit;
         const rawE = v.consumptionElectricCurrentDigit;
-        const fuelOk = typeof rawF === 'number' && isFinite(rawF) && rawF > 0 && rawF < 4093;
+        const fuelOk = typeof rawF === 'number' && isFinite(rawF) && rawF > 0 &&
+            !(rawF >= 4090 && rawF <= 4095) && rawF < 65530;
+        const fbL100 = fuelOk ? bcToL100(rawF * 0.1, fUnit) : null;
         return {
             resetOption: null,
             resetLabel: '',
             selectionConfirmed: false,
             selectionSource: 'avg_only',
-            avgFuelL100: fuelOk ? bcToL100(rawF * 0.1, fUnit) : null,
+            avgFuelL100: (fbL100 !== null && fbL100 <= 99.9) ? fbL100 : null,
             avgEvKmPerKwh: bcEvToKmPerKwh(rawE, v.electricUnit, null, true, fbEvKind),
             edriveDistKm: null,
             tripDistKm: null,

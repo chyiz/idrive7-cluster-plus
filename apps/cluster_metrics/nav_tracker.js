@@ -621,13 +621,17 @@ function decodeLaneRow(row) {
     });
     const rawRec = row.recommendedCarPositionLaneIndex !== undefined ? row.recommendedCarPositionLaneIndex : row.recommendedLaneIndex;
     const rec = Number(rawRec);
+    const validRec = isFinite(rec) && rec >= 0 && rec < lanes.length ? rec : null;
+    if (validRec !== null && lanes[validRec] && !lanes[validRec].hi && lanes[validRec].follows.length > 0) {
+        lanes[validRec].hi = true;
+    }
     const dtd = Number(row.distanceToDestination);
     const len = Number(row.length);
     const uid = (row.uid !== undefined && row.uid !== null && String(row.uid) !== '') ? String(row.uid) : null;
     return {
         uid,
         lanes,
-        rec: isFinite(rec) && rec >= 0 && rec < lanes.length ? rec : null,
+        rec: validRec,
         markers: Array.isArray(row.laneMarkers) ? row.laneMarkers.map((x) => enumOf('LaneMarker', x)) : [],
         dtd: isFinite(dtd) && dtd >= 0 ? dtd : null,
         len: isFinite(len) && len >= 0 ? len : null,
@@ -689,7 +693,7 @@ function decodeDart(v) {
 }
 
 function parseHudStatusText(txt) {
-    const out = { miniMapScene: false, stockGuidanceScene: false, slot321Active: false, slot321Content: '', hudSlots: '' };
+    const out = { miniMapScene: false, stockGuidanceScene: false, slot321Active: false, slot321Content: '', listSlot: '', listContent: '', hudSlots: '' };
     if (!txt || typeof txt !== 'string') return out;
     const lines = txt.split(/\r?\n/);
     const slots = [];
@@ -710,7 +714,9 @@ function parseHudStatusText(txt) {
             const shortContent = contentHex.replace(/^0+/, '') || '0';
             shortEnts.push(shortContent + '@m' + mapSt);
             const isGuidanceId = contentId === 0x01000200 || contentId === 0x01000201 ||
-                contentId === 0x01000210 || contentId === 0x01000211;
+                contentId === 0x01000210 || contentId === 0x01000211 ||
+                contentId === 0x01000300 || contentId === 0x01000301 ||
+                (contentId >= 0x01000310 && contentId <= 0x01000314);
             if (contentId === 0x01000200 || contentId === 0x01000201) {
                 out.stockGuidanceScene = true;
                 if (mapSt >= 1 && mapSt <= 3 && (slotSt === 1 || slotSt === 2)) {
@@ -719,9 +725,17 @@ function parseHudStatusText(txt) {
             } else if (contentId === 0x01000210 || contentId === 0x01000211) {
                 out.stockGuidanceScene = true;
             }
-            if (slotHex === '0x321' && contentId !== 0 && !isGuidanceId && (mapSt === 1 || mapSt === 2)) {
-                out.slot321Active = true;
-                out.slot321Content = '0x' + shortContent;
+            // Active (map 1/2, excluding cached/parked map 0/3 & stock guidance) HUD popups / scroll lists:
+            //   - 0x321: stock pop-up slot (may coincide with recreated road-hazard alerts)
+            //   - 0x322 / 0x371 / 0x372: steering-wheel media / radio / phone scroll lists
+            if (contentId !== 0 && !isGuidanceId && (mapSt === 1 || mapSt === 2)) {
+                if (slotHex === '0x321') {
+                    out.slot321Active = true;
+                    out.slot321Content = '0x' + shortContent;
+                } else if (/^0x3[27][12]$/.test(slotHex)) {
+                    out.listSlot = slotHex;
+                    out.listContent = '0x' + shortContent;
+                }
             }
         }
         slots.push(slotHex + ' s' + slotSt + ':' + (shortEnts.join(',') || 'empty'));
@@ -855,6 +869,9 @@ class NavTracker {
         this.dcsmMiniMap = false;
         this.slot321Active = false;
         this.slot321Content = '';
+        this.listSlot = '';
+        this.listContent = '';
+        this.listUntil = 0;
         this.hudSlots = '';
         this.wocHudShowing = false;
         this.lastErr = null;
@@ -1293,8 +1310,9 @@ class NavTracker {
     }
 
     _pollStatusFiles(nowWallMs, routeActive) {
-        const crInterval = (routeActive || this.slot321Active || this.dcsmMiniMap) ? 500 : 900;
+        const crInterval = (routeActive || this.slot321Active || this.dcsmMiniMap || nowWallMs < this.listUntil) ? 250 : 600;
         if (this.lastStatusPoll <= 0 || nowWallMs < this.lastStatusPoll || nowWallMs - this.lastStatusPoll >= crInterval) {
+            if (nowWallMs < this.lastStatusPoll) this.listUntil = 0;
             this.lastStatusPoll = nowWallMs;
             try {
                 const crTxt = fs.readFileSync(this.crStatusPath, 'utf8');
@@ -1302,11 +1320,19 @@ class NavTracker {
                 this.dcsmMiniMap = parsed.miniMapScene;
                 this.slot321Active = parsed.slot321Active;
                 this.slot321Content = parsed.slot321Content;
+                if (parsed.listSlot) {
+                    this.listSlot = parsed.listSlot;
+                    this.listContent = parsed.listContent;
+                    this.listUntil = nowWallMs + 600;
+                }
                 this.hudSlots = parsed.hudSlots;
             } catch (e) {
                 this.dcsmMiniMap = false;
                 this.slot321Active = false;
                 this.slot321Content = '';
+                this.listSlot = '';
+                this.listContent = '';
+                this.listUntil = 0;
                 this.hudSlots = '';
             }
         }
@@ -1467,6 +1493,8 @@ class NavTracker {
             ignoredTrafficEvent: this.ignoredTrafficEvent,
             slot321Active: this.slot321Active,
             slot321Content: this.slot321Content,
+            hudListSlot: wall < this.listUntil ? this.listSlot : '',
+            hudListContent: wall < this.listUntil ? this.listContent : '',
             wocHudShowing: this.wocHudShowing,
             hudSlots: this.hudSlots,
             rawNextIntersection: this.rawNextIntersection,

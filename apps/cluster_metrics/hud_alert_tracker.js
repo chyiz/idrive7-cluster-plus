@@ -617,6 +617,10 @@ function decodeWbkWarning(v) {
 const CALL_NAMES = { DISCONNECTED: 0, INCOMING: 1, ACTIVE: 2, DIALING: 3, HELD: 4 };
 function decodeCallState(v) {
     if (v === undefined || v === null) return null;
+    if (v === false) return 0;
+    if (Array.isArray(v)) {
+        return v.length === 0 ? 0 : decodeCallState(v[0]);
+    }
     if (isObj(v)) {
         const inner = v.aggregatedCallState !== undefined ? v.aggregatedCallState
             : (v.callState !== undefined ? v.callState
@@ -624,23 +628,33 @@ function decodeCallState(v) {
                     : (v.state !== undefined ? v.state : undefined)));
         if (inner !== undefined && inner !== v) return decodeCallState(inner);
         const keys = Object.keys(v);
+        if (keys.length === 0) return 0;
         if (keys.length === 1 && v[keys[0]] !== v) return decodeCallState(v[keys[0]]);
         return null;
     }
     if (typeof v === 'number' && isFinite(v)) {
         const n = Math.round(v);
-        return (n >= 0 && n <= 4) ? n : null;
+        if (n === 0 || n >= 5) return 0;
+        return (n >= 1 && n <= 4) ? n : null;
     }
     if (typeof v === 'string') {
         const s = v.toUpperCase().trim();
         if (!s) return null;
         if (CALL_NAMES[s] !== undefined) return CALL_NAMES[s];
-        if (/^[0-4]$/.test(s)) return Number(s);
-        if (s.indexOf('DISCONNECT') !== -1 || s === 'IDLE' || s === 'NONE' || s === 'NO_CALL') return 0;
+        if (/^\d+$/.test(s)) {
+            const n = Number(s);
+            if (n === 0 || n >= 5) return 0;
+            return (n >= 1 && n <= 4) ? n : null;
+        }
+        // Check negative/idle forms BEFORE 'ACTIVE' / 'CONNECT' so NO_ACTIVE_CALL / INACTIVE / NOT_CONNECTED never stick
+        if (/(NO_?CALL|NO_?ACTIVE|INACTIVE|NOT_?ACTIVE|NOT_?CONNECT|DISCONNECT|IDLE|NONE|ENDED|TERMINAT|RELEASED|FINISHED|CLEARED|HANGUP|HUNG_?UP|^OFF$|_OFF$|EMPTY|UNKNOWN|INVALID|UNAVAIL)/.test(s)) {
+            return 0;
+        }
         if (s.indexOf('INCOMING') !== -1 || s.indexOf('RING') !== -1 || s.indexOf('ALERT') !== -1) return 1;
-        if (s.indexOf('ACTIVE') !== -1 || s.indexOf('CONNECT') !== -1 || s.indexOf('TALK') !== -1) return 2;
         if (s.indexOf('DIAL') !== -1 || s.indexOf('OUTGOING') !== -1 || s.indexOf('CALLING') !== -1) return 3;
         if (s.indexOf('HOLD') !== -1 || s.indexOf('HELD') !== -1) return 4;
+        if (s.indexOf('ACTIVE') !== -1 || s.indexOf('CONNECT') !== -1 || s.indexOf('TALK') !== -1 ||
+            s.indexOf('ESTABLISH') !== -1 || s.indexOf('CONVERSATION') !== -1) return 2;
     }
     return null;
 }
@@ -1726,6 +1740,12 @@ class HudAlertTracker {
             (this._call.endedAt > 0 && now - this._call.endedAt < CALL_GRACE_MS);
         if (callRinging) {
             return this._out(true, false, 'incoming_call', null, mode);
+        }
+
+        // 2a. BMW steering-wheel scroll list yield (0x322 / 0x371 / 0x372: media, radio, phone lists)
+        // Always yields so the driver can browse stock lists cleanly even in 'always_show' mode.
+        if (hudNav && hudNav.hudListSlot) {
+            return this._out(true, false, 'hud_list_' + hudNav.hudListSlot, null, mode);
         }
 
         // Compute best recreated road/foresight/navigation alert before checking stock 0x321 popup slot
