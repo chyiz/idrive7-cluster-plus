@@ -1808,7 +1808,8 @@ function drawHudTrafficPill(cv, alert, x, y, opts) {
     const jamX = innerX + greenW;
     const jamW = Math.max(24, innerEnd - jamX);
     const prog = alert.inside && isNum(trObj.progressFrac) ? Math.max(0.05, Math.min(0.95, trObj.progressFrac)) : 0;
-    const markerX = alert.inside ? (jamX + Math.round(jamW * prog)) : (innerX + 2);
+    const rawMarkerX = alert.inside ? (jamX + Math.round(jamW * prog)) : (innerX + 1);
+    const markerX = Math.max(innerX + 1, Math.min(innerEnd - 6, rawMarkerX));
 
     let totalWeight = 0;
     for (let i = 0; i < segs.length; i++) totalWeight += segs[i].weight;
@@ -1830,11 +1831,22 @@ function drawHudTrafficPill(cv, alert, x, y, opts) {
         }
     }
 
-    // Crisp live car-position marker (dot at start of green when approaching, or sliding along jam inside)
+    // Crisp live car-position navigation arrow (➤) riding along the ribbon
     const cy = barY + barH / 2;
-    cv.circle(markerX, cy, 5.4, OUTLINE);
-    cv.circle(markerX, cy, 4.0, [248, 250, 252, 255]);
-    cv.circle(markerX, cy, 1.8, hasAdvanceDist ? TRAFFIC_SEG_COLORS.green : ACCENT_BLUE);
+    const drawCarArrow = (mx, my) => {
+        const tipX = mx + 5.2;
+        const wingX = mx - 4.0;
+        const notchX = mx - 1.8;
+        const wingY = 5.2;
+        // Dark contrast halo
+        cv.triangle([[tipX + 1.4, my], [wingX - 1.3, my - wingY - 1.5], [notchX - 1.2, my]], OUTLINE);
+        cv.triangle([[tipX + 1.4, my], [notchX - 1.2, my], [wingX - 1.3, my + wingY + 1.5]], OUTLINE);
+        // Crisp white directional dart
+        const arrowWhite = [248, 250, 252, 255];
+        cv.triangle([[tipX, my], [wingX, my - wingY], [notchX, my]], arrowWhite);
+        cv.triangle([[tipX, my], [notchX, my], [wingX, my + wingY]], arrowWhite);
+    };
+    drawCarArrow(markerX, cy);
 
     // Combined bottom row (y + 48): "1.8 mi • 7 min" approaching, "1.1 mi • 5 min left" inside
     const bot = measureTrafficBottomParts(cv, alert, info, barW, lang);

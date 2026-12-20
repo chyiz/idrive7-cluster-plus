@@ -683,16 +683,11 @@ function decodeTrafficPopupArgs(args, sourceName) {
     const decDist = msg ? decodeNaviDistance(msg.distanceToEvent) : { metres: null, dist: null, unit: null };
     const decLen = msg ? decodeNaviDistance(msg.eventLength) : { metres: null, dist: null, unit: null };
     const rawDist = decDist.metres;
-    let delaySec = msg ? decodeNaviDelaySec(msg.eventDelay) : 0;
+    const delaySec = msg ? decodeNaviDelaySec(msg.eventDelay) : 0;
     const avgSpdObj = msg && isObj(msg.averageSpeed) && msg.averageSpeed.valid !== false ? msg.averageSpeed : null;
     const avgSpdKmh = avgSpdObj && isNum(avgSpdObj.value) && avgSpdObj.value > 0 && avgSpdObj.value < 300
         ? (String(unwrapEnumVal(avgSpdObj.unit) || '').toUpperCase().indexOf('MPH') >= 0 ? avgSpdObj.value * 1.60934 : avgSpdObj.value)
         : null;
-    // If BMW omitted eventDelay but sent jam length + averageSpeed, compute estimated time through traffic
-    if (!delaySec && decLen.metres && decLen.metres >= 150 && avgSpdKmh && avgSpdKmh >= 2) {
-        const est = Math.round(((decLen.metres / 1000) / avgSpdKmh) * 3600);
-        if (est >= 30 && est <= MAX_PLAUSIBLE_DELAY_SEC) delaySec = est;
-    }
 
     const title = eventName || cause;
     if (!title) {
