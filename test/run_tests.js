@@ -11782,6 +11782,41 @@ function inBox(x, y, box) {
         }
     });
 
+    /* Stationary dashed position guide outlines over real live content (auto-clear on motion/exit) */
+    await test('Position guide renders dashed outline over real live widgets while parked and clears when moving', async () => {
+        const { OverlayRenderer } = require(path.join(APP_DIR, 'overlay_renderer'));
+        const ov = new OverlayRenderer({});
+        const baseModel = {
+            telemetry: { speedKmh: 0, rpm: 0, stage: 'P', gear: 0, soc: 72, cabinTempC: 21, driveMode: 'comfort' },
+            units: { system: 'us', distUnit: 'mi', speedUnit: 'mph', tempUnit: 'F', pressUnit: 'psi', evEffUnit: 'mi_kwh', fuelEffUnit: 'mpg_us' },
+            profile: { vehicleType: 'phev', engineOn: false, hasHud: true },
+            efficiency: { instantEvKmPerKwh: null, instantFuelLPer100km: null },
+            positionGuide: 'gear_d',
+            lang: 'en',
+        };
+        const settings = { clusterSlotMode: 'panel_only', hudMode: 'on', gearDisplay: 'next_to_d', gearDigitX: 1455 };
+        ov.render(baseModel, settings, 10000);
+        const g0 = ov.layers.pos_guide_0;
+        assert(g0 && g0.visible && g0.rect.x === 1455, 'gear_d guide must draw dashed box at gearDigitX while parked');
+        // Verify border is dashed (has both lit cyan dashes and transparent gaps along top edge) and interior is completely transparent (no fake sample content)
+        const d = g0.cv.d;
+        let topLit = 0, topGap = 0, interiorLit = 0;
+        for (let x = 0; x < g0.rect.w; x++) {
+            if (d[x * 4 + 3] > 0) topLit++; else topGap++;
+        }
+        for (let y = 3; y < g0.rect.h - 3; y++) {
+            for (let x = 3; x < g0.rect.w - 3; x++) {
+                if (d[(y * g0.rect.w + x) * 4 + 3] > 0) interiorLit++;
+            }
+        }
+        assert(topLit > 0 && topGap > 0, 'Position guide border must be dashed (lit=' + topLit + ', gap=' + topGap + ')');
+        assert.strictEqual(interiorLit, 0, 'Position guide interior must remain transparent (real content only, zero fake sample)');
+
+        // Once vehicle starts rolling (> 0.5 km/h), position guide clears immediately
+        ov.render(Object.assign({}, baseModel, { telemetry: Object.assign({}, baseModel.telemetry, { speedKmh: 5 }) }), settings, 10250);
+        assert.strictEqual(ov.layers.pos_guide_0, undefined, 'Position guide must clear immediately once moving');
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {

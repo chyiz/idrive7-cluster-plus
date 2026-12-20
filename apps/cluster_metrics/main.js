@@ -51,6 +51,18 @@ const CAL_CURVE_LABELS = {
     bottom: 'Bottom Edge',
 };
 const CAL_STEPS = [1, 2, 5, 15];
+const POSITION_GUIDE_MS = 6000;
+const POSITION_GUIDE_BY_SETTING = {
+    clusterNudgeX: 'cluster',
+    clusterNudgeY: 'cluster',
+    gearDigitX: 'gear_d',
+    mapLeftX: 'map_left',
+    mapLeftY: 'map_left',
+    mapRightX: 'map_right',
+    mapRightY: 'map_right',
+    hudNudgeX: 'hud',
+    hudNudgeY: 'hud',
+};
 const CAL_MIRROR_PATH = '/tmp/cluster_metrics_backdrop.json';
 
 const STATIC_BUTTON_EN_LABELS = {
@@ -522,6 +534,20 @@ function createBackgroundRuntime(bg) {
             saved: Boolean(loadedCal),
             savedPath: loadedCal ? calFilePath : '',
         },
+        positionGuide: {
+            target: '',
+            untilMs: 0,
+        },
+        setPositionGuide(target, nowMs) {
+            const now = typeof nowMs === 'number' ? nowMs : Date.now();
+            if (!target) {
+                state.positionGuide.target = '';
+                state.positionGuide.untilMs = 0;
+                return;
+            }
+            state.positionGuide.target = String(target);
+            state.positionGuide.untilMs = now + POSITION_GUIDE_MS;
+        },
         alertPreviewKey: null,
         alertPreviewKeys: [],
         alertPreviewSeq: 0,
@@ -608,6 +634,12 @@ function createBackgroundRuntime(bg) {
                 : 0;
             const previewHudNavAlert = previewHudNavAlerts[navCycleIdx] || null;
             const anyPreview = Boolean(previewAlerts.length || previewHudNavAlerts.length);
+            if (state.positionGuide.target && state.positionGuide.untilMs <= now) {
+                state.positionGuide.target = '';
+                state.positionGuide.untilMs = 0;
+            }
+            const positionGuide = (state.positionGuide.target && state.positionGuide.untilMs > now)
+                ? state.positionGuide.target : '';
             return {
                 telemetry, units, profile, efficiency,
                 previewAlert, previewAlerts,
@@ -616,6 +648,7 @@ function createBackgroundRuntime(bg) {
                 activePreviewKey: anyPreview ? state.alertPreviewKeys[0] : null,
                 activePreviewKeys: anyPreview ? state.alertPreviewKeys.slice() : [],
                 backdropCal: state.backdropCal, lang,
+                positionGuide,
                 driverProfile: driverProfiles.getStatus(),
             };
         },
@@ -681,6 +714,8 @@ function createBackgroundRuntime(bg) {
 
     settings.onChange((key, value) => {
         driverProfiles.onSettingChanged(key, value);
+        const guideTarget = key ? POSITION_GUIDE_BY_SETTING[key] : '';
+        if (guideTarget) state.setPositionGuide(guideTarget, Date.now());
         lastDemandHudAvailable = Boolean(
             settings.get('forceHud') === true ||
             profileEval.detectedHasHud !== false
@@ -709,6 +744,7 @@ function createBackgroundRuntime(bg) {
         const l = hub.live || {};
         const parkedIdle = !state.diagVisible &&
             !state.backdropCal.active &&
+            !(state.positionGuide.target && state.positionGuide.untilMs > Date.now()) &&
             state.alertPreviewKeys.length === 0 &&
             !(hub.probe && hub.probe.untilMs > Date.now()) &&
             !hub.isDemoActive() &&
@@ -1876,7 +1912,14 @@ mgu.run({
                 },
                 setCalActive: (on) => {
                     runtime.backdropCal.active = Boolean(on);
+                    if (on) runtime.setPositionGuide('', Date.now());
                     tick(Date.now(), true);
+                },
+                clearPositionGuide: () => {
+                    if (runtime.positionGuide && runtime.positionGuide.target) {
+                        runtime.setPositionGuide('', Date.now());
+                        tick(Date.now(), false);
+                    }
                 },
                 calSetCurve: (curve) => {
                     runtime.backdropCal.curve = curve;

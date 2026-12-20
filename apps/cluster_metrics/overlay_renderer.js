@@ -344,6 +344,25 @@ const OUTLINE_DEF_OPTS = Object.freeze({ literal: true });
 const CLEAN_SHADOW_1 = Object.freeze([2, 5, 10, 185]);
 const CLEAN_SHADOW_2 = Object.freeze([2, 5, 10, 135]);
 
+const POS_GUIDE_DASH_COL = Object.freeze([62, 192, 255, 235]);
+
+function drawDashedOutline(cv, col) {
+    const c = col || POS_GUIDE_DASH_COL;
+    const dash = 6;
+    const step = 10;
+    const t = 2;
+    for (let x = 0; x < cv.w; x += step) {
+        const w = Math.min(dash, cv.w - x);
+        cv.fillRect(x, 0, w, t, c);
+        cv.fillRect(x, Math.max(0, cv.h - t), w, t, c);
+    }
+    for (let y = 0; y < cv.h; y += step) {
+        const h = Math.min(dash, cv.h - y);
+        cv.fillRect(0, y, t, h, c);
+        cv.fillRect(Math.max(0, cv.w - t), y, t, h, c);
+    }
+}
+
 function drawTextOutline(cv, str, x, y, size, color, opts) {
     const o = opts || OUTLINE_DEF_OPTS;
     const r = size >= 26 ? 2 : 1;
@@ -1053,6 +1072,7 @@ class OverlayRenderer {
         this._evPeakRegenKw = 0;
         this._gearDigitCache = Object.create(null);
         this._gearDigitCacheStats = { hits: 0, misses: 0 };
+        this._posGuideCount = 0;
         this._drainHookedSock = null;
         this.lastSummary = {};
     }
@@ -2595,8 +2615,94 @@ class OverlayRenderer {
             MAP_LAYER_NAMES.forEach((n) => this._setVisible(n, false, now));
         }
 
+        // 4. Stationary dashed position guide outlines over real live widgets (zero fake sample content)
+        const isStationary = !(typeof t.speedKmh === 'number' && isFinite(t.speedKmh) && t.speedKmh > 0.5);
+        const posGuideTarget = (model && model.positionGuide && isStationary && !sleepYield && !backdropCal)
+            ? String(model.positionGuide) : '';
+        if (posGuideTarget) {
+            const guides = [];
+            const pushLiveLayer = (layerName) => {
+                const ly = this.layers[layerName];
+                if (ly && ly.visible && ly.rect && ly.target) {
+                    guides.push({ target: ly.target, rect: ly.rect });
+                }
+            };
+            if (posGuideTarget === 'cluster' && panelAllowed) {
+                const clNames = ['below_speed', 'gear_d', 'cabin_temp', 'brake_rail', 'corner_left', 'corner_right', 'hv_soc_gauge', 'temp_gauge', 'right_widget'];
+                for (let i = 0; i < clNames.length; i++) pushLiveLayer(clNames[i]);
+            } else if (posGuideTarget === 'gear_d' && panelAllowed && !isBevCar) {
+                if (this.layers.gear_d && this.layers.gear_d.visible && this.layers.gear_d.rect) {
+                    guides.push({ target: 'panel', rect: this.layers.gear_d.rect });
+                } else {
+                    guides.push({
+                        target: 'panel',
+                        rect: { x: gearDigitX, y: clamp(GEAR_D_BASE.y + cy, 648, 654), w: GEAR_D_BASE.w, h: GEAR_D_BASE.h },
+                    });
+                }
+            } else if (posGuideTarget === 'map_left' && showMapOverlay) {
+                pushLiveLayer('map_left');
+            } else if (posGuideTarget === 'map_right' && showMapOverlay) {
+                pushLiveLayer('map_right');
+            } else if (posGuideTarget === 'hud' && showHud) {
+                const hNames = ['hud_main', 'hud_nav', 'hud_road', 'hud_headway'];
+                for (let i = 0; i < hNames.length; i++) pushLiveLayer(hNames[i]);
+            }
+            this._syncPositionGuides(guides, now);
+        } else {
+            this._clearPositionGuides(now);
+        }
+
         // Release pixel buffers of layers that have remained hidden for >= 10s to keep RAM lean
         this._reclaimIdleLayerBuffers(now);
+    }
+
+    _clearPositionGuides(now) {
+        if (!this._posGuideCount) return;
+        this._syncPositionGuides([], now);
+    }
+
+    _syncPositionGuides(guides, now) {
+        const count = Array.isArray(guides) ? guides.length : 0;
+        const maxN = Math.max(count, this._posGuideCount || 0);
+        for (let i = 0; i < maxN; i++) {
+            const name = 'pos_guide_' + i;
+            const item = i < count ? guides[i] : null;
+            const old = this.layers[name];
+            if (!item) {
+                if (old) {
+                    this._setVisible(name, false, now);
+                    if (this.cr && typeof this.cr.drop === 'function') this.cr.drop(old.ref);
+                    delete this.layers[name];
+                }
+                continue;
+            }
+            if (old && old.target !== item.target) {
+                this._setVisible(name, false, now);
+                if (this.cr && typeof this.cr.drop === 'function') this.cr.drop(old.ref);
+                delete this.layers[name];
+            }
+            const r = item.rect;
+            const l = this._ensureOrLocal(name, {
+                target: item.target,
+                klass: item.target === 'map' ? 'overlay' : undefined,
+                contend: item.target === 'map' ? false : undefined,
+                x: r.x,
+                y: r.y,
+                w: r.w,
+                h: r.h,
+                visible: false,
+                z: 24,
+            });
+            const gKey = r.w + 'x' + r.h;
+            const painted = this._layerNeedsPaint(l, gKey);
+            if (painted) {
+                l.cv.clear(COL.clear);
+                drawDashedOutline(l.cv, POS_GUIDE_DASH_COL);
+                l.paintKey = gKey;
+            }
+            this._finishLayer(name, l, painted);
+        }
+        this._posGuideCount = count;
     }
 
     _ensureOrLocal(name, opts) {

@@ -547,6 +547,7 @@ class CidUi {
             this.clusterSub = 'style';
             if (this.actions.setCalActive) this.actions.setCalActive(false);
         }
+        if (this.actions.clearPositionGuide) this.actions.clearPositionGuide();
         this._closeLogExportIfOpen();
         if (this.gpu && this.gpu.ready && this.gpu.native) {
             this.gpu.claim([]);
@@ -761,6 +762,7 @@ class CidUi {
             if (this.actions.setCalActive) this.actions.setCalActive(false);
         }
         this.view = v;
+        if (this.actions.clearPositionGuide) this.actions.clearPositionGuide();
         this.picker = null;
         this.creditsOpen = false;
         this._closeLogExportIfOpen();
@@ -785,6 +787,7 @@ class CidUi {
     setClusterSub(sub) {
         const wasCal = this.clusterSub === 'cal';
         this.clusterSub = sub;
+        if (this.actions.clearPositionGuide) this.actions.clearPositionGuide();
         this._exitSliderEdit();
         this.detailScroll = 0;
         if (sub === 'cal') {
