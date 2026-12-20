@@ -11110,6 +11110,96 @@ function inBox(x, y, box) {
         }
     });
 
+    /* 95. CID startup skips eager hidden RHMI sub-screen hydration & redundant English StringBundle/settings pushes */
+    await test('Startup skips hidden RHMI sub-screen hydration and hydrates each fallback screen lazily on open', async () => {
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-lazy-rhmi-'));
+        const dataDir = path.join(tmpDir, 'data');
+        fs.mkdirSync(dataDir);
+        const builtRoot = path.join(ROOT, 'dist', 'cluster_metrics');
+        Object.keys(require.cache).forEach((k) => {
+            if (k.indexOf(builtRoot) === 0) delete require.cache[k];
+        });
+
+        const prevIpc = process.env.CLUSTER_INFO_DIR;
+        const prevSock = process.env.CLUSTER_METRICS_SOCKET;
+        const prevBench = process.env.CLUSTER_METRICS_BENCH;
+        process.env.CLUSTER_INFO_DIR = path.join(tmpDir, 'no-ipc');
+        process.env.CLUSTER_METRICS_SOCKET = path.join(tmpDir, 'unused.sock');
+        process.env.CLUSTER_METRICS_BENCH = '1';
+        const wait = (ms) => new Promise((res) => setTimeout(res, ms));
+        const warns = [];
+        const hu = headUnit(builtRoot, {
+            live: true, dataDir, sets: { demo: 'phev', language: 'en', clusterSlotMode: 'panel_only' },
+            log: { info: () => {}, warn: (...a) => warns.push(a.join(' ')), error: () => {}, debug: () => {} },
+        });
+        const cellWrites = {};
+        const textWrites = {};
+        const visWrites = {};
+        let bundlePatchCount = 0;
+        const origCells = hu.ui.cells;
+        const origText = hu.ui.text;
+        const origVis = hu.ui.visible;
+        hu.ui.cells = (n, row, obj) => {
+            cellWrites[n] = (cellWrites[n] || 0) + 1;
+            return origCells(n, row, obj);
+        };
+        hu.ui.text = (n, txt, row, cell) => {
+            textWrites[n] = (textWrites[n] || 0) + 1;
+            return origText(n, txt, row, cell);
+        };
+        hu.ui.visible = (n, on) => {
+            visWrites[n] = (visWrites[n] || 0) + 1;
+            return origVis(n, on);
+        };
+        const origBundle = hu.bundle;
+        hu.ui.comp('SYSTEM').getStringBundle = () => ({
+            setStrings: (patch) => {
+                bundlePatchCount++;
+                return origBundle.setStrings(patch);
+            },
+        });
+
+        try {
+            hu.start();
+            await wait(120);
+            // Zero missing RHMI component warnings
+            const missingWarns = warns.filter((w) => w.indexOf('no RHMI component') >= 0);
+            assert.deepStrictEqual(missingWarns, [], 'Startup must emit zero missing RHMI component warnings');
+            // English startup must NOT re-patch StringBundle or flood hidden sub-screens (DIAG, ALERT_PREVIEWS, BACKDROP_CAL, CLUSTER)
+            assert.strictEqual(bundlePatchCount, 0, 'English startup must not redundantly call StringBundle.setStrings');
+            assert.strictEqual(cellWrites.DIAG_LANG || 0, 0, 'Hidden DIAG screen must not be populated during startup');
+            assert.strictEqual(cellWrites.CAL_STATUS || 0, 0, 'Hidden BACKDROP_CAL screen must not be populated during startup');
+            assert.strictEqual(cellWrites.WO_STATUS || 0, 0, 'Hidden WIDGET_ORDER screen must not be populated during startup');
+            assert.strictEqual(textWrites.ALERT_TPMS_LOW || 0, 0, 'Hidden static buttons must not be rewritten during English MAIN startup');
+            assert.strictEqual(visWrites.SET_HVSOCGAUGE || 0, 0, 'Hidden CLUSTER screen visibility must not run during startup');
+            // Visible MAIN screen IS hydrated
+            assert((cellWrites.STATUS_SUMMARY || 0) >= 1, 'Visible MAIN screen must still hydrate STATUS_SUMMARY');
+
+            // Opening CLUSTER lazily hydrates CLUSTER visibility & button labels once
+            await hu.ui.open('CLUSTER');
+            await wait(40);
+            assert((visWrites.SET_HVSOCGAUGE || 0) >= 1, 'Opening CLUSTER must lazily hydrate CLUSTER controls');
+            assert.strictEqual(textWrites.ALERT_TPMS_LOW, 1, 'First sub-screen open hydrates static labels once');
+
+            // Opening HUD next in same language & unit does NOT redundantly rewrite all 40 static buttons again
+            await hu.ui.open('HUD');
+            await wait(40);
+            assert((visWrites.SET_HUDNAVMODE || 0) >= 1, 'Opening HUD must lazily hydrate HUD controls');
+            assert.strictEqual(textWrites.ALERT_TPMS_LOW, 1, 'Switching sub-screens in same language/unit must not re-push all static buttons');
+
+            // Opening DIAG lazily hydrates DIAG rows
+            await hu.ui.open('DIAG');
+            await wait(40);
+            assert((cellWrites.DIAG_LANG || 0) >= 1, 'Opening DIAG must lazily populate DIAG rows');
+        } finally {
+            try { await hu.stop(); } catch (e) { /* ignore */ }
+            if (prevIpc === undefined) delete process.env.CLUSTER_INFO_DIR; else process.env.CLUSTER_INFO_DIR = prevIpc;
+            if (prevSock === undefined) delete process.env.CLUSTER_METRICS_SOCKET; else process.env.CLUSTER_METRICS_SOCKET = prevSock;
+            if (prevBench === undefined) delete process.env.CLUSTER_METRICS_BENCH; else process.env.CLUSTER_METRICS_BENCH = prevBench;
+            try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (e) { /* ignore */ }
+        }
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {

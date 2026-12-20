@@ -719,8 +719,8 @@ mgu.run({
             return null;
         };
 
-        let mainVisible = true;
-        let cidMainShown = typeof ui.isVisible === 'function' ? Boolean(ui.isVisible('MAIN')) : false;
+        let mainVisible = typeof ui.isVisible === 'function' ? Boolean(ui.isVisible('MAIN')) : false;
+        let cidMainShown = mainVisible;
         const cidEmbedVis = CID_EMBED_STATES.map((n) => (typeof ui.isVisible === 'function' ? Boolean(ui.isVisible(n)) : false));
         const cidLayerVis = CID_LAYER_STATES.map((n) => (typeof ui.isVisible === 'function' ? Boolean(ui.isVisible(n)) : false));
         const anyHostVis = (mode) => {
@@ -752,8 +752,9 @@ mgu.run({
         let lastAlertsModeVis = null;
         let lastSystemModeVis = null;
         let lastAlertPrevVis = null;
-        let lastBundleLang = null;
+        let lastBundleLang = 'en';
         let lastUiLang = null;
+        let lastUiTempUnit = null;
         let readingUdsNow = false;
         let cachedSidBase = null;
         let sidBaseChecked = false;
@@ -787,6 +788,8 @@ mgu.run({
         };
 
         function loadBaseSidStrings() {
+            if (sidBaseChecked) return cachedSidBase;
+            sidBaseChecked = true;
             const candidates = [
                 path.join(__dirname, '..', 'rhmiData', 'variantGroups', 'Common', 'texts', 'en_GB.json'),
                 path.join(__dirname, '..', '..', 'rhmiData', 'strings', 'en_GB.json'),
@@ -794,15 +797,44 @@ mgu.run({
             for (let i = 0; i < candidates.length; i++) {
                 try {
                     if (fs.existsSync(candidates[i])) {
-                        return JSON.parse(fs.readFileSync(candidates[i], 'utf8'));
+                        cachedSidBase = JSON.parse(fs.readFileSync(candidates[i], 'utf8'));
+                        return cachedSidBase;
                     }
                 } catch (e) { /* try next */ }
             }
             return null;
         }
 
+        const TEMP_SLIDER_KEYS = ['coldOilC', 'oilWarnC', 'coolantWarnC', 'gearboxWarnC'];
+
+        function syncTempSliderLabels(lang) {
+            const targetLang = normalizeActiveLang(lang);
+            const curUnits = hub.resolvedUnits();
+            const curTempUnit = (curUnits && curUnits.tempUnit) || 'C';
+            if (lastUiTempUnit === curTempUnit) return;
+            lastUiTempUnit = curTempUnit;
+            if (typeof ui.slider !== 'function') return;
+            for (let i = 0; i < TEMP_SLIDER_KEYS.length; i++) {
+                const s = settings.item(TEMP_SLIDER_KEYS[i]);
+                if (!s || !Array.isArray(s.steps)) continue;
+                const comp = 'SET_' + s.key.toUpperCase();
+                if (!ui.comp(comp)) continue;
+                const val = settings.get(s.key);
+                let bestIdx = 0;
+                let bestDiff = Infinity;
+                for (let k = 0; k < s.steps.length; k++) {
+                    const d = Math.abs(s.steps[k] - Number(val));
+                    if (d < bestDiff) { bestDiff = d; bestIdx = k; }
+                }
+                const lbl = trRhmi(targetLang, s._enLabel || s.label) + ': ' + ctx.formatSettingValue(s, val);
+                try { ui.slider(comp, bestIdx, lbl); } catch (e) { /* ignore */ }
+            }
+        }
+
         function applyRhmiLanguage(lang, forceButtons) {
             const targetLang = normalizeActiveLang(lang);
+            const curUnits = hub.resolvedUnits();
+            const curTempUnit = (curUnits && curUnits.tempUnit) || 'C';
             const langChanged = lastBundleLang !== targetLang;
             let bundleReady = Promise.resolve(false);
 
@@ -838,25 +870,29 @@ mgu.run({
                 lastBundleLang = targetLang;
             }
 
-            if (forceButtons || lastUiLang !== targetLang) {
+            if (forceButtons || lastUiLang !== targetLang || lastUiTempUnit !== curTempUnit) {
+                const needButtons = Boolean(forceButtons || lastUiLang !== targetLang);
                 lastUiLang = targetLang;
+                lastUiTempUnit = curTempUnit;
                 const pushControls = (bundlePatched) => {
                     if (typeof ctx.refreshSettings === 'function') {
                         try {
                             ctx.refreshSettings({
-                                refreshLabels: true,
+                                refreshLabels: needButtons,
                                 bundlePatched: Boolean(bundlePatched || !langChanged),
                                 force: Boolean(forceButtons),
                             });
                         } catch (e) { /* ignore */ }
                     }
-                    const btnKeys = Object.keys(STATIC_BUTTON_EN_LABELS);
-                    for (let i = 0; i < btnKeys.length; i++) {
-                        const bk = btnKeys[i];
-                        if (bk === 'BTN_READ_NOW' && readingUdsNow) continue;
-                        if (bk === 'BTN_PROBE_BRAKE' && lastProbeActive) continue;
-                        if (ui.comp(bk)) {
-                            try { ui.text(bk, trRhmi(targetLang, STATIC_BUTTON_EN_LABELS[bk])); } catch (e) { /* ignore */ }
+                    if (needButtons) {
+                        const btnKeys = Object.keys(STATIC_BUTTON_EN_LABELS);
+                        for (let i = 0; i < btnKeys.length; i++) {
+                            const bk = btnKeys[i];
+                            if (bk === 'BTN_READ_NOW' && readingUdsNow) continue;
+                            if (bk === 'BTN_PROBE_BRAKE' && lastProbeActive) continue;
+                            if (ui.comp(bk)) {
+                                try { ui.text(bk, trRhmi(targetLang, STATIC_BUTTON_EN_LABELS[bk])); } catch (e) { /* ignore */ }
+                            }
                         }
                     }
                 };
@@ -1100,6 +1136,7 @@ mgu.run({
         }
 
         function syncBackdropCalUi(langArg) {
+            if (!clusterVisible && !backdropCalVisible) return;
             const lang = langArg || activeLang();
             const cal = runtime.backdropCal;
             const wg = getWingGeometry();
@@ -1917,10 +1954,18 @@ mgu.run({
             const lang = activeLang(model);
             const anyRhmiSubVisible = clusterVisible || widgetOrderVisible || backdropCalVisible ||
                 hudVisible || alertsVisible || alertPreviewsVisible || systemVisible || creditsVisible || diagVisible;
+            const anyRhmiVisible = mainVisible || anyRhmiSubVisible;
             const skipRhmiForCid = Boolean(cidMode && !anyRhmiSubVisible);
 
-            if (!skipRhmiForCid) {
-                applyRhmiLanguage(lang, false);
+            if (!skipRhmiForCid && anyRhmiVisible) {
+                if (anyRhmiSubVisible || normalizeActiveLang(lang) !== 'en' || lastBundleLang !== 'en') {
+                    applyRhmiLanguage(lang, false);
+                } else {
+                    const curU = hub.resolvedUnits();
+                    if ((curU && curU.tempUnit) === 'F' && lastUiTempUnit !== 'F') {
+                        syncTempSliderLabels(lang);
+                    }
+                }
                 const sum = renderer.lastSummary || {};
                 const heroStr = sum.hero ? (sum.hero.value + ' ' + sum.hero.unit) : '--';
                 if (process.env.CLUSTER_METRICS_BENCH === '1') {
@@ -1931,22 +1976,26 @@ mgu.run({
                     try { ui.text('STATUS', cleanRhmiText(statusLine)); } catch (e) { /* optional bench hook */ }
                 }
 
-                syncChargingWidgetCheckbox(model, clusterVisible || forceUi);
-                syncClusterModeVisibility(clusterVisible || forceUi, model);
-                syncHudModeVisibility(hudVisible || forceUi);
-                syncAlertsModeVisibility(alertsVisible || forceUi, model);
-                syncAlertPreviewVisibility(alertPreviewsVisible || forceUi, model);
-                syncSystemVisibility(systemVisible || forceUi, model);
-                if (systemVisible || forceUi) syncSystemRows(lang);
-                if (clusterVisible || widgetOrderVisible || forceUi) syncWidgetOrderUi(lang);
-                if (clusterVisible || backdropCalVisible || forceUi) syncBackdropCalUi(lang);
-                if (alertsVisible || alertPreviewsVisible || forceUi) syncAlertPreviewStatus(model);
+                if (clusterVisible) {
+                    syncChargingWidgetCheckbox(model, forceUi);
+                    syncClusterModeVisibility(forceUi, model);
+                }
+                if (hudVisible) syncHudModeVisibility(forceUi);
+                if (alertsVisible) syncAlertsModeVisibility(forceUi, model);
+                if (alertPreviewsVisible) syncAlertPreviewVisibility(forceUi, model);
+                if (systemVisible) {
+                    syncSystemVisibility(forceUi, model);
+                    syncSystemRows(lang);
+                }
+                if (clusterVisible || widgetOrderVisible) syncWidgetOrderUi(lang);
+                if (clusterVisible || backdropCalVisible) syncBackdropCalUi(lang);
+                if (alertsVisible || alertPreviewsVisible) syncAlertPreviewStatus(model);
 
-                if ((mainVisible || forceUi) && (forceUi || now - lastMainUpdate >= 1000)) {
+                if (mainVisible && (forceUi || now - lastMainUpdate >= 1000)) {
                     lastMainUpdate = now;
                     try { updateMainSummary(model); } catch (e) { log.warn('main summary: ' + (e.message || e)); }
                 }
-                if ((diagVisible || forceUi) && (forceUi || now - lastDiagUpdate >= 240)) {
+                if (diagVisible && (forceUi || now - lastDiagUpdate >= 240)) {
                     lastDiagUpdate = now;
                     try { updateDiagRows(model); } catch (e) { log.warn('diag update: ' + (e.message || e)); }
                 }
@@ -2227,25 +2276,26 @@ mgu.run({
                         ui.open('CID_EMBED');
                     } else if (cidMode === 'layer' && ui.comp && ui.comp('CID_LAYER')) {
                         ui.open('CID_LAYER');
+                    } else {
+                        tick(Date.now(), true);
                     }
-                    tick(Date.now(), true);
                 }
             } else if (name === 'SYSTEM') {
                 systemVisible = shown;
                 if (shown) {
                     const mod = computeModel(Date.now());
-                    applyRhmiLanguage(activeLang(mod), true);
+                    applyRhmiLanguage(activeLang(mod), false);
                     syncSystemVisibility(true, mod);
                     syncSystemRows(activeLang(mod));
                 }
             } else if (name === 'CREDITS') {
                 creditsVisible = shown;
-                if (shown) applyRhmiLanguage(activeLang(), true);
+                if (shown) applyRhmiLanguage(activeLang(), false);
             } else if (name === 'CLUSTER') {
                 clusterVisible = shown;
                 if (shown) {
                     const mod = computeModel(Date.now());
-                    applyRhmiLanguage(activeLang(mod), true);
+                    applyRhmiLanguage(activeLang(mod), false);
                     syncClusterModeVisibility(true, mod);
                     syncChargingWidgetCheckbox(mod, true);
                     syncWidgetOrderUi(activeLang(mod));
@@ -2255,7 +2305,7 @@ mgu.run({
                 backdropCalVisible = shown;
                 runtime.backdropCal.active = shown;
                 if (shown) {
-                    applyRhmiLanguage(activeLang(), true);
+                    applyRhmiLanguage(activeLang(), false);
                     syncBackdropCalUi(activeLang());
                 }
                 tick(Date.now(), true);
@@ -2263,14 +2313,14 @@ mgu.run({
                 widgetOrderVisible = shown;
                 if (shown) {
                     widgetOrderSelected = -1;
-                    applyRhmiLanguage(activeLang(), true);
+                    applyRhmiLanguage(activeLang(), false);
                     syncWidgetOrderUi(activeLang());
                 }
             } else if (name === 'ALERTS') {
                 alertsVisible = shown;
                 if (shown) {
                     const mod = computeModel(Date.now());
-                    applyRhmiLanguage(activeLang(mod), true);
+                    applyRhmiLanguage(activeLang(mod), false);
                     syncAlertsModeVisibility(true, mod);
                     syncAlertPreviewStatus(mod);
                 }
@@ -2278,29 +2328,28 @@ mgu.run({
                 alertPreviewsVisible = shown;
                 if (shown) {
                     const mod = computeModel(Date.now());
-                    applyRhmiLanguage(activeLang(mod), true);
+                    applyRhmiLanguage(activeLang(mod), false);
                     syncAlertPreviewVisibility(true, mod);
                     syncAlertPreviewStatus(mod);
                 }
             } else if (name === 'HUD') {
                 hudVisible = shown;
                 if (shown) {
-                    applyRhmiLanguage(activeLang(), true);
+                    applyRhmiLanguage(activeLang(), false);
                     syncHudModeVisibility(true);
                 }
             } else if (name === 'DIAG') {
                 diagVisible = shown;
                 syncDiagDemand();
                 if (shown) {
-                    applyRhmiLanguage(activeLang(), true);
+                    applyRhmiLanguage(activeLang(), false);
                     tick(Date.now(), true);
                 }
             }
             syncCidHostVisibility();
         });
 
-        applyRhmiLanguage(activeLang(), true);
-        tick(Date.now(), true);
+        tick(Date.now(), false);
 
         const stopAll = () => {
             if (cidDepthOpenTimer) { clearTimeout(cidDepthOpenTimer); cidDepthOpenTimer = null; }
