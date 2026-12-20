@@ -93,8 +93,12 @@ function fnv1aHex(buf) {
 
 function isRenderableMediaCp(cp) {
     if (cp >= 0x20 && cp <= 0x7e) return true;
-    if (cp === 0x00b0 || cp === 0x00b7 || cp === 0x2014 || cp === 0x2022 || cp === 0x2026) return true;
+    if (cp >= 0x00a1 && cp <= 0x024f) return true; // Latin-1 Supplement & Latin Extended-A/B (ES/FR/DE/PT/PL/etc.)
+    if (cp >= 0x0370 && cp <= 0x04ff) return true; // Greek & Cyrillic
+    if (cp === 0x2014 || cp === 0x2022 || cp === 0x2026) return true;
+    if (cp >= 0x1100 && cp <= 0x11ff) return true; // Hangul Jamo
     if (cp >= 0x3000 && cp <= 0x30ff) return true; // CJK symbols, Hiragana, Katakana
+    if (cp >= 0x3130 && cp <= 0x318f) return true; // Hangul Compatibility Jamo
     if (cp >= 0x31f0 && cp <= 0x31ff) return true; // Katakana phonetic extensions
     if (cp >= 0x3400 && cp <= 0x4dbf) return true; // CJK Extension A
     if (cp >= 0x4e00 && cp <= 0x9fff) return true; // CJK Unified Ideographs
@@ -112,20 +116,13 @@ function cleanMediaText(raw, maxLen) {
     if (typeof raw !== 'string') return '';
     const rawTrim = raw.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
     if (!rawTrim) return '';
-    // Map common punctuation & Latin diacritics while keeping CJK / Japanese / Korean intact
+    // Normalize smart punctuation while keeping European Latin, Greek, Cyrillic, CJK, Japanese & Korean intact
     let mapped = rawTrim
         .replace(/[\u2018\u2019\u201A\u201B]/g, "'")
         .replace(/[\u201C\u201D\u201E]/g, '"')
         .replace(/[\u2012\u2013\u2014\u2212]/g, '-')
         .replace(/\u2026/g, '...')
         .replace(/[\u00A0\u3000]/g, ' ')
-        .replace(/\u00DF/g, 'ss')
-        .replace(/\u00C6/g, 'AE')
-        .replace(/\u00E6/g, 'ae')
-        .replace(/\u00D8/g, 'O')
-        .replace(/\u00F8/g, 'o')
-        .replace(/\u0141/g, 'L')
-        .replace(/\u0142/g, 'l')
         .replace(/\uFF08/g, '(')
         .replace(/\uFF09/g, ')')
         .replace(/\uFF01/g, '!')
@@ -133,9 +130,7 @@ function cleanMediaText(raw, maxLen) {
         .replace(/\uFF1A/g, ':')
         .replace(/\uFF5E/g, '~');
     if (typeof mapped.normalize === 'function') {
-        // Strip Latin combining diacritics (U+0300..U+036F) then re-compose NFC so Japanese
-        // dakuten/handakuten (e.g. 'で', 'が', 'ぱ') and Korean Hangul stay intact!
-        mapped = mapped.normalize('NFD').replace(/[\u0300-\u036f]/g, '').normalize('NFC');
+        mapped = mapped.normalize('NFC');
     }
     let kept = '';
     for (const ch of mapped) {

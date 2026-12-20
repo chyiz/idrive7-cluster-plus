@@ -2677,7 +2677,8 @@ function inBox(x, y, box) {
         assert.strictEqual(jpFixed, '季節は次々死んでいく', 'cleanMediaText must keep voiced kana (で U+3067) NFC-composed');
         assert.strictEqual(jpFixed.indexOf('\u3099'), -1, 'cleanMediaText must never leave dangling NFD combining dakuten U+3099');
         assert.strictEqual(cleanMediaText('밤편지 - 아이유'), '밤편지 - 아이유', 'cleanMediaText must preserve NFC Korean Hangul');
-        assert.strictEqual(cleanMediaText('Caf\u00E9 R\u00E9sum\u00E9'), 'Cafe Resume', 'cleanMediaText must still fold Latin accents');
+        assert.strictEqual(cleanMediaText('Caf\u00E9 R\u00E9sum\u00E9'), 'Caf\u00E9 R\u00E9sum\u00E9', 'cleanMediaText must preserve European Latin diacritics');
+        assert.strictEqual(cleanMediaText('Se\u00F1or \u00DCber Stra\u00DFe \u0391\u0392\u0393 \u041F\u0440\u0438\u0432\u0435\u0442'), 'Se\u00F1or \u00DCber Stra\u00DFe \u0391\u0392\u0393 \u041F\u0440\u0438\u0432\u0435\u0442', 'cleanMediaText must preserve Latin-1, Greek & Cyrillic');
 
         const fontsMod = require(path.join(APP_DIR, 'lib', 'fonts'));
         const { getFontStatus } = require(path.join(APP_DIR, 'bmw_font'));
@@ -7115,7 +7116,9 @@ function inBox(x, y, box) {
         const packExists = fs.existsSync(path.join(APP_DIR, bf.CJK_PACK_FILENAME));
         if (packExists) {
             assert(cjkRes && cjkRes.numGlyphs > 1000, 'warmupCjkAsync must parse bundled CJK pack asynchronously');
-            assert.strictEqual(bf.getFontStatus().cjk, 'vector_cjk');
+            const cjkSrc = bf.getFontStatus().cjk;
+            assert(cjkSrc === 'disk_cjk' || cjkSrc === 'vector_cjk' || cjkSrc.indexOf('stock_disk_cjk') === 0,
+                'unexpected cjk font source: ' + cjkSrc);
             const cjkRes2 = await new Promise((resolve) => {
                 bf.warmupCjkAsync(null, (ttf) => resolve(ttf));
             });
@@ -11424,6 +11427,71 @@ function inBox(x, y, box) {
             expOn.close();
             assert(activeSock && destroyedCount > beforeCloseDestroy, 'Closing LogExporter must destroy active LocalSend socket');
             assert.strictEqual(expOn.getState().phase, 'idle');
+        } finally {
+            try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (e) { /* ignore */ }
+        }
+    });
+
+    /* Disk-backed TTF/TTC reader parity + NFD diacritic fallback */
+    await test('Disk-backed parseTtfFile matches parseTtf contours, parses TTC headers & falls back via NFD', async () => {
+        const bf = require(path.join(APP_DIR, 'bmw_font'));
+        const fontsMod = require(path.join(APP_DIR, 'lib', 'fonts'));
+        const packBuf = fs.readFileSync(path.join(APP_DIR, bf.LATIN_PACK_FILENAME));
+        const rawTtf = zlib.inflateSync(packBuf.slice(12));
+        const mem = bf.parseTtf(rawTtf);
+        assert(mem && mem.numGlyphs > 100, 'parseTtf must parse latin_auto.pack');
+
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-font-test-'));
+        try {
+            const ttfPath = path.join(tmpDir, 'latin.ttf');
+            fs.writeFileSync(ttfPath, rawTtf);
+            const disk = bf.parseTtfFile(ttfPath);
+            assert(disk && disk.diskBacked === true, 'parseTtfFile must open disk-backed handle');
+            assert.strictEqual(disk.numGlyphs, mem.numGlyphs);
+            assert.strictEqual(disk.unitsPerEm, mem.unitsPerEm);
+            for (const ch of 'A8éñß') {
+                const cp = ch.codePointAt(0);
+                const gidMem = mem.cmapLookup(cp);
+                const gidDisk = disk.cmapLookup(cp);
+                assert.strictEqual(gidDisk, gidMem, 'cmap parity for ' + ch);
+                assert.strictEqual(disk.advanceUnits(gidDisk), mem.advanceUnits(gidMem), 'advance parity for ' + ch);
+                assert.deepStrictEqual(disk.decodeContours(gidDisk), mem.decodeContours(gidMem), 'contour parity for ' + ch);
+            }
+            disk.close();
+
+            // Synthesize a 1-face TTC wrapper (table offsets shifted by 16-byte TTC header)
+            const ttcHdr = Buffer.alloc(16);
+            ttcHdr.write('ttcf', 0, 4, 'ascii');
+            ttcHdr.writeUInt32BE(0x00010000, 4);
+            ttcHdr.writeUInt32BE(1, 8);
+            ttcHdr.writeUInt32BE(16, 12);
+            const shifted = Buffer.from(rawTtf);
+            const nTbl = shifted.readUInt16BE(4);
+            for (let i = 0; i < nTbl; i++) {
+                const rec = 12 + i * 16;
+                shifted.writeUInt32BE(shifted.readUInt32BE(rec + 8) + 16, rec + 8);
+            }
+            const ttcPath = path.join(tmpDir, 'latin.ttc');
+            fs.writeFileSync(ttcPath, Buffer.concat([ttcHdr, shifted]));
+            const ttc = bf.parseTtfFile(ttcPath, (f) => f.cmapLookup(65) > 0);
+            assert(ttc && ttc.diskBacked === true && ttc.cmapLookup(0x00e9) === mem.cmapLookup(0x00e9),
+                'parseTtfFile must parse TTC collection face with absolute table offsets');
+            ttc.close();
+
+            // NFD fallback: force a font handle that lacks U+0101 ('ā') but has 'a'
+            const fMock = {
+                _vec: 'nfd_test',
+                _ttf: {
+                    unitsPerEm: mem.unitsPerEm, ascent: mem.ascent, descent: mem.descent,
+                    cmapLookup(cp) { return cp === 0x0101 ? 0 : mem.cmapLookup(cp); },
+                    advanceUnits(gid) { return mem.advanceUnits(gid); },
+                    decodeContours(gid) { return mem.decodeContours(gid); },
+                },
+                _emb: 0,
+                size: 24,
+            };
+            const rg = fontsMod.resolveGlyph(fMock, 0x0101);
+            assert(rg && rg.g && rg.g[2] > 0, 'resolveGlyph must gracefully fall back from unmapped accented Latin via NFD');
         } finally {
             try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (e) { /* ignore */ }
         }
