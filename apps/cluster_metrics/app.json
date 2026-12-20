@@ -1871,6 +1871,7 @@
       "key": "mapLeftDisplay",
       "label": "Map left readout",
       "type": "choice",
+      "hidden": true,
       "default": "auto",
       "reset": 2,
       "options": [
@@ -1912,6 +1913,7 @@
       "key": "mapRightDisplay",
       "label": "Map right readout",
       "type": "choice",
+      "hidden": true,
       "default": "auto",
       "options": [
         [
@@ -1964,12 +1966,14 @@
       "key": "mapRightGear",
       "label": "Show current gear (D1-D8)",
       "type": "bool",
+      "hidden": true,
       "default": true
     },
     {
       "key": "mapRightBrake",
       "label": "Map friction brake bar",
       "type": "choice",
+      "hidden": true,
       "default": "auto",
       "reset": 2,
       "options": [
@@ -1995,6 +1999,7 @@
       "key": "mapLeftX",
       "label": "Map left horizontal offset",
       "type": "number",
+      "hidden": true,
       "unit": "px",
       "default": 0,
       "steps": [
@@ -2029,6 +2034,7 @@
       "key": "mapLeftY",
       "label": "Map left vertical offset",
       "type": "number",
+      "hidden": true,
       "unit": "px",
       "default": 0,
       "steps": [
@@ -2063,6 +2069,7 @@
       "key": "mapRightX",
       "label": "Map right horizontal offset",
       "type": "number",
+      "hidden": true,
       "unit": "px",
       "default": 0,
       "steps": [
@@ -2097,6 +2104,7 @@
       "key": "mapRightY",
       "label": "Map right vertical offset",
       "type": "number",
+      "hidden": true,
       "unit": "px",
       "default": 0,
       "steps": [
@@ -2144,6 +2152,7 @@
       "key": "gearDigitWarnAck",
       "label": "Gear digit warning acknowledged",
       "type": "bool",
+      "hidden": true,
       "default": false
     },
     {

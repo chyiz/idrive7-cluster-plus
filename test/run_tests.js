@@ -11069,6 +11069,47 @@ function inBox(x, y, box) {
         assert.strictEqual(nt2.snapshot(1200, 1200).destDistM, 18);
     });
 
+    /* 94. All non-hidden app.json settings map to a built RHMI component (zero wireSettings warnings) */
+    await test('Non-hidden app.json settings all map to RHMI components and CID-only settings remain persisted', async () => {
+        const spec = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'app.json'), 'utf8'));
+        const uiDesc = JSON.parse(fs.readFileSync(path.join(ROOT, 'dist', 'cluster_metrics', 'source', 'rhmiData', 'uiDescriptions', 'ID7', 'uiDescription.json'), 'utf8'));
+        const builtNames = new Set();
+        Object.keys(uiDesc.containers || {}).forEach((cid) => {
+            const c = uiDesc.containers[cid];
+            if (c && c.name) builtNames.add(c.name);
+            Object.keys((c && c.components) || {}).forEach((k) => {
+                if (c.components[k] && c.components[k].name) builtNames.add(c.components[k].name);
+            });
+        });
+        const missing = (spec.settings || [])
+            .filter((s) => !s.hidden)
+            .map((s) => 'SET_' + s.key.toUpperCase())
+            .filter((name) => !builtNames.has(name));
+        assert.deepStrictEqual(missing, [], 'Every non-hidden setting must exist in built RHMI uiDescription: ' + missing.join(', '));
+
+        const cidOnlyKeys = [
+            'mapLeftDisplay', 'mapRightDisplay', 'mapRightGear', 'mapRightBrake',
+            'mapLeftX', 'mapLeftY', 'mapRightX', 'mapRightY', 'gearDigitWarnAck',
+        ];
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-hidden-sets-'));
+        try {
+            const { Settings } = require(path.join(ROOT, 'vendor', 'mgu-kit', 'runtime', 'mgu'));
+            const st = new Settings(spec.settings, tmpDir, { warn: () => {}, error: () => {} });
+            cidOnlyKeys.forEach((k) => {
+                const item = st.item(k);
+                assert(item && item.hidden === true, k + ' must be marked hidden: true');
+                assert.strictEqual(st.get(k), item.default, k + ' must keep its default value');
+            });
+            st.set('mapLeftDisplay', 'eff_power', 'user');
+            st.set('gearDigitWarnAck', true, 'user');
+            const st2 = new Settings(spec.settings, tmpDir, { warn: () => {}, error: () => {} });
+            assert.strictEqual(st2.get('mapLeftDisplay'), 'eff_power', 'Hidden CID-only setting must persist across reloads');
+            assert.strictEqual(st2.get('gearDigitWarnAck'), true, 'Hidden gearDigitWarnAck must persist across reloads');
+        } finally {
+            try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (e) { /* ignore */ }
+        }
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {
