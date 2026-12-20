@@ -446,7 +446,7 @@ function classifyAlertPresentation(icon, severity, title) {
 function inferIconFromText(text) {
     const s = safeStr(text).toLowerCase();
     if (!s) return 'traffic';
-    if (/uneven|bump|pothole|rough road|bad road|surface|dip|hump/.test(s)) return 'bump';
+    if (/uneven|bump|pothole|rough\s*(?:road|surface|pavement)?|bad\s*road|surface|dip|hump/.test(s)) return 'bump';
     if (/slippery|ice|icy|snow|slush|aquaplan|wet road|black ice|frost/.test(s)) return 'slippery';
     if (/accident|crash|collision|breakdown|broken.?down|stopped vehicle|stalled/.test(s)) return 'accident';
     if (/roadwork|construction|lane clos|road clos|blocked|detour|maintenance/.test(s)) return 'roadwork';
@@ -533,6 +533,8 @@ const FORESIGHT_RENDER_MAP = {
     SPEED_BUMB: { icon: 'bump', title: 'SPEED BUMP', severity: 'amber', priority: 84, presentation: 'pill_only' },
     SPEED_BUMP: { icon: 'bump', title: 'SPEED BUMP', severity: 'amber', priority: 84, presentation: 'pill_only' },
     UNEVEN_ROAD: { icon: 'bump', title: 'UNEVEN SURFACE', severity: 'amber', priority: 84, presentation: 'pill_only' },
+    ROUGH_ROAD: { icon: 'bump', title: 'ROUGH ROAD', severity: 'amber', priority: 84, presentation: 'pill_only' },
+    BAD_ROAD: { icon: 'bump', title: 'ROUGH ROAD', severity: 'amber', priority: 84, presentation: 'pill_only' },
     BUMP: { icon: 'bump', title: 'UNEVEN SURFACE', severity: 'amber', priority: 84, presentation: 'pill_only' },
     DIP: { icon: 'bump', title: 'UNEVEN SURFACE', severity: 'amber', priority: 84, presentation: 'pill_only' },
     SLIPPERY_ROAD: { icon: 'slippery', title: 'SLIPPERY ROAD', severity: 'amber', priority: 84, presentation: 'pill_only' },
@@ -737,6 +739,9 @@ function decodeTrafficPopupArgs(args, sourceName) {
             dist: decDist.dist,
             unit: decDist.unit,
             metres: rawDist,
+            lengthM: decLen.metres,
+            lengthDist: decLen.dist,
+            lengthUnit: decLen.unit,
             severity,
             presentation,
             inside,
@@ -777,11 +782,13 @@ function decodeConnectedRoadCondition(args) {
     const dist = o.backendDataRoadConditionDistance;
     const prob = o.backendDataRoadConditionOccurProbability;
     const inactiveType = et === null || et === undefined || et === 0 || et === 15 || et === 255;
-    const invalidDist = dist === 1023 || dist === 65535;
+    const invalidDist = dist === null || dist === undefined || dist === 1023 || dist === 65535;
+    const rawLen = o.backendDataRoadConditionLength;
+    const validLen = isNum(rawLen) && rawLen > 0 && rawLen !== 1023 && rawLen < 65535;
     const zeroProb = prob === 0;
-    const active = !inactiveType && !invalidDist && !zeroProb;
+    const active = !inactiveType && !zeroProb && (!invalidDist || validLen);
     const metres = active ? decodeRoadConditionDistanceM(dist, o.backendDataRoadConditionUnit) : null;
-    const lengthM = active ? decodeRoadConditionDistanceM(o.backendDataRoadConditionLength, o.backendDataRoadConditionUnit) : null;
+    const lengthM = active ? decodeRoadConditionDistanceM(rawLen, o.backendDataRoadConditionUnit) : null;
     return {
         active,
         eventType: et,
@@ -909,9 +916,10 @@ function decodeTrafficWidgetHazards(v) {
             }
         }
         if (metres !== null && metres > HORIZON_ALERT_M) continue;
+        const decLen = decodeNaviDistance(te.formattedLength || te.eventLength || te.length);
         const severity = inferSeverityFromText(cause, finalIcon);
         const presentation = classifyAlertPresentation(finalIcon, severity, cause);
-        const inside = metres !== null && metres <= 30;
+        const inside = te.isInsideEvent === true || (metres !== null && metres <= 30);
         const idKey = (te.messageID !== undefined && te.messageID !== null && String(te.messageID) !== '0')
             ? String(te.messageID)
             : (finalIcon + ':' + cause.toLowerCase());
@@ -924,6 +932,9 @@ function decodeTrafficWidgetHazards(v) {
             dist: decDist.dist,
             unit: decDist.unit,
             metres,
+            lengthM: decLen.metres,
+            lengthDist: decLen.dist,
+            lengthUnit: decLen.unit,
             severity,
             presentation,
             inside,
@@ -1288,9 +1299,12 @@ class HudAlertTracker {
             dist: null,
             unit: null,
             metres: rc.metres,
+            lengthM: rc.lengthM,
+            lengthDist: null,
+            lengthUnit: null,
             severity: 'amber',
             presentation: 'pill_only',
-            inside: rc.metres !== null && rc.metres <= 25,
+            inside: (rc.metres !== null && rc.metres <= 25) || (rc.metres === null && rc.lengthM !== null && rc.lengthM > 0),
             priority: 82,
         };
         const prevId = this._roadCondition && this._roadCondition.alert ? this._roadCondition.alert.id : '';
@@ -1562,6 +1576,11 @@ class HudAlertTracker {
             best.dist = fd.dist;
             best.unit = fd.unit;
         }
+        if ((!best.lengthDist || !best.lengthUnit) && isNum(best.lengthM) && best.lengthM > 0) {
+            const flAll = formatDistanceFromMetres(best.lengthM, units);
+            best.lengthDist = flAll.dist;
+            best.lengthUnit = flAll.unit;
+        }
         if (best.icon === 'traffic') {
             const tr = Object.assign({}, best.traffic || {});
             // Merge missing jam details (segments, delay, length, flow) from sibling BMW traffic candidates
@@ -1709,9 +1728,13 @@ class HudAlertTracker {
         }
 
         // 2b. Recreated road-hazard / foresight / traffic popup alerts take precedence over stock 0x321
-        // so BMW's concurrent 0x321 road-hazard popup (e.g. Uneven Road Surface / ConnectedForesight)
+        // so BMW's concurrent 0x321 road-hazard popup (e.g. Rough road / Uneven surface / ConnectedForesight)
         // never yields away our own HUD pill in 'show_and_yield' mode.
-        if (bestAlert && POPUP_FORESIGHT_SOURCES[bestAlert.source]) {
+        const explains321 = Boolean(bestAlert && (
+            POPUP_FORESIGHT_SOURCES[bestAlert.source] ||
+            ((bestAlert.source === 'guidance_event_list' || bestAlert.source === 'guidance_traffic') && bestAlert.icon !== 'traffic')
+        ));
+        if (explains321) {
             if (mode === 'yield_only') {
                 return this._out(true, false, 'yield_alert_' + bestAlert.icon, null, mode);
             }

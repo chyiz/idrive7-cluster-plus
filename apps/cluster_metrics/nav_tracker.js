@@ -302,6 +302,12 @@ function decodeGuidanceAlert(e, sourceOverride) {
     const inside = b.isInsideEvent === true;
     const desc = decodeDescription(b, false, true);
     const uid = b.uid !== undefined && b.uid !== null ? String(b.uid) : '';
+    const fLenRange = isObj(b.formattedLength) ? distOf({ formattedDistance: b.formattedLength }) : { dist: null, unit: null };
+    const rawFLenRangeM = isObj(b.formattedLength) && typeof b.formattedLength.rawDistance === 'number' &&
+        isFinite(b.formattedLength.rawDistance) && b.formattedLength.rawDistance > 0 && b.formattedLength.rawDistance < 1e7
+        ? b.formattedLength.rawDistance : null;
+    const rangeLenM = (typeof b.length === 'number' && isFinite(b.length) && b.length > 0 && b.length < 1e7)
+        ? b.length : (rawFLenRangeM || (fLenRange.dist ? metres(fLenRange) : null));
 
     if (k === 'speedCamera') {
         const title = desc.road || 'SPEED CAMERA';
@@ -335,6 +341,9 @@ function decodeGuidanceAlert(e, sourceOverride) {
             dist: d.dist || null,
             unit: d.unit || null,
             metres: mDist,
+            lengthM: rangeLenM,
+            lengthDist: fLenRange.dist || null,
+            lengthUnit: fLenRange.unit || null,
             severity: inside ? 'red' : 'amber',
             presentation: 'flash_then_pill',
             inside,
@@ -360,6 +369,9 @@ function decodeGuidanceAlert(e, sourceOverride) {
             dist: d.dist || null,
             unit: d.unit || null,
             metres: mDist,
+            lengthM: rangeLenM,
+            lengthDist: fLenRange.dist || null,
+            lengthUnit: fLenRange.unit || null,
             severity: near ? 'red' : 'amber',
             presentation: 'flash_then_pill',
             inside,
@@ -377,6 +389,9 @@ function decodeGuidanceAlert(e, sourceOverride) {
             dist: d.dist || null,
             unit: d.unit || null,
             metres: mDist,
+            lengthM: rangeLenM,
+            lengthDist: fLenRange.dist || null,
+            lengthUnit: fLenRange.unit || null,
             severity: inside ? 'red' : 'amber',
             presentation: 'flash_then_pill',
             inside,
@@ -449,6 +464,9 @@ function decodeGuidanceAlert(e, sourceOverride) {
             dist: d.dist || null,
             unit: d.unit || null,
             metres: (mDist !== null && mDist > 0) ? mDist : null,
+            lengthM: rawLenM,
+            lengthDist: fLen.dist || null,
+            lengthUnit: fLen.unit || null,
             severity,
             presentation,
             inside,

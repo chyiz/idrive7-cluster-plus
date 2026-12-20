@@ -113,6 +113,7 @@ const ALERT_PREVIEW_ROWS = [
 const HUD_NAV_PREVIEW_ROWS = [
     { key: 'nav_traffic', label: 'Preview: Traffic Jam Ahead (HUD)', sev: 'amber', grp: 'HUD' },
     { key: 'nav_uneven',  label: 'Preview: Uneven Surface (HUD)',    sev: 'amber', grp: 'HUD' },
+    { key: 'nav_rough',   label: 'Preview: Rough Road (HUD)',        sev: 'amber', grp: 'HUD' },
     { key: 'nav_camera',  label: 'Preview: Speed Camera (HUD)',      sev: 'red',   grp: 'HUD' },
     { key: 'nav_curve',   label: 'Preview: Sharp Curve Ahead (HUD)', sev: 'amber', grp: 'HUD' },
 ];

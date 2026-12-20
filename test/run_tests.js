@@ -10800,6 +10800,109 @@ function inBox(x, y, box) {
         assert.deepStrictEqual(depthTransitions[depthTransitions.length - 1], [2, 1], 'In-app Home button must close depth 2 -> 1');
     });
 
+    await test('Rough road hazard alert redraws without yielding and supports approach vs inside remaining-length (↔) modes', () => {
+        const {
+            HudAlertTracker,
+            decodeTrafficPopupArgs,
+            decodeConnectedRoadCondition,
+        } = require(path.join(APP_DIR, 'hud_alert_tracker'));
+        const { decodeGuidanceAlert } = require(path.join(APP_DIR, 'nav_tracker'));
+        const {
+            resolveAlertDistanceDisplay,
+            shortAlertLabel,
+            drawHudAlertPill,
+            measureHudAlertPill,
+            drawHudAlertCard,
+            drawHudAlertBanner,
+            hudAlertKey,
+        } = require(path.join(APP_DIR, 'hud_nav_renderer'));
+        const { Canvas } = require(path.join(APP_DIR, 'lib', 'canvas'));
+
+        // 1. TrafficInformation2 "Rough road": approaching mode (2000 ft) then inside-segment length mode (↔ 400 ft)
+        const popApproach = decodeTrafficPopupArgs([true, 'WARNING', {
+            eventName: 'Rough road',
+            distanceToEvent: { unit: 'FEET', displayLength: 2000, rawLengthMeter: 610 },
+            eventLength: { unit: 'FEET', displayLength: 400, rawLengthMeter: 122 },
+        }], 'traffic_popup2');
+        assert.strictEqual(popApproach.action, 'render');
+        assert.strictEqual(popApproach.alert.icon, 'bump');
+        assert.strictEqual(popApproach.alert.presentation, 'pill_only');
+        assert.strictEqual(popApproach.alert.inside, false);
+        assert.strictEqual(popApproach.alert.lengthDist, '400');
+        assert.strictEqual(popApproach.alert.lengthUnit, 'ft');
+        assert.strictEqual(shortAlertLabel(popApproach.alert, 'en'), 'ROUGH ROAD');
+        assert.strictEqual(resolveAlertDistanceDisplay(popApproach.alert, 'en').mode, 'approach');
+        assert.strictEqual(resolveAlertDistanceDisplay(popApproach.alert, 'en').text, '2000 ft');
+
+        const popInside = decodeTrafficPopupArgs([true, 'WARNING', {
+            eventName: 'Rough road',
+            distanceToEvent: { unit: 'FEET', displayLength: 0, rawLengthMeter: 0 },
+            eventLength: { unit: 'FEET', displayLength: 400, rawLengthMeter: 122 },
+        }], 'traffic_popup2');
+        assert.strictEqual(popInside.alert.inside, true);
+        assert.strictEqual(popInside.alert.lengthDist, '400');
+        assert.strictEqual(resolveAlertDistanceDisplay(popInside.alert, 'en').mode, 'length');
+        assert.strictEqual(resolveAlertDistanceDisplay(popInside.alert, 'en').text, '400 ft');
+
+        // 2. GuidanceEventList trafficEvent "Rough road" carries remaining length & does NOT yield on concurrent 0x321
+        const gelRough = decodeGuidanceAlert({
+            trafficEvent: {
+                uid: 9101,
+                description: { elements: [{ text: 'Rough road' }] },
+                formattedDistance: { distance: '0', unit: 'FEET', rawDistance: 0 },
+                formattedLength: { distance: '400', unit: 'FEET', rawDistance: 122 },
+                length: 122,
+                isInsideEvent: true,
+            },
+        }, 'guidance_event_list');
+        assert(gelRough && gelRough.icon === 'bump' && gelRough.presentation === 'pill_only' && gelRough.inside === true);
+        assert.strictEqual(gelRough.lengthDist, '400');
+        assert.strictEqual(gelRough.lengthUnit, 'ft');
+
+        const tracker = new HudAlertTracker({ disableFileLog: true });
+        const navWith321 = { routeActive: true, slot321Active: true, slot321Content: '0x1000600', hudSlots: '0x321:2', navAlerts: [gelRough] };
+        const snapGel = tracker.snapshot(5000, { mode: 'show_and_yield', units: unitsMod.US_PRESET, hudNav: navWith321 });
+        assert.strictEqual(snapGel.yieldHud, false, 'Rough road from GuidanceEventList must NOT yield on concurrent 0x321');
+        assert(snapGel.activeAlert && snapGel.activeAlert.lengthDist === '400' && snapGel.activeAlert.inside === true);
+
+        // 3. ConnectedForesight inside segment (distance sentinel 1023, valid remaining length 122m) stays active & formats ↔ 400 ft
+        const rcInside = decodeConnectedRoadCondition([{
+            backendDataRoadConditionEventtype: 4,
+            backendDataRoadConditionUnit: 0,
+            backendDataRoadConditionOccurProbability: 90,
+            backendDataRoadConditionDistance: 1023,
+            backendDataRoadConditionLength: 122,
+        }]);
+        assert.strictEqual(rcInside.active, true, 'ConnectedForesight must stay active when distance is sentinel 1023 but remaining length > 0');
+        assert.strictEqual(rcInside.lengthM, 122);
+        const tRc = new HudAlertTracker({ disableFileLog: true });
+        tRc.feedConnectedRoadCondition([{
+            backendDataRoadConditionEventtype: 4,
+            backendDataRoadConditionUnit: 0,
+            backendDataRoadConditionOccurProbability: 90,
+            backendDataRoadConditionDistance: 1023,
+            backendDataRoadConditionLength: 122,
+        }], 6000);
+        const snapRc = tRc.snapshot(6000, { mode: 'show_and_yield', units: unitsMod.US_PRESET, hudNav: { routeActive: false, slot321Active: true, slot321Content: '0x1000600' } });
+        assert.strictEqual(snapRc.yieldHud, false, 'Inside-segment ConnectedForesight must NOT yield on 0x321');
+        assert(snapRc.activeAlert && snapRc.activeAlert.inside === true && snapRc.activeAlert.lengthDist === '400' && snapRc.activeAlert.lengthUnit === 'ft');
+
+        // 4. hudAlertKey changes when remaining length ticks down, and pill/card/banner render cleanly with ↔ arrow across EN/ES/ZH-CN
+        const inside350 = Object.assign({}, popInside.alert, { lengthDist: '350' });
+        assert.notStrictEqual(hudAlertKey(popInside.alert), hudAlertKey(inside350), 'hudAlertKey must reflect remaining length changes');
+        const cv = new Canvas(264, 232);
+        const bcv = new Canvas(544, 38);
+        ['en', 'es', 'zh-CN'].forEach((lang) => {
+            const wApp = measureHudAlertPill(cv, popApproach.alert, 248, lang);
+            const wLen = measureHudAlertPill(cv, popInside.alert, 248, lang);
+            assert(wApp > 90 && wApp <= 248 && wLen > 90 && wLen <= 248, lang + ' Rough road pill widths must stay within 248px');
+            assert(drawHudAlertPill(cv, popApproach.alert, 8, 4, { maxW: 248, lang }) > 90);
+            assert(drawHudAlertPill(cv, popInside.alert, 8, 40, { maxW: 248, lang }) > 90);
+            assert.strictEqual(drawHudAlertCard(cv, popInside.alert, { lang }), true);
+            assert.strictEqual(drawHudAlertBanner(bcv, popInside.alert, { lang }), true);
+        });
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {

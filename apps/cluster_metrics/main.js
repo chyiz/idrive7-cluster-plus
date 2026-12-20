@@ -63,6 +63,7 @@ const STATIC_BUTTON_EN_LABELS = {
     ALERT_BRAKE_HOT: 'Preview: Downhill Brakes Hot (Red)',
     ALERT_NAV_TRAFFIC: 'Preview: Traffic Jam Ahead (HUD)',
     ALERT_NAV_UNEVEN: 'Preview: Uneven Surface (HUD)',
+    ALERT_NAV_ROUGH: 'Preview: Rough Road (HUD)',
     ALERT_NAV_CAMERA: 'Preview: Speed Camera (HUD)',
     ALERT_NAV_CURVE: 'Preview: Sharp Curve Ahead (HUD)',
     ALERT_CLEAR: 'Clear Active Preview',
@@ -331,6 +332,27 @@ function buildPreviewNavAlertByKey(key, units, seq, lang) {
             inside: false,
             hudText: tr(l, 'cid.navPrev.unevenShort', 'Uneven Surface'),
             desc: trRhmi(l, 'Preview: Uneven Surface (HUD)'),
+            previewKey: key,
+        };
+    }
+    if (key === 'nav_rough') {
+        return {
+            id: 'preview:nav_rough:' + seq,
+            source: 'preview',
+            icon: 'bump',
+            title: 'ROUGH ROAD',
+            subtitle: '',
+            dist: null,
+            unit: null,
+            metres: 0,
+            lengthM: 122,
+            lengthDist: isMi ? '400' : '120',
+            lengthUnit: isMi ? 'ft' : 'm',
+            severity: 'amber',
+            presentation: 'pill_only',
+            inside: true,
+            hudText: tr(l, 'cid.navPrev.roughShort', 'Rough Road'),
+            desc: trRhmi(l, 'Preview: Rough Road (HUD)'),
             previewKey: key,
         };
     }
@@ -980,7 +1002,7 @@ mgu.run({
                 const pk = previewMap[i][1];
                 if (ui.comp(compName)) ui.visible(compName, isAlertPreviewVisibleForVehicle(pk, vc.vt));
             }
-            const navPrevComps = ['ALERT_NAV_TRAFFIC', 'ALERT_NAV_UNEVEN', 'ALERT_NAV_CAMERA', 'ALERT_NAV_CURVE'];
+            const navPrevComps = ['ALERT_NAV_TRAFFIC', 'ALERT_NAV_UNEVEN', 'ALERT_NAV_ROUGH', 'ALERT_NAV_CAMERA', 'ALERT_NAV_CURVE'];
             for (let i = 0; i < navPrevComps.length; i++) {
                 if (ui.comp(navPrevComps[i])) ui.visible(navPrevComps[i], hudAvail);
             }
@@ -1975,6 +1997,7 @@ mgu.run({
             ['ALERT_BRAKE_HOT', 'brake_hot'],
             ['ALERT_NAV_TRAFFIC', 'nav_traffic'],
             ['ALERT_NAV_UNEVEN', 'nav_uneven'],
+            ['ALERT_NAV_ROUGH', 'nav_rough'],
             ['ALERT_NAV_CAMERA', 'nav_camera'],
             ['ALERT_NAV_CURVE', 'nav_curve'],
             ['ALERT_CLEAR', null],

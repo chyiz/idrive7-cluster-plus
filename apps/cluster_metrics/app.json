@@ -720,6 +720,11 @@
         ],
         [
           "button",
+          "ALERT_NAV_ROUGH",
+          "Preview: Rough Road (HUD)"
+        ],
+        [
+          "button",
           "ALERT_NAV_CAMERA",
           "Preview: Speed Camera (HUD)"
         ],
