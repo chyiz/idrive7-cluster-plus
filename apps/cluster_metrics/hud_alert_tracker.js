@@ -683,11 +683,27 @@ function decodeTrafficPopupArgs(args, sourceName) {
     const decDist = msg ? decodeNaviDistance(msg.distanceToEvent) : { metres: null, dist: null, unit: null };
     const decLen = msg ? decodeNaviDistance(msg.eventLength) : { metres: null, dist: null, unit: null };
     const rawDist = decDist.metres;
-    const delaySec = msg ? decodeNaviDelaySec(msg.eventDelay) : 0;
+    const inside = rawDist !== null && rawDist <= 30;
+    let delaySec = msg ? decodeNaviDelaySec(msg.eventDelay) : 0;
     const avgSpdObj = msg && isObj(msg.averageSpeed) && msg.averageSpeed.valid !== false ? msg.averageSpeed : null;
+    const avgSpdRawUnit = avgSpdObj ? unwrapEnumVal(avgSpdObj.unit) : null;
+    const avgSpdUnitStr = avgSpdRawUnit !== null && avgSpdRawUnit !== undefined ? String(avgSpdRawUnit).toUpperCase().trim() : '';
+    const avgSpdIsMph = avgSpdRawUnit === 2 || avgSpdRawUnit === 3 ||
+        avgSpdUnitStr === '2' || avgSpdUnitStr === '3' ||
+        avgSpdUnitStr.indexOf('MPH') >= 0 || avgSpdUnitStr.indexOf('MI_P_H') >= 0 || avgSpdUnitStr.indexOf('MILE') >= 0;
     const avgSpdKmh = avgSpdObj && isNum(avgSpdObj.value) && avgSpdObj.value > 0 && avgSpdObj.value < 300
-        ? (String(unwrapEnumVal(avgSpdObj.unit) || '').toUpperCase().indexOf('MPH') >= 0 ? avgSpdObj.value * 1.60934 : avgSpdObj.value)
+        ? (avgSpdIsMph ? avgSpdObj.value * 1.609344 : avgSpdObj.value)
         : null;
+    const timeInTrafficSec = (decLen.metres && decLen.metres >= 150 && avgSpdKmh && avgSpdKmh >= 2)
+        ? Math.round(((decLen.metres / 1000) / avgSpdKmh) * 3600)
+        : 0;
+    const validTimeInTraffic = (timeInTrafficSec >= 30 && timeInTrafficSec <= MAX_PLAUSIBLE_DELAY_SEC) ? timeInTrafficSec : 0;
+    // When BMW navigation reports precise eventLength + averageSpeed:
+    //   - Inside traffic: use remaining time through the jam (eventLength / averageSpeed)
+    //   - Approaching: use eventLength / averageSpeed whenever eventDelay is omitted
+    if (validTimeInTraffic && (inside || !delaySec)) {
+        delaySec = validTimeInTraffic;
+    }
 
     const title = eventName || cause;
     if (!title) {
@@ -708,7 +724,6 @@ function decodeTrafficPopupArgs(args, sourceName) {
     if (delayTxt) {
         subtitle = subtitle ? (delayTxt + '  ' + subtitle) : delayTxt;
     }
-    const inside = rawDist !== null && rawDist <= 30;
     const traffic = icon === 'traffic' ? {
         lengthM: decLen.metres,
         lengthDist: decLen.dist,

@@ -6416,8 +6416,39 @@ function inBox(x, y, box) {
         assert.strictEqual(snapNoLine.activeAlert.traffic.delayText, '+6 min',
             'single-jam fallback pill must pull estimated time from Guidance.nextDestinationInfo.delayTime');
 
-        // 4. TrafficInformation2 NEVER fabricates time in traffic from length / averageSpeed when eventDelay is missing
-        const popNoDelay = decodeTrafficPopupArgs([{
+        // 4. TrafficInformation2 computes remaining time from precise eventLength + averageSpeed (incl. BMW MI_P_H_US / KM_P_H enums)
+        const popEstKmh = decodeTrafficPopupArgs([{
+            showPopup: true,
+            popupType: 'WARNING',
+            trafficMessage: {
+                eventName: 'Traffic jam',
+                distanceToEvent: { rawDistance: 800, displayLength: 0.5, unit: 'MILE_US' },
+                eventLength: { rawDistance: 1600, displayLength: 1.0, unit: 'MILE_US' },
+                eventDelay: { valid: false, duration: 0 },
+                averageSpeed: { valid: true, value: 12, unit: 'KM_P_H' },
+            },
+        }], 'traffic_popup2');
+        assert(popEstKmh && popEstKmh.alert && popEstKmh.alert.traffic && popEstKmh.alert.traffic.delaySec === 480,
+            'TrafficInformation2 must compute 480s (8 min) from 1.6 km @ 12 KM_P_H when eventDelay is missing');
+
+        const popInsideMph = decodeTrafficPopupArgs([{
+            showPopup: true,
+            popupType: 'WARNING',
+            trafficMessage: {
+                eventName: 'Traffic jam',
+                distanceToEvent: { rawDistance: 0, displayLength: 0, unit: 'MILE_US' },
+                eventLength: { rawLengthMeter: 1609.344, displayLength: 1.0, unit: 'MILE_US' },
+                eventDelay: { valid: true, timebase: 'SECONDS', duration: 180 },
+                averageSpeed: { valid: true, value: 12, unit: 'MI_P_H_US' },
+            },
+        }], 'traffic_popup2');
+        assert(popInsideMph && popInsideMph.alert && popInsideMph.alert.inside === true &&
+            popInsideMph.alert.traffic && popInsideMph.alert.traffic.delaySec === 300,
+            'Inside traffic with MI_P_H_US must compute remaining time 300s (5 min) from 1.0 mi @ 12 mph');
+        assert.strictEqual(popInsideMph.alert.traffic.lengthDist, '1');
+        assert.strictEqual(popInsideMph.alert.traffic.lengthUnit, 'mi');
+
+        const popNoAvgSpd = decodeTrafficPopupArgs([{
             showPopup: true,
             popupType: 'WARNING',
             trafficMessage: {
@@ -6425,24 +6456,11 @@ function inBox(x, y, box) {
                 distanceToEvent: { rawDistance: 0, displayLength: 0, unit: 'MILE_US' },
                 eventLength: { rawDistance: 1600, displayLength: 1.0, unit: 'MILE_US' },
                 eventDelay: { valid: false, duration: 0 },
-                averageSpeed: { valid: true, value: 12, unit: 'KMH' },
+                averageSpeed: { valid: false, value: 0, unit: 'MI_P_H_US' },
             },
         }], 'traffic_popup2');
-        assert(popNoDelay && popNoDelay.alert && popNoDelay.alert.traffic && popNoDelay.alert.traffic.delaySec === 0 && popNoDelay.alert.traffic.delayText === '',
-            'TrafficInformation2 must NOT invent delay from length / averageSpeed when eventDelay is omitted');
-        const popDirectDelay = decodeTrafficPopupArgs([{
-            showPopup: true,
-            popupType: 'WARNING',
-            trafficMessage: {
-                eventName: 'Traffic jam',
-                distanceToEvent: { rawDistance: 0, displayLength: 0, unit: 'MILE_US' },
-                eventLength: { rawDistance: 1600, displayLength: 1.0, unit: 'MILE_US' },
-                eventDelay: { valid: true, timebase: 'SECONDS', duration: 300 },
-                averageSpeed: { valid: true, value: 12, unit: 'KMH' },
-            },
-        }], 'traffic_popup2');
-        assert(popDirectDelay && popDirectDelay.alert && popDirectDelay.alert.traffic && popDirectDelay.alert.traffic.delaySec === 300,
-            'TrafficInformation2 must use direct BMW eventDelay when provided');
+        assert(popNoAvgSpd && popNoAvgSpd.alert && popNoAvgSpd.alert.traffic && popNoAvgSpd.alert.traffic.delaySec === 0,
+            'Without valid averageSpeed or eventDelay, remaining time must stay 0');
 
         // 5. NavTracker exposes flowItems & nextDestinationInfo.delayTime for currentTrafficSituation enrichment
         const nt = new NavTracker({ log: () => {} });
