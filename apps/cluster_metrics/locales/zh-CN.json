@@ -191,6 +191,7 @@
     "Read UDS Sensors Now": "立即读取 UDS 传感器",
     "Record 30s Brake & HUD Nav Probe": "记录 30 秒刹车与 HUD 导航诊断",
     "Cluster & HUD Renderer": "仪表与 HUD 渲染器",
+    "Process CPU & Memory": "进程 CPU 与内存",
     "HUD Navigation & Mini-Map Detector": "HUD 导航与路口小图检测",
     "HUD Road Alerts & Auto-Yield Log": "HUD 路况预警与避让日志",
     "HUD Lead-Car Headway (GapVehicleAhead)": "HUD 前车车距监测",

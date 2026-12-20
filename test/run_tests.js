@@ -11736,6 +11736,52 @@ function inBox(x, y, box) {
         assert.strictEqual(mt.cover, null, 'Tuning to a station without logo must clear stale previous logo');
     });
 
+    /* Linux /proc CPU & memory sampler for Diagnostics tab (perf_sampler.js) */
+    await test('perf_sampler computes machine-normalized CPU% across OAP, cluster-render- & waze-on-cluster', async () => {
+        const ps = require(path.join(APP_DIR, 'perf_sampler'));
+        const tmpProc = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-proc-'));
+        try {
+            fs.mkdirSync(path.join(tmpProc, 'self'));
+            fs.mkdirSync(path.join(tmpProc, '101'));
+            fs.mkdirSync(path.join(tmpProc, '202'));
+            fs.writeFileSync(path.join(tmpProc, 'meminfo'), 'MemTotal: 4096000 kB\nMemAvailable: 1454080 kB\n');
+            fs.writeFileSync(path.join(tmpProc, 'loadavg'), '0.82 0.75 0.68 1/300 400\n');
+            fs.writeFileSync(path.join(tmpProc, 'self', 'status'), 'VmHWM:\t55296 kB\nRssAnon:\t32768 kB\n');
+            fs.writeFileSync(path.join(tmpProc, '101', 'comm'), 'cluster-render-\n');
+            fs.writeFileSync(path.join(tmpProc, '202', 'comm'), 'waze-on-cluster\n');
+
+            const mkStat = (pid, comm, u, s, start) => pid + ' (' + comm + ') S 1 1 1 0 -1 0 0 0 0 0 ' + u + ' ' + s + ' 0 0 20 0 1 0 ' + start + ' 0 0';
+            fs.writeFileSync(path.join(tmpProc, 'stat'), 'cpu  1000 0 500 8000 500 0 0 0\ncpu0 500 0 250 4000 250\ncpu1 500 0 250 4000 250\n');
+            fs.writeFileSync(path.join(tmpProc, 'self', 'stat'), mkStat(50, 'node', 100, 20, 10));
+            fs.writeFileSync(path.join(tmpProc, '101', 'stat'), mkStat(101, 'cluster-render-', 200, 40, 11));
+            fs.writeFileSync(path.join(tmpProc, '202', 'stat'), mkStat(202, 'waze-on-cluster', 300, 10, 12));
+
+            const s1 = ps.sample(null, 1000, tmpProc);
+            assert(s1 && s1.data.cores === 2 && s1.data.availableMB === 1420);
+
+            // Advance 1000 total ticks: 150 busy, 50 iowait, 800 idle; oap +20 (2.0%), render +50 (5.0%), map +10 (1.0%)
+            fs.writeFileSync(path.join(tmpProc, 'stat'), 'cpu  1100 0 550 8800 550 0 0 0\ncpu0 550 0 275 4400 275\ncpu1 550 0 275 4400 275\n');
+            fs.writeFileSync(path.join(tmpProc, 'self', 'stat'), mkStat(50, 'node', 115, 25, 10));
+            fs.writeFileSync(path.join(tmpProc, '101', 'stat'), mkStat(101, 'cluster-render-', 240, 50, 11));
+            fs.writeFileSync(path.join(tmpProc, '202', 'stat'), mkStat(202, 'waze-on-cluster', 308, 12, 12));
+
+            const s2 = ps.sample(s1.next, 2000, tmpProc);
+            assert.strictEqual(s2.data.busyPct, 15);
+            assert.strictEqual(s2.data.ioWaitPct, 5);
+            assert.strictEqual(s2.data.cpuPct.oap, 2);
+            assert.strictEqual(s2.data.cpuPct.render, 5);
+            assert.strictEqual(s2.data.cpuPct.map, 1);
+
+            const resMem = ps.resident(tmpProc);
+            assert.strictEqual(resMem.VmHWMMB, 54);
+            const line = ps.formatDiagPerf(s2.data, resMem);
+            assert(line.indexOf('OAP 2.0%') >= 0 && line.indexOf('Render 5.0%') >= 0 && line.indexOf('Map 1.0%') >= 0 && line.indexOf('Free 1420 MB') >= 0,
+                'Formatted perf line must contain process CPUs and Free MB: ' + line);
+        } finally {
+            try { fs.rmSync(tmpProc, { recursive: true, force: true }); } catch (e) { /* ignore */ }
+        }
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {

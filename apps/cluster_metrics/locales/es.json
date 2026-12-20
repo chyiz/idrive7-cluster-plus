@@ -191,6 +191,7 @@
     "Read UDS Sensors Now": "Leer sensores UDS ahora",
     "Record 30s Brake & HUD Nav Probe": "Grabar sonda freno/HUD (30 s)",
     "Cluster & HUD Renderer": "Renderizador Cuadro y HUD",
+    "Process CPU & Memory": "CPU y memoria del proceso",
     "HUD Navigation & Mini-Map Detector": "Navegación HUD y detector mini-mapa",
     "HUD Road Alerts & Auto-Yield Log": "Alertas viales HUD y registro de cesión",
     "HUD Lead-Car Headway (GapVehicleAhead)": "Distancia vehículo precedente (GapVehicleAhead)",

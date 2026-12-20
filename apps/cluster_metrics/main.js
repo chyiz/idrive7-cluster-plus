@@ -40,6 +40,7 @@ const {
 const { CidUi } = require('./cid_ui');
 const { LogExporter, collectLogFiles, formatBytes } = require('./log_exporter');
 const { DriverProfileStore } = require('./driver_profile');
+const perfSampler = require('./perf_sampler');
 
 const CAL_CURVES = ['outer', 'inner', 'top', 'handleBottom', 'bottom'];
 const CAL_CURVE_LABELS = {
@@ -1441,6 +1442,10 @@ mgu.run({
             setTwoRow('BTN_DIAG', trRhmi(lang, 'Live Telemetry & Diagnostics'), diagLine);
         }
 
+        let perfPrev = null;
+        let perfLastData = null;
+        let perfLastAt = 0;
+
         function buildDiagSnapshot(model) {
             const lang = activeLang(model);
             const t = model.telemetry;
@@ -1453,7 +1458,25 @@ mgu.run({
             const rows = Object.create(null);
 
             const langInfo = formatDiagLanguage(t.displayLanguage, settings.get('language'), lang);
-            rows.DIAG_LANG = { title: langInfo.title, detail: langInfo.detail };
+            const dp = model.driverProfile || null;
+            const dpNote = (dp && dp.profileId)
+                ? (' | Profile: ' + dp.shortId + (dp.own ? ' (Own)' : ' (Shared)'))
+                : '';
+            rows.DIAG_LANG = { title: langInfo.title, detail: langInfo.detail + dpNote };
+
+            const nowPerf = Date.now();
+            if (!perfLastAt || nowPerf < perfLastAt || nowPerf - perfLastAt >= 900) {
+                perfLastAt = nowPerf;
+                const sRes = perfSampler.sample(perfPrev, nowPerf);
+                if (sRes) {
+                    perfPrev = sRes.next;
+                    perfLastData = sRes.data;
+                }
+            }
+            rows.DIAG_PERF = {
+                title: trRhmi(lang, 'Process CPU & Memory'),
+                detail: perfSampler.formatDiagPerf(perfLastData, perfSampler.resident()),
+            };
 
             const connState = renderer.ready
                 ? tr(lang, 'ui.diag.conn.ready', 'Connected')
@@ -1479,10 +1502,14 @@ mgu.run({
                     ? 'Vector Sans'
                     : ('Ubuntu' + (fSt.error ? ' (' + fSt.error + ')' : '')));
             const refusedNote = renderer.refused.length ? (' | Refused: ' + renderer.refused[renderer.refused.length - 1]) : '';
+            const iStats = renderer.cr && renderer.cr.imageStats ? renderer.cr.imageStats : null;
+            const iStatsNote = iStats && (iStats.full || iStats.partial)
+                ? (' | Frames ' + iStats.full + 'f/' + iStats.partial + 'p' + (iStats.stalls ? (' stalls=' + iStats.stalls) : ''))
+                : '';
             rows.DIAG_RENDER = {
                 title: tr(lang, 'ui.diag.renderTitle', 'Cluster+ {0}Renderer ({1} - Font: {2})', verTag ? (verTag + ' ') : '', connState, fontTag),
                 detail: clusterModeNote + ' | ' + hudNote + ' | Layers: ' + renderer.layerCount() + '/64 (' +
-                    (renderer.pixelBytesTotal() / 1048576).toFixed(2) + ' MiB)' + refusedNote,
+                    (renderer.pixelBytesTotal() / 1048576).toFixed(2) + ' MiB)' + iStatsNote + refusedNote,
             };
 
             const hn = t.hudNav || {};
@@ -1690,7 +1717,7 @@ mgu.run({
             };
 
             const groups = [
-                { title: trRhmi(lang, 'System & Display'), rows: [rows.DIAG_LANG, rows.DIAG_RENDER] },
+                { title: trRhmi(lang, 'System & Display'), rows: [rows.DIAG_LANG, rows.DIAG_RENDER, rows.DIAG_PERF] },
                 { title: trRhmi(lang, 'Navigation & Media'), rows: [rows.DIAG_NAV, rows.DIAG_HUD_ALERTS, rows.DIAG_HEADWAY, rows.DIAG_MEDIA] },
                 { title: trRhmi(lang, 'Powertrain & Charging'), rows: [rows.DIAG_CHARGING, rows.DIAG_POWERTRAIN, rows.DIAG_BATTERY, rows.DIAG_TEMPS] },
                 { title: trRhmi(lang, 'Chassis & Sensors'), rows: [rows.DIAG_BRAKE_ECU, rows.DIAG_CHASSIS, rows.DIAG_UDS] },

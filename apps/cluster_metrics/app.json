@@ -879,6 +879,11 @@
           "Cluster & HUD Renderer"
         ],
         [
+          "tworow",
+          "DIAG_PERF",
+          "Process CPU & Memory"
+        ],
+        [
           "header",
           "HDR_DIAG_NAVMED",
           "Navigation & Media"
