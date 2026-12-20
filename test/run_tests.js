@@ -11211,6 +11211,70 @@ function inBox(x, y, box) {
         }
     });
 
+    /* 96. Switching Cluster or Alerts sub-tabs via iDrive controller keeps focus on the clicked sub-tab */
+    await test('Switching Cluster and Alerts sub-tabs with iDrive controller keeps focus on the active sub-tab', () => {
+        const { CidUi } = require(path.join(APP_DIR, 'cid_ui'));
+        const appSpec = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'app.json'), 'utf8'));
+        const vals = {};
+        appSpec.settings.forEach((x) => { vals[x.key] = x.default; });
+        vals.clusterSlotMode = 'panel_only';
+        vals.alertsEnabled = true;
+        const settings = { values: vals, get: (k) => vals[k], set: (k, v) => { vals[k] = v; }, item: (k) => appSpec.settings.find((x) => x.key === k) };
+        const cid = new CidUi({
+            settings, spec: appSpec, getLang: () => 'en',
+            getModel: () => ({ telemetry: { driveMode: 'comfort' }, units: unitsMod.US_PRESET, profile: { vehicleType: 'phev', hasHud: true, alerts: [] } }),
+        });
+
+        // Cluster sub-tabs: focus starts on Mode bar, step to Readouts and click -> focus stays on Readouts!
+        cid.openView('cluster');
+        cid.ccuActive = true;
+        cid.renderToCanvas();
+        let focusables = cid._focusableHits();
+        assert.strictEqual(focusables[cid.focusIdx].segmentBar, true, 'Initial Cluster focus starts on Mode segment bar');
+
+        const readoutsIdx = focusables.findIndex((h) => h.focusKey === 'subtab:readouts');
+        const styleIdx = focusables.findIndex((h) => h.focusKey === 'subtab:style');
+        assert(readoutsIdx > cid.focusIdx && styleIdx === readoutsIdx + 1, 'Cluster sub-tabs must follow Mode bar in focus order');
+
+        // Press Readouts sub-tab via iDrive controller
+        cid.focusIdx = readoutsIdx;
+        cid.handleCcu({ knob: 0, press: 1, tilt: 0 });
+        cid.handleCcu({ knob: 0, press: 0, tilt: 0 });
+        cid.renderToCanvas();
+        assert.strictEqual(cid.clusterSub, 'readouts');
+        focusables = cid._focusableHits();
+        assert.strictEqual(focusables[cid.focusIdx].focusKey, 'subtab:readouts',
+            'Clicking Readouts sub-tab via iDrive must keep focus on Readouts instead of jumping to Mode');
+
+        // Rotate +1 click clockwise -> lands right on Style & Position, press -> stays on Style & Position!
+        cid.handleCcu({ knob: 1, press: 0, tilt: 0 });
+        cid.renderToCanvas();
+        focusables = cid._focusableHits();
+        assert.strictEqual(focusables[cid.focusIdx].focusKey, 'subtab:style');
+        cid.handleCcu({ knob: 1, press: 1, tilt: 0 });
+        cid.handleCcu({ knob: 1, press: 0, tilt: 0 });
+        cid.renderToCanvas();
+        assert.strictEqual(cid.clusterSub, 'style');
+        focusables = cid._focusableHits();
+        assert.strictEqual(focusables[cid.focusIdx].focusKey, 'subtab:style',
+            'Clicking Style & Position sub-tab via iDrive must keep focus on Style & Position');
+
+        // Smart Alerts sub-tabs: switching to Preview Alerts keeps focus on Preview Alerts tab!
+        cid.openView('alerts');
+        cid.renderToCanvas();
+        focusables = cid._focusableHits();
+        const prevTabIdx = focusables.findIndex((h) => h.focusKey === 'subtab:previews');
+        assert(prevTabIdx >= 0, 'Alerts screen must expose subtab:previews');
+        cid.focusIdx = prevTabIdx;
+        cid.handleCcu({ knob: 1, press: 1, tilt: 0 });
+        cid.handleCcu({ knob: 1, press: 0, tilt: 0 });
+        cid.renderToCanvas();
+        assert.strictEqual(cid.alertsSub, 'previews');
+        focusables = cid._focusableHits();
+        assert.strictEqual(focusables[cid.focusIdx].focusKey, 'subtab:previews',
+            'Clicking Preview Alerts sub-tab via iDrive must keep focus on Preview Alerts');
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {

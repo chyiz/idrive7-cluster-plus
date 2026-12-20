@@ -232,6 +232,7 @@ class CidUi {
         this.hits = [];              // { x, y, w, h, id, focusable, clip, action, slider }
         this.focusIdx = -1;
         this._preOverlayFocusIdx = -1;
+        this._pendingFocusKey = null;
         this.ccuActive = false;
 
         // Touch drag state
@@ -718,6 +719,7 @@ class CidUi {
             this.detailScroll = 0;
             this.drawerScroll = 0;
             this.focusIdx = -1;
+            this._pendingFocusKey = null;
             this._lastHostDepth = 1;
             if (prevDiag && this.actions.onDiagVisible) {
                 this.actions.onDiagVisible(false);
@@ -757,6 +759,7 @@ class CidUi {
         this._exitSliderEdit();
         this.detailScroll = 0;
         this.focusIdx = -1;
+        this._pendingFocusKey = null;
         const nowDiag = this.view === 'diag';
         if (prevDiag !== nowDiag && this.actions.onDiagVisible) {
             this.actions.onDiagVisible(nowDiag);
@@ -774,7 +777,12 @@ class CidUi {
         this.clusterSub = sub;
         this._exitSliderEdit();
         this.detailScroll = 0;
-        this.focusIdx = -1;
+        if (sub === 'cal') {
+            this._pendingFocusKey = null;
+            this.focusIdx = -1;
+        } else {
+            this._pendingFocusKey = 'subtab:' + sub;
+        }
         if (wasCal !== (sub === 'cal') && this.actions.setCalActive) {
             this.actions.setCalActive(sub === 'cal');
         }
@@ -785,7 +793,7 @@ class CidUi {
         this.alertsSub = sub;
         this._exitSliderEdit();
         this.detailScroll = 0;
-        this.focusIdx = -1;
+        this._pendingFocusKey = 'subtab:' + sub;
         this.requestRedraw();
     }
 
@@ -1112,6 +1120,7 @@ class CidUi {
 
     handleTouch(phase, x, y) {
         this.ccuActive = false;
+        this._pendingFocusKey = null;
         if (phase === 'down') {
             if (this._exitSliderEdit()) {
                 this.requestRedraw(false);
@@ -1391,6 +1400,7 @@ class CidUi {
             slider: opts.slider || null,
             sliderRow: opts.sliderRow || null,
             segmentBar: Boolean(opts.segmentBar),
+            focusKey: opts.focusKey || null,
         });
     }
 
@@ -1684,7 +1694,7 @@ class CidUi {
                 c.fillRect(curX, y + h - 3, tw, 3, accent.hex);
             }
             c.text(lbl, curX + tw / 2, y + 36, 24, act ? '#ffffff' : COL.textMute, { font: act ? 'bold' : 'label', align: 'center' });
-            this._addHit(curX, y, tw, h, () => onPick(id));
+            this._addHit(curX, y, tw, h, () => onPick(id), { focusKey: 'subtab:' + id, selected: act });
             curX += tw + 4;
         }
     }
@@ -1747,6 +1757,15 @@ class CidUi {
         // iDrive rotary focus ring (drawn on top of focused hit; auto-focuses right-side content on CCU view entry!)
         if (this.ccuActive) {
             const focusables = this._focusableHits();
+            if (this._pendingFocusKey && focusables.length > 0) {
+                for (let fi = 0; fi < focusables.length; fi++) {
+                    if (focusables[fi].focusKey === this._pendingFocusKey) {
+                        this.focusIdx = fi;
+                        break;
+                    }
+                }
+                this._pendingFocusKey = null;
+            }
             if (focusables.length > 0 && (this.focusIdx < 0 || this.focusIdx >= focusables.length)) {
                 this.focusIdx = this._defaultFocusIndex(focusables);
             }
