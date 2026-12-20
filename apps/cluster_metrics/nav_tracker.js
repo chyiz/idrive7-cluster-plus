@@ -218,6 +218,10 @@ function decodeEvent(e) {
     if (!u) return null;
     const b = u.body;
 
+    const rawDist = isObj(b.formattedDistance) && typeof b.formattedDistance.rawDistance === 'number' &&
+        isFinite(b.formattedDistance.rawDistance) && b.formattedDistance.rawDistance < 1e7
+        ? b.formattedDistance.rawDistance : null;
+
     if (u.kind === 'passiveManeuver') {
         const d = distOf(b);
         if (!d.dist) return null;
@@ -236,6 +240,7 @@ function decodeEvent(e) {
             dist: d.dist,
             unit: d.unit,
             uk: d.uk,
+            rawDist,
             road: desc.road,
             exitBadge: desc.exitBadge,
             shields: desc.shields,
@@ -250,6 +255,7 @@ function decodeEvent(e) {
     const isHwyExit = base.kind === 'branch' || /^EXIT_/.test(base.geom || '');
     const desc = decodeDescription(b, isHwyExit);
     base.passive = false;
+    base.rawDist = rawDist;
     base.road = desc.road;
     base.exitBadge = desc.exitBadge;
     base.shields = desc.shields;
@@ -552,9 +558,16 @@ function decodeEvents(reply) {
             if (weighted.length >= 1) a.traffic.segments = weighted;
         }
     }
+    // Drop already-passed leading non-destination maneuvers (BMW emits unit=NONE & rawDistance<=0 for ~1s after passing)
+    while (out.events.length >= 2 && out.events[0].kind !== 'destination' &&
+        out.events[0].dist === null && typeof out.events[0].rawDist === 'number' && out.events[0].rawDist <= 0) {
+        out.events.shift();
+        out.uids.shift();
+    }
     if (out.events.length >= 2 && out.events[0].passive && !out.events[1].passive) {
-        const d1 = metres(out.events[1]);
-        if (d1 !== null && d1 <= 300) {
+        const m1 = metres(out.events[1]);
+        const d1 = m1 !== null ? m1 : (typeof out.events[1].rawDist === 'number' && out.events[1].rawDist >= 0 ? out.events[1].rawDist : null);
+        if ((d1 !== null && d1 <= 300) || (out.events[1].kind === 'destination' && d1 === null)) {
             out.events.shift();
             out.uids.shift();
         }
@@ -793,6 +806,7 @@ class NavTracker {
         this.route = { state: null, provider: null, carplay: false, aa: false, sureSeen: false, resetAt: -Infinity };
         this.turn = null;
         this.turnAt = -Infinity;
+        this.eventsOkAt = -Infinity;
         this.dart = null;
         this.dartAt = -Infinity;
         this.renderedTurn = null;
@@ -831,6 +845,8 @@ class NavTracker {
         this.trafficAlertAt = -Infinity;
         this.trafficMessageCount = 0;
         this.routeTrafficDelaySec = 0;
+        this.destDistM = null;
+        this.destDistAt = -Infinity;
         this.ignoredTrafficEvent = null;
         this._alertsQuerySupported = true;
         this._trafficFlowQueryLevel = 2; // 2: flow+segmentsInfo, 1: flow only, 0: base alerts
@@ -893,6 +909,7 @@ class NavTracker {
 
     _reset(nowMs, keepBmwDart) {
         this.turn = null;
+        this.eventsOkAt = -Infinity;
         if (!keepBmwDart) {
             this.dart = null;
             this.renderedTurn = null;
@@ -901,6 +918,8 @@ class NavTracker {
             this.trafficAlertAt = -Infinity;
             this.trafficMessageCount = 0;
             this.routeTrafficDelaySec = 0;
+            this.destDistM = null;
+            this.destDistAt = -Infinity;
         }
         this.lanes = null;
         this.lanePromo = null;
@@ -1137,6 +1156,28 @@ class NavTracker {
         } else if (name === 'nextDestinationInfo') {
             const dSec = isObj(v) ? decodeNaviDelaySec(v.delayTime) : 0;
             this.routeTrafficDelaySec = dSec;
+            let ddM = null;
+            if (isObj(v)) {
+                if (typeof v.distanceFromCurrentToFinalDestination === 'number' &&
+                    isFinite(v.distanceFromCurrentToFinalDestination) &&
+                    v.distanceFromCurrentToFinalDestination >= 0 &&
+                    v.distanceFromCurrentToFinalDestination < 1e7) {
+                    ddM = v.distanceFromCurrentToFinalDestination;
+                } else if (isObj(v.formattedDistance)) {
+                    const fdd = distOf({ formattedDistance: v.formattedDistance });
+                    if (typeof v.formattedDistance.rawDistance === 'number' &&
+                        isFinite(v.formattedDistance.rawDistance) &&
+                        v.formattedDistance.rawDistance >= 0 &&
+                        v.formattedDistance.rawDistance < 1e7 &&
+                        (v.formattedDistance.rawDistance > 0 || fdd.dist === '0')) {
+                        ddM = v.formattedDistance.rawDistance;
+                    } else if (fdd.dist) {
+                        ddM = metres(fdd);
+                    }
+                }
+            }
+            this.destDistM = ddM;
+            this.destDistAt = ddM !== null ? now : -Infinity;
         }
 
         if (this.routeSure()) this.route.sureSeen = true;
@@ -1161,11 +1202,15 @@ class NavTracker {
         const r = decodeEvents(reply);
         if (!r.ok) { this.lastErr = r.error; return r; }
         this.lastErr = null;
+        this.eventsOkAt = now;
         if (r.events[0]) {
             this.turn = Object.assign({}, r.events[0], {
                 then: staleThen(r.uids) ? null : thenOf(r.events[0], r.events[1]),
             });
             this.turnAt = now;
+            if (this.renderedTurn && this.renderedTurnAt < now && this._keyOf(this.renderedTurn) !== this._keyOf(this.turn)) {
+                this.renderedTurn = null;
+            }
             this._noteManeuver(this.turn, now);
             const gs = this.turn.guidingStep || null;
             this.guidingStep = gs;
@@ -1187,6 +1232,9 @@ class NavTracker {
         } else {
             this.turn = null;
             this.turnAt = now;
+            if (this.renderedTurn && this.renderedTurnAt <= now) {
+                this.renderedTurn = null;
+            }
             this.guidingStep = null;
             if (this.guidingStepMiniMap) {
                 // Bridge brief 1s empty-list gaps between consecutive turns or recalculations
@@ -1209,9 +1257,19 @@ class NavTracker {
     currentManeuver(nowMs) {
         const now = typeof nowMs === 'number' ? nowMs : mono();
         const bmwActive = this.route.state === 'ACTIVE' || this.route.state === 2;
-        const dartOk = this.dart && (now - this.dartAt <= STALE_MS || bmwActive);
-        const renOk = this.renderedTurn && (now - this.renderedTurnAt <= STALE_MS || bmwActive);
-        const niOk = this.nextInt && bmwActive && (now - this.nextIntAt <= 30000);
+        const eventsFresh = this.eventsOkAt > 0 && (now - this.eventsOkAt <= STALE_MS);
+        const destFresh = this.destDistM !== null && (now - this.destDistAt <= 30000);
+        const behindCar = (cand) => Boolean(
+            destFresh && cand && cand.kind !== 'destination' &&
+            typeof cand.dtd === 'number' && cand.dtd > this.destDistM + 60
+        );
+        const fallbackFresh = (ts, allowBmwHold, maxAge) => {
+            if (eventsFresh && ts <= this.eventsOkAt) return false;
+            return (now - ts <= (maxAge || STALE_MS)) || Boolean(allowBmwHold && bmwActive);
+        };
+        const dartOk = Boolean(this.dart && !behindCar(this.dart) && fallbackFresh(this.dartAt, true, STALE_MS));
+        const renOk = Boolean(this.renderedTurn && !behindCar(this.renderedTurn) && fallbackFresh(this.renderedTurnAt, true, STALE_MS));
+        const niOk = Boolean(this.nextInt && bmwActive && fallbackFresh(this.nextIntAt, false, 30000));
         const m = (this.turn && now - this.turnAt <= STALE_MS) ? this.turn
             : (dartOk ? this.dart
                 : (renOk ? this.renderedTurn
@@ -1404,6 +1462,7 @@ class NavTracker {
             flowItems: freshFlows,
             trafficMessageCount: isProjectedGuide ? 0 : this.trafficMessageCount,
             routeTrafficDelaySec: isProjectedGuide ? 0 : this.routeTrafficDelaySec,
+            destDistM: this.destDistM,
             unknownEvents: freshUnknowns,
             ignoredTrafficEvent: this.ignoredTrafficEvent,
             slot321Active: this.slot321Active,

@@ -10918,6 +10918,139 @@ function inBox(x, y, box) {
         });
     });
 
+    await test('Navigation destination arrival clears stale renderedTurn/dart fallbacks and promotes destination over passed or passive turns', () => {
+        const { NavTracker, decodeEvents } = require(path.join(APP_DIR, 'nav_tracker'));
+
+        // 1. Stale renderedTurn (captured on previous mini-map), conclusiveDart & nextIntersection MUST NOT resurrect
+        //    once GuidanceEventList freshly reports empty eventsInView at destination arrival
+        const nt = new NavTracker({ crStatusPath: '/nonexistent', wazeStatusPath: '/nonexistent' });
+        nt.feedField('guidance', 'guidanceState', 'ACTIVE', 1000);
+        nt.feedField('guidance', 'guidingProvider', 'NONE', 1000);
+        nt.feedRenderedConfig('HUD.RB.All', { targetUI: 'HUD' });
+        nt.feedRenderedContent('HUD.RB.All', {
+            ramsesSceneId: 0x01000200,
+            type: { contentType: 'HIGH_GUIDING' },
+            associatedEvent: {
+                intersection: {
+                    uid: 9001,
+                    direction: 'LEFT',
+                    distanceToDestination: 250,
+                    guidingStep: 'GS32',
+                    formattedDistance: { distance: '100', unit: 'FEET', rawDistance: 30 },
+                    description: { elements: [{ text: 'Oak Ave' }] },
+                },
+            },
+        }, 1100);
+        nt.feedField('guidance', 'conclusiveDart', {
+            maneuver: {
+                intersection: {
+                    uid: 9001,
+                    direction: 'LEFT',
+                    distanceToDestination: 250,
+                    formattedDistance: { distance: '100', unit: 'FEET', rawDistance: 30 },
+                    description: { elements: [{ text: 'Oak Ave' }] },
+                },
+            },
+        }, 1100);
+        nt.feedField('guidance', 'nextIntersection', {
+            intersection: { elements: [{ text: 'Oak Ave' }] },
+            distance: { distance: '100', unit: 'FEET', rawDistance: 30 },
+        }, 1100);
+        // While before fresh empty reply, maneuver shows Oak Ave
+        assert(nt.currentManeuver(1200) && nt.currentManeuver(1200).road === 'Oak Ave');
+
+        // GuidanceEventList now advances to empty eventsInView right at destination while guidanceState is still ACTIVE
+        nt.feedEvents({
+            GuidanceEventListError: 'NO_ERROR',
+            viewContent: [{ eventsInView: [] }],
+        }, 2000, 1950);
+        assert.strictEqual(nt.currentManeuver(2100), null,
+            'Fresh empty GuidanceEventList at destination must NOT resurrect stale renderedTurn, conclusiveDart, or nextIntersection');
+
+        // 2. Already-passed leading intersection (unit=NONE, rawDistance=0) before destinationManeuver is skipped cleanly
+        const decPassed = decodeEvents({
+            GuidanceEventListError: 'NO_ERROR',
+            viewContent: [{
+                eventsInView: [
+                    {
+                        intersection: {
+                            uid: 9001,
+                            direction: 'RIGHT',
+                            distanceToDestination: 120,
+                            formattedDistance: { distance: '', unit: 'NONE', rawDistance: 0 },
+                            description: { elements: [{ text: 'Vista Montana' }] },
+                        },
+                    },
+                    {
+                        destinationManeuver: {
+                            uid: 9002,
+                            position: 'RIGHT',
+                            isCheckeredFlag: true,
+                            distanceToDestination: 0,
+                            formattedDistance: { distance: '100', unit: 'FEET', rawDistance: 30 },
+                            description: { elements: [{ text: 'Destination' }] },
+                        },
+                    },
+                ],
+            }],
+        });
+        assert.strictEqual(decPassed.ok, true);
+        assert.strictEqual(decPassed.events[0].kind, 'destination',
+            'Already-passed turn with unit=NONE & rawDistance=0 must advance immediately to destinationManeuver');
+        assert.strictEqual(decPassed.events[0].dir, 'RIGHT');
+
+        // 3. Leading passiveManeuver before an arrival destinationManeuver (empty distance at destination) promotes destination
+        const decPassive = decodeEvents({
+            GuidanceEventListError: 'NO_ERROR',
+            viewContent: [{
+                eventsInView: [
+                    {
+                        passiveManeuver: {
+                            uid: 9010,
+                            distanceToDestination: 0,
+                            formattedDistance: { distance: '50', unit: 'FEET', rawDistance: 15 },
+                            description: { elements: [{ text: 'Oak Ave' }] },
+                        },
+                    },
+                    {
+                        destinationManeuver: {
+                            uid: 9011,
+                            position: 'LEFT',
+                            isCheckeredFlag: true,
+                            distanceToDestination: 0,
+                            formattedDistance: { distance: '', unit: 'NONE', rawDistance: 0 },
+                            description: { elements: [{ text: 'Home' }] },
+                        },
+                    },
+                ],
+            }],
+        });
+        assert.strictEqual(decPassive.events[0].kind, 'destination',
+            'Arrival destinationManeuver with empty distance must take precedence over passiveManeuver');
+
+        // 4. Stale fallback turn whose dtd > current nextDestinationInfo distance (+60m) is behind the car and suppressed
+        const nt2 = new NavTracker({ crStatusPath: '/nonexistent', wazeStatusPath: '/nonexistent' });
+        nt2.feedField('guidance', 'guidanceState', 'ACTIVE', 1000);
+        nt2.feedField('guidance', 'conclusiveDart', {
+            maneuver: {
+                intersection: {
+                    uid: 9020,
+                    direction: 'LEFT',
+                    distanceToDestination: 400,
+                    formattedDistance: { distance: '200', unit: 'FEET', rawDistance: 60 },
+                    description: { elements: [{ text: 'Old Turn St' }] },
+                },
+            },
+        }, 1050);
+        nt2.feedField('guidance', 'nextDestinationInfo', {
+            distanceFromCurrentToFinalDestination: 18,
+            formattedDistance: { distance: '50', unit: 'FEET', rawDistance: 18 },
+        }, 1100);
+        assert.strictEqual(nt2.currentManeuver(1200), null,
+            'Fallback turn with dtd=400m must be suppressed when car is already 18m from final destination');
+        assert.strictEqual(nt2.snapshot(1200, 1200).destDistM, 18);
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {
