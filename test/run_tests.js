@@ -8573,12 +8573,13 @@ function inBox(x, y, box) {
         const { CidUi } = require(path.join(APP_DIR, 'cid_ui'));
         const { OverlayRenderer } = require(path.join(APP_DIR, 'overlay_renderer'));
 
-        // 1. Native language autonyms across EN, ES, ZH-CN
+        // 1. Native language autonyms across EN, ES, ZH-CN, RU
         const langSet = appSpec.settings.find((x) => x.key === 'language');
         const langOpts = new Map(langSet.options);
         assert.strictEqual(langOpts.get('en'), 'English');
         assert.strictEqual(langOpts.get('es'), 'Español');
         assert.strictEqual(langOpts.get('zh-CN'), '简体中文');
+        assert.strictEqual(langOpts.get('ru'), 'Русский');
 
         const vals = {};
         appSpec.settings.forEach((x) => { vals[x.key] = x.default; });
@@ -8594,12 +8595,13 @@ function inBox(x, y, box) {
             getLang: () => curLang,
             getModel: () => ({ telemetry: { driveMode: 'comfort' }, units: { system: 'us', tempUnit: 'F', pressUnit: 'psi' }, profile: { vehicleType: 'phev', alerts: [] } }),
         });
-        ['en', 'es', 'zh-CN'].forEach((l) => {
+        ['en', 'es', 'zh-CN', 'ru'].forEach((l) => {
             const choices = cid._settingChoices('language', l);
             const map = new Map(choices);
             assert.strictEqual(map.get('en'), 'English', 'en option must stay English in ' + l);
             assert.strictEqual(map.get('es'), 'Español', 'es option must stay Español in ' + l);
             assert.strictEqual(map.get('zh-CN'), '简体中文', 'zh-CN option must stay 简体中文 in ' + l);
+            assert.strictEqual(map.get('ru'), 'Русский', 'ru option must stay Русский in ' + l);
         });
 
         // 2. Consistent "Bar only" wording on both brakeIndicator & mapRightBrake
@@ -8912,7 +8914,7 @@ function inBox(x, y, box) {
             }
             return mx;
         };
-        const langs = ['en', 'es', 'zh-CN'];
+        const langs = ['en', 'es', 'zh-CN', 'ru'];
         for (let i = 0; i < langs.length; i++) {
             const lang = langs[i];
             const model = {
@@ -9987,8 +9989,8 @@ function inBox(x, y, box) {
         assert.strictEqual(Buffer.compare(iceRotorDrive, iceRotorBrake), 0,
             'ROTOR top row must also stay fixed between drive and braking on ICE/PHEV');
 
-        // 4. BEV Efficiency, Health & Thermals widgets paint cleanly across EN / ES / ZH-CN with zero overflow
-        ['en', 'es', 'zh-CN'].forEach((lang) => {
+        // 4. BEV Efficiency, Health & Thermals widgets paint cleanly across EN / ES / ZH-CN / RU with zero overflow
+        ['en', 'es', 'zh-CN', 'ru'].forEach((lang) => {
             r._paintRightConsumption(cv, Object.assign({}, bevDriveT, { bcAvgSpeedKmh: 58, tripDistKm: 42.5, tripMinutes: 44 }), { evKmPerKwh: 5.8 }, bevProf, unitsMod.METRIC_PRESET, lang);
             checkSafeBounds('BEV Efficiency ' + lang, false);
 
@@ -10082,8 +10084,8 @@ function inBox(x, y, box) {
         assert(cid._settingChoices('cornerRightDisplay', 'en').map((o) => o[0]).includes('hv_volts'));
         assert(cid._settingChoices('cornerRightDisplay', 'en').map((o) => o[0]).includes('oil'));
 
-        // 3. Render all updated CID views cleanly across EN, ES, ZH-CN and ICE/PHEV/BEV without throwing
-        ['en', 'es', 'zh-CN'].forEach((l) => {
+        // 3. Render all updated CID views cleanly across EN, ES, ZH-CN, RU and ICE/PHEV/BEV without throwing
+        ['en', 'es', 'zh-CN', 'ru'].forEach((l) => {
             curLang = l;
             ['phev', 'ice', 'bev'].forEach((vt) => {
                 vals.vehicle = vt;
@@ -10500,9 +10502,9 @@ function inBox(x, y, box) {
         assert(watchedIfaces.indexOf('de.bmw.infotainment.navigation.trafficwidget.TrafficWidget') >= 0, 'must watch TrafficWidget');
         t2.stop();
 
-        // 4. Smoke render Uneven Surface pill & flash card across EN, ES, ZH-CN
+        // 4. Smoke render Uneven Surface pill & flash card across EN, ES, ZH-CN, RU
         const cv = new Canvas(264, 232);
-        ['en', 'es', 'zh-CN'].forEach((lang) => {
+        ['en', 'es', 'zh-CN', 'ru'].forEach((lang) => {
             assert.strictEqual(drawHudAlertStandalonePill(cv, snapFs.activeAlert, { lang }), true);
             assert.strictEqual(drawHudAlertCard(cv, snapFs.activeAlert, { lang }), true);
         });
@@ -10939,7 +10941,7 @@ function inBox(x, y, box) {
         assert.notStrictEqual(hudAlertKey(popInside.alert), hudAlertKey(inside350), 'hudAlertKey must reflect remaining length changes');
         const cv = new Canvas(264, 232);
         const bcv = new Canvas(544, 38);
-        ['en', 'es', 'zh-CN'].forEach((lang) => {
+        ['en', 'es', 'zh-CN', 'ru'].forEach((lang) => {
             const wApp = measureHudAlertPill(cv, popApproach.alert, 248, lang);
             const wLen = measureHudAlertPill(cv, popInside.alert, 248, lang);
             assert(wApp > 90 && wApp <= 248 && wLen > 90 && wLen <= 248, lang + ' Rough road pill widths must stay within 248px');
@@ -11326,7 +11328,7 @@ function inBox(x, y, box) {
             cid.openView('diag');
             cid.openLogExport();
             assert.strictEqual(cid.navDepth(), 2, 'Export Logs drawer must stay at Depth 2 with zero RHMI push');
-            ['en', 'es', 'zh-CN'].forEach((l) => {
+            ['en', 'es', 'zh-CN', 'ru'].forEach((l) => {
                 curLang = l;
                 cid.renderToCanvas();
             });
@@ -11952,7 +11954,7 @@ function inBox(x, y, box) {
         assert(dotPillPx[0] >= dotPillPx[2], 'Sport page-dots pill must shift to warm crimson tint: ' + JSON.stringify(dotPillPx));
     });
 
-    await test('Russian (ru) iDrive language decoding, placeholders & Cyrillic glyph coverage', () => {
+    await test('Russian (ru) catalog parity with es.json, placeholders, Cyrillic glyph coverage & iDrive language decoding', () => {
         const i18n = require(path.join(APP_DIR, 'i18n'));
         const fontsMod = require(path.join(APP_DIR, 'lib', 'fonts'));
         const { installStockBmwFonts } = require(path.join(APP_DIR, 'bmw_font'));
@@ -11973,17 +11975,39 @@ function inBox(x, y, box) {
         assert.strictEqual(i18n.tr('ru', 'ov.noMedia', 'No Media Playing'), ruCat.runtime['ov.noMedia']);
         assert.strictEqual(i18n.trRhmi('ru', 'Enable Cluster+'), ruCat.rhmi['Enable Cluster+']);
 
-        // 2. Same {n} placeholders in every overlapping runtime string
+        // 2. Exact key parity with es.json & zh-CN.json and matching {n} placeholders in every runtime string
+        assert.deepStrictEqual(Object.keys(ruCat.rhmi).sort(), Object.keys(esCat.rhmi).sort(), 'ru rhmi keys must match es.json');
+        assert.deepStrictEqual(Object.keys(ruCat.runtime).sort(), Object.keys(esCat.runtime).sort(), 'ru runtime keys must match es.json');
         const holes = (str) => (String(str).match(/\{\d+\}/g) || []).sort().join(',');
         const zhCatRu = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'locales', 'zh-CN.json'), 'utf8'));
-        Object.keys(ruCat.runtime).forEach((k) => {
-            if (!Object.prototype.hasOwnProperty.call(esCat.runtime, k)) return;
+        Object.keys(esCat.runtime).forEach((k) => {
             // (es.json drops the {0} of alert.imbalance.advice; zh-CN keeps it)
             assert(holes(ruCat.runtime[k]) === holes(esCat.runtime[k]) || holes(ruCat.runtime[k]) === holes(zhCatRu.runtime[k]),
                 'ru placeholders differ from es / zh-CN for ' + k);
         });
 
-        // 3. Every Cyrillic / Latin glyph resolves in the bundled font set (no "?" boxes)
+        // 3. Built package ships ru_RU.json RHMI texts and locales/ru.json matching en_GB StringIds
+        const distStage = path.join(ROOT, 'dist', 'cluster_metrics');
+        const builtRuPath = path.join(distStage, 'source', 'javascript', 'locales', 'ru.json');
+        const builtRuRhmiPath = path.join(distStage, 'rhmiData', 'strings', 'ru_RU.json');
+        const builtRuPkgPath = path.join(distStage, 'source', 'rhmiData', 'variantGroups', 'Common', 'texts', 'ru_RU.json');
+        assert(fs.existsSync(builtRuPath), 'built javascript/locales/ru.json must exist');
+        assert(fs.existsSync(builtRuRhmiPath), 'built rhmiData/strings/ru_RU.json must exist');
+        assert(fs.existsSync(builtRuPkgPath), 'built variantGroups/Common/texts/ru_RU.json must exist');
+        const enStrings = JSON.parse(fs.readFileSync(path.join(distStage, 'rhmiData', 'strings', 'en_GB.json'), 'utf8'));
+        const ruStrings = JSON.parse(fs.readFileSync(builtRuRhmiPath, 'utf8'));
+        const ruPkgStrings = JSON.parse(fs.readFileSync(builtRuPkgPath, 'utf8'));
+        assert.deepStrictEqual(Object.keys(ruStrings).sort(), Object.keys(enStrings).sort(), 'ru_RU StringIds must match en_GB');
+        assert.deepStrictEqual(ruPkgStrings, ruStrings, 'package variantGroups ru_RU must match rhmiData ru_RU');
+        Object.keys(enStrings).forEach((k) => {
+            if (k.indexOf('SID_CN_DYNAMIC_') === 0 || !enStrings[k]) return;
+            if (/^-?\d+\s*px$/i.test(enStrings[k]) || /^Cluster\+\s+v\d+\.\d+\.\d+$/.test(enStrings[k])) return;
+            if (Object.prototype.hasOwnProperty.call(ruCat.rhmi, enStrings[k])) {
+                assert.strictEqual(ruStrings[k], ruCat.rhmi[enStrings[k]], 'ru_RU string mismatch for ' + k + ' (' + enStrings[k] + ')');
+            }
+        });
+
+        // 4. Every Cyrillic / Latin glyph resolves in the bundled font set (no "?" boxes)
         installStockBmwFonts(fontsMod, {});
         const missing = [];
         ['rhmi', 'runtime'].forEach((sec) => {
