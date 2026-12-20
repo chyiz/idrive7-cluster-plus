@@ -151,11 +151,11 @@ function decodePng8(buf) {
     return { w, h, rgba: out };
 }
 
-function decodeJpeg(buf) {
+function decodeJpeg(buf, thumbEdge) {
     if (!JpegMod || !isJpeg(buf)) return null;
     try {
         const fn = JpegMod.decode || JpegMod;
-        const out = fn(buf, { useTArray: true, formatAsRGBA: true, tolerantDecoding: true });
+        const out = fn(buf, { thumbEdge: thumbEdge, useTArray: true, formatAsRGBA: true, tolerantDecoding: true });
         if (!out || !out.width || !out.height || !out.data) return null;
         const rgba = Buffer.isBuffer(out.data)
             ? out.data
@@ -167,11 +167,11 @@ function decodeJpeg(buf) {
     }
 }
 
-function decodeImage(buf) {
+function decodeImage(buf, thumbEdge) {
     if (!Buffer.isBuffer(buf) || buf.length < 16 || buf.length > MAX_BYTES) return null;
     const dim = imageSize(buf);
     if (!dim || dim.w > MAX_SIDE || dim.h > MAX_SIDE) return null;
-    return dim.kind === 'png' ? decodePng8(buf) : decodeJpeg(buf);
+    return dim.kind === 'png' ? decodePng8(buf) : decodeJpeg(buf, thumbEdge);
 }
 
 /**
@@ -260,9 +260,10 @@ function shrinkSquareRgb(rgba, sw, sh, side) {
 }
 
 function decodeCoverThumb(buf, side) {
-    const img = decodeImage(buf);
-    if (!img) return null;
     const fgSide = side || 176;
+    const thumbEdge = Math.max(fgSide * 2, 320);
+    const img = decodeImage(buf, thumbEdge);
+    if (!img) return null;
     const thumb = shrinkSquare(img.rgba, img.w, img.h, fgSide);
     const minSrc = Math.min(img.w, img.h);
     if (minSrc > fgSide + 16) {

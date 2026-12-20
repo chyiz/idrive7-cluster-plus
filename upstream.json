@@ -19,8 +19,9 @@
       "localPath": "apps/cluster_metrics/lib/upstream/cluster_render_client.js",
       "commit": "aea1a9a1365811e80caa5298071a274818948999",
       "upstreamSha256": "ae2fa272377ac4b3647a40339b2a1f48576ab7e1648cbde855a13bcc0d9ada1c",
-      "sha256": "ae2fa272377ac4b3647a40339b2a1f48576ab7e1648cbde855a13bcc0d9ada1c",
-      "license": "MPL-2.0"
+      "sha256": "5067c8858cac4f3d37e04c0c634736344b50609088e03101f6599fe99e04c2b9",
+      "license": "MPL-2.0",
+      "localNotes": "Single-buffer frameMessage wire allocation (no per-row slice/concat) + imageStats counters"
     },
     {
       "source": "idrive7-apps",
@@ -52,8 +53,9 @@
       "localPath": "apps/cluster_metrics/lib/upstream/jpeg_decoder.js",
       "commit": "v0.4.4",
       "upstreamSha256": "a3f175fd6f62d142aad94d3bd90f3a30be4e076baf9b6a6fa31c8e84d9d4aa9f",
-      "sha256": "a3f175fd6f62d142aad94d3bd90f3a30be4e076baf9b6a6fa31c8e84d9d4aa9f",
-      "license": "BSD-3-Clause"
+      "sha256": "236070ca85962d24ce6debe74b32c622c79cb00be3ec5bee267f1f4524f1cf74",
+      "license": "BSD-3-Clause",
+      "localNotes": "Flat per-component ArrayBuffer plane, early component.blocks release, Uint8Array passthrough, thumbEdge RGB(A) scaling & ES2017 Object.assign"
     }
   ],
   "watched": []

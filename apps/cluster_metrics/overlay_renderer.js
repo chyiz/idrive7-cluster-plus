@@ -320,8 +320,19 @@ function changes(was, now, w, h, yStart, yEnd) {
     return { x: left, y: top, w: right - left + 1, h: bot - top + 1 };
 }
 
-function packRect(buf, iw, r) {
-    const out = Buffer.allocUnsafe(r.w * r.h * 4);
+function packRect(buf, iw, r, owner) {
+    const size = r.w * r.h * 4;
+    // pixels() copies synchronously into l.image; zero-copy full-width slices & bounded 64 KiB scratch.
+    if (r.w === iw) return buf.slice(r.y * iw * 4, r.y * iw * 4 + size);
+    let out;
+    if (owner && size <= 65536) {
+        if (!owner._rectScratch || owner._rectScratch.length < size) {
+            owner._rectScratch = Buffer.allocUnsafe(Math.min(65536, Math.ceil(size / 4096) * 4096));
+        }
+        out = owner._rectScratch.slice(0, size);
+    } else {
+        out = Buffer.allocUnsafe(size);
+    }
     for (let y = 0; y < r.h; y++) {
         const srcOff = ((r.y + y) * iw + r.x) * 4;
         buf.copy(out, y * r.w * 4, srcOff, srcOff + r.w * 4);
@@ -415,8 +426,10 @@ function paintRadialGlow(cv, cx, cy, radius, rgb, peakAlpha) {
  * strictly clipped within the safe right-wing pocket (never leaking past maxY into page dots
  * or BMW's Power % / Charging range labels, and staying clear of HOOD & CENTER_MAP).
  */
-function paintWingContrastBackdrop(cv, cx, cy, glowRgb, glowAlpha, opts) {
-    const o = opts || {};
+const WING_BG_CACHE = new Map();
+const WING_BG_CACHE_MAX = 2;
+
+function getWingContrastTemplate(w, h, cx, cy, glowRgb, glowAlpha, o) {
     const rx = typeof o.rx === 'number' ? o.rx : 204;
     const ry = typeof o.ry === 'number' ? o.ry : 196;
     const scrimMax = typeof o.scrimAlpha === 'number' ? o.scrimAlpha : 146;
@@ -428,20 +441,27 @@ function paintWingContrastBackdrop(cv, cx, cy, glowRgb, glowAlpha, opts) {
     const r0 = glowRgb && typeof glowRgb[0] === 'number' ? glowRgb[0] : 56;
     const g0 = glowRgb && typeof glowRgb[1] === 'number' ? glowRgb[1] : 178;
     const b0 = glowRgb && typeof glowRgb[2] === 'number' ? glowRgb[2] : 246;
+    const key = [w, h, cx, cy, r0, g0, b0, glowAlpha, rx, ry, scrimMax, glowR, minX, maxX, minY, maxY].join('|');
+    const hit = WING_BG_CACHE.get(key);
+    if (hit) {
+        WING_BG_CACHE.delete(key);
+        WING_BG_CACHE.set(key, hit);
+        return hit;
+    }
+    const tpl = Buffer.alloc(w * h * 4);
     const x0 = Math.max(minX, Math.floor(Math.min(cx - rx, cx - glowR)));
-    const x1 = Math.min(Math.min(cv.w - 1, maxX), Math.ceil(Math.max(cx + rx, cx + glowR)));
+    const x1 = Math.min(Math.min(w - 1, maxX), Math.ceil(Math.max(cx + rx, cx + glowR)));
     const y0 = Math.max(minY, Math.floor(Math.min(cy - ry, cy - glowR)));
-    const y1 = Math.min(Math.min(cv.h - 1, maxY), Math.ceil(Math.max(cy + ry, cy + glowR)));
+    const y1 = Math.min(Math.min(h - 1, maxY), Math.ceil(Math.max(cy + ry, cy + glowR)));
     const invRx = 1 / Math.max(1, rx);
     const invRy = 1 / Math.max(1, ry);
     const invGr = 1 / Math.max(1, glowR);
-    const d = cv.d;
     for (let y = y0; y <= y1; y++) {
         const sy = (y - cy) * invRy;
         const sy2 = sy * sy;
         const gy = (y - cy) * invGr;
         const gy2 = gy * gy;
-        const rowOff = y * cv.w;
+        const rowOff = y * w;
         // Soft 14px vertical edge fade right before maxY so the scrim never shows a hard bottom seam
         const botFade = (maxY - y) < 14 ? clamp((maxY - y) / 14, 0, 1) : 1;
         for (let x = x0; x <= x1; x++) {
@@ -455,12 +475,24 @@ function paintWingContrastBackdrop(cv, cx, cy, glowRgb, glowAlpha, opts) {
             const oa = sa + da * (1 - sa);
             if (oa <= 0.004) continue;
             const idx = (rowOff + x) * 4;
-            d[idx] = Math.round((r0 * sa + 6 * da * (1 - sa)) / oa);
-            d[idx + 1] = Math.round((g0 * sa + 11 * da * (1 - sa)) / oa);
-            d[idx + 2] = Math.round((b0 * sa + 19 * da * (1 - sa)) / oa);
-            d[idx + 3] = Math.round(oa * 255);
+            tpl[idx] = Math.round((r0 * sa + 6 * da * (1 - sa)) / oa);
+            tpl[idx + 1] = Math.round((g0 * sa + 11 * da * (1 - sa)) / oa);
+            tpl[idx + 2] = Math.round((b0 * sa + 19 * da * (1 - sa)) / oa);
+            tpl[idx + 3] = Math.round(oa * 255);
         }
     }
+    WING_BG_CACHE.set(key, tpl);
+    if (WING_BG_CACHE.size > WING_BG_CACHE_MAX) {
+        WING_BG_CACHE.delete(WING_BG_CACHE.keys().next().value);
+    }
+    return tpl;
+}
+
+function paintWingContrastBackdrop(cv, cx, cy, glowRgb, glowAlpha, opts) {
+    const o = opts || {};
+    const tpl = getWingContrastTemplate(cv.w, cv.h, cx, cy, glowRgb, glowAlpha, o);
+    const dst = Buffer.from(cv.d.buffer, cv.d.byteOffset, cv.d.byteLength);
+    tpl.copy(dst);
 }
 
 function fillSlantBar(cv, x0, y, w, h, fillW, col) {
@@ -1224,14 +1256,27 @@ class OverlayRenderer {
         const l = this.layers[name];
         if (!l || !l.cv || !this.cr) return;
         const nowBuf = Buffer.from(l.cv.d.buffer, l.cv.d.byteOffset, l.cv.d.length);
-        if (forceWhole || !l.prevBuf) {
+        if (forceWhole || !l.prevBuf || l.prevBuf.length !== nowBuf.length) {
             this.cr.pixels(l.ref, null, nowBuf);
-            l.prevBuf = Buffer.from(nowBuf);
+            if (l.prevBuf && l.prevBuf.length === nowBuf.length) {
+                nowBuf.copy(l.prevBuf);
+            } else {
+                l.prevBuf = Buffer.from(nowBuf);
+            }
             this.bytesSent += nowBuf.length;
             return;
         }
-        const y0 = dirtyBand && typeof dirtyBand.y0 === 'number' ? dirtyBand.y0 : 0;
-        const y1 = dirtyBand && typeof dirtyBand.y1 === 'number' ? dirtyBand.y1 : l.rect.h;
+        const hasBand = Boolean(dirtyBand && typeof dirtyBand.y0 === 'number' && typeof dirtyBand.y1 === 'number');
+        const rowBytes = l.rect.w * 4;
+        if (hasBand) {
+            const b0 = Math.max(0, Math.floor(dirtyBand.y0)) * rowBytes;
+            const b1 = Math.min(l.rect.h, Math.ceil(dirtyBand.y1)) * rowBytes;
+            if (b1 <= b0 || l.prevBuf.compare(nowBuf, b0, b1, b0, b1) === 0) return;
+        } else if (l.prevBuf.equals(nowBuf)) {
+            return;
+        }
+        const y0 = hasBand ? dirtyBand.y0 : 0;
+        const y1 = hasBand ? dirtyBand.y1 : l.rect.h;
         const rect = changes(l.prevBuf, nowBuf, l.rect.w, l.rect.h, y0, y1);
         if (!rect) return;
         const areaFrac = (rect.w * rect.h) / (l.rect.w * l.rect.h);
@@ -1239,12 +1284,11 @@ class OverlayRenderer {
             this.cr.pixels(l.ref, null, nowBuf);
             this.bytesSent += nowBuf.length;
         } else {
-            const packed = packRect(nowBuf, l.rect.w, rect);
+            const packed = packRect(nowBuf, l.rect.w, rect, this);
             this.cr.pixels(l.ref, [rect], packed);
             this.bytesSent += packed.length;
         }
-        if (dirtyBand && typeof dirtyBand.y0 === 'number' && typeof dirtyBand.y1 === 'number') {
-            const rowBytes = l.rect.w * 4;
+        if (hasBand) {
             const b0 = Math.max(0, Math.floor(dirtyBand.y0)) * rowBytes;
             const b1 = Math.min(l.rect.h, Math.ceil(dirtyBand.y1)) * rowBytes;
             nowBuf.copy(l.prevBuf, b0, b0, b1);

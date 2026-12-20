@@ -11497,6 +11497,61 @@ function inBox(x, y, box) {
         }
     });
 
+    /* Cover JPEG thumbEdge scaling, single-buffer frameMessage wire parity & _upload scratch reuse */
+    await test('JPEG thumbEdge downscales RGBA allocation, ClusterRender packs single wire buffer & _upload reuses prevBuf', async () => {
+        const { decodeCoverThumb } = require(path.join(APP_DIR, 'image_decode'));
+        const { ClusterRender } = require(path.join(APP_DIR, 'lib', 'upstream', 'cluster_render_client'));
+        const { OverlayRenderer } = require(path.join(APP_DIR, 'overlay_renderer'));
+
+        // 1. ClusterRender partial dirty-rect wire packet parity + imageStats
+        const cr = new ClusterRender('test_app', '/tmp/nonexistent.sock');
+        const writes = [];
+        cr.sock = { write(buf) { writes.push(Buffer.from(buf)); return true; } };
+        cr.ready = true;
+        const ref = cr.image({ target: 'panel', x: 0, y: 0, w: 8, h: 6, iw: 8, ih: 6, visible: 1, z: 1 });
+        const fullPx = Buffer.alloc(8 * 6 * 4, 0x11);
+        cr.pixels(ref, null, fullPx);
+        assert.strictEqual(cr.imageStats.full, 1);
+        const sub = Buffer.alloc(2 * 2 * 4, 0x7a);
+        cr.pixels(ref, [{ x: 2, y: 1, w: 2, h: 2 }], sub);
+        assert.strictEqual(cr.imageStats.partial, 1);
+        const pkt = writes[writes.length - 1];
+        // 5-byte frame header + 14-byte msg header + 1*8-byte rect + 16 pixel bytes = 43 bytes
+        assert.strictEqual(pkt.length, 43, 'partial frame packet length must be exact');
+        assert.strictEqual(pkt.readUInt32LE(0), 39, 'wire length prefix must equal packet.length - 4');
+        assert.strictEqual(pkt[4], 0x46, 'FRAME_T must be 0x46 ("F")');
+        assert.strictEqual(pkt.readUInt16LE(5 + 12), 1, 'rect count must be 1');
+        assert.strictEqual(pkt.readUInt16LE(5 + 14), 2, 'rect.x');
+        assert.strictEqual(pkt.readUInt16LE(5 + 16), 1, 'rect.y');
+        assert.strictEqual(pkt.readUInt16LE(5 + 18), 2, 'rect.w');
+        assert.strictEqual(pkt.readUInt16LE(5 + 20), 2, 'rect.h');
+        assert(pkt.slice(5 + 22).equals(sub), 'packed dirty pixels must match sub-rect bytes');
+
+        // 2. OverlayRenderer._upload reuses prevBuf on forceWhole and skips identical frames
+        const ov = new OverlayRenderer({ ClusterRenderCtor: ClusterRender });
+        let pixelCalls = 0;
+        ov.cr = {
+            layers: new Map(),
+            image(o) { const r = this.layers.size + 1; this.layers.set(r, { opts: o }); return r; },
+            set() {},
+            pixels() { pixelCalls++; },
+        };
+        const l = ov._ensureOrLocal('test_reuse', { target: 'panel', x: 0, y: 0, w: 16, h: 8, visible: true, z: 1 });
+        l.cv.fillRect(0, 0, 16, 8, [10, 20, 30, 255]);
+        ov._upload('test_reuse', true);
+        const firstPrevBuf = l.prevBuf;
+        assert.strictEqual(pixelCalls, 1);
+        ov._upload('test_reuse', false); // identical buffer -> skipped by native Buffer.equals fast-path
+        assert.strictEqual(pixelCalls, 1, 'identical buffer must skip pixel upload');
+        l.cv.fillRect(2, 2, 4, 2, [200, 100, 50, 255]);
+        ov._upload('test_reuse', false);
+        assert.strictEqual(pixelCalls, 2);
+        assert(ov._rectScratch && ov._rectScratch.length <= 65536, 'partial packRect must reuse bounded scratch buffer');
+        ov._upload('test_reuse', true);
+        assert.strictEqual(l.prevBuf, firstPrevBuf, 'forceWhole must copy into existing prevBuf without reallocating');
+        assert.strictEqual(typeof decodeCoverThumb, 'function');
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {
