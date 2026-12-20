@@ -39,6 +39,7 @@ const {
 } = require('./lib/vehicle_settings');
 const { CidUi } = require('./cid_ui');
 const { LogExporter, collectLogFiles, formatBytes } = require('./log_exporter');
+const { DriverProfileStore } = require('./driver_profile');
 
 const CAL_CURVES = ['outer', 'inner', 'top', 'handleBottom', 'bottom'];
 const CAL_CURVE_LABELS = {
@@ -482,11 +483,34 @@ function createBackgroundRuntime(bg) {
         },
     });
 
+    const driverProfiles = new DriverProfileStore({
+        settings,
+        dataDir,
+        log,
+        onApplied: () => {
+            lastDemandHudAvailable = Boolean(
+                settings.get('forceHud') === true ||
+                profileEval.detectedHasHud !== false
+            );
+            hub.syncDemand(settings.values, {
+                diagVisible: state.diagVisible,
+                vehicleType: lastDemandVehicleType,
+                hudAvailable: lastDemandHudAvailable,
+            });
+            prevAnyDisplayOn = resolveDisplayModes(settings.values, { hudAvailable: lastDemandHudAvailable }).anyDisplayOn;
+            try { state.tick(Date.now(), true); } catch (e) { /* ignore */ }
+            if (typeof state.onProfileApplied === 'function') {
+                try { state.onProfileApplied(driverProfiles.getStatus()); } catch (e) { /* ignore */ }
+            }
+        },
+    });
+
     const state = {
         hub,
         effTracker,
         profileEval,
         renderer,
+        driverProfiles,
         diagVisible: false,
         calFilePath,
         backdropCal: {
@@ -591,6 +615,7 @@ function createBackgroundRuntime(bg) {
                 activePreviewKey: anyPreview ? state.alertPreviewKeys[0] : null,
                 activePreviewKeys: anyPreview ? state.alertPreviewKeys.slice() : [],
                 backdropCal: state.backdropCal, lang,
+                driverProfile: driverProfiles.getStatus(),
             };
         },
         tick(nowMs, forceUi) {
@@ -617,6 +642,7 @@ function createBackgroundRuntime(bg) {
             clearInterval(timer);
             clearTimeout(cjkWarmupTimer);
             syncLaneAnimTimer(false);
+            driverProfiles.stop();
             hub.stop();
             renderer.close();
         },
@@ -650,8 +676,10 @@ function createBackgroundRuntime(bg) {
     // Connect cluster-render socket FIRST so panel/HUD handshake starts immediately before SOME/IP proxy queue
     renderer.connect();
     hub.start();
+    if (bg && bg.signals) driverProfiles.attach(bg.signals, log);
 
-    settings.onChange(() => {
+    settings.onChange((key, value) => {
+        driverProfiles.onSettingChanged(key, value);
         lastDemandHudAvailable = Boolean(
             settings.get('forceHud') === true ||
             profileEval.detectedHasHud !== false
@@ -1976,6 +2004,14 @@ mgu.run({
             cidUi.start();
             syncCidHostVisibility();
         }
+
+        runtime.onProfileApplied = () => {
+            if (typeof ctx.refreshSettings === 'function') {
+                try { ctx.refreshSettings({ force: true }); } catch (e) { /* ignore */ }
+            }
+            if (cidUi) cidUi.onSettingsChanged();
+            try { syncUiLanguage(computeModel(Date.now()), true); } catch (e) { /* ignore */ }
+        };
 
         runtime.onUiTick = (model, now, forceUi) => {
             const lang = activeLang(model);

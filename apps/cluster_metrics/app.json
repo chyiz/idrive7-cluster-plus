@@ -318,6 +318,14 @@
       "_optional": "call state so the HUD and optional cluster call-yield release cleanly for BMW's call card",
       "aggregatedCallState": "rs"
     },
+    "de.bmw.infotainment.personalization.SessionManager": {
+      "_optional": "active BMW driver profile (key fob) ID for per-driver settings persistence",
+      "_instances": "*",
+      "currentUserAccountReference": "r",
+      "_broadcasts": [
+        "currentUserOnChange"
+      ]
+    },
     "com.harman.infotainment.systemfunctions.tasu.tasu.InternalTasu": {
       "_optional": "read-only UDS telemetry (HV battery kW/SoC, DME fuel rate, 12V battery, IAT)",
       "_instances": "SystemFunctionsInternalTasuInst1",
@@ -755,6 +763,7 @@
         "language",
         "vehicle",
         "forceHud",
+        "driverProfileOwn",
         [
           "header",
           "HDR_SYS_UNITS",
@@ -1064,6 +1073,12 @@
     {
       "key": "forceHud",
       "label": "Force Head-Up Display",
+      "type": "bool",
+      "default": false
+    },
+    {
+      "key": "driverProfileOwn",
+      "label": "Separate settings per driver profile",
       "type": "bool",
       "default": false
     },

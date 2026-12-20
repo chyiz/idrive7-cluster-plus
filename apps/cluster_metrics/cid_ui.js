@@ -56,6 +56,7 @@ const MODEL_DERIVED_KEYS = {
     fuelEffUnit: true,
     vehicle: true,
     forceHud: true,
+    driverProfileOwn: true,
     demo: true,
 };
 
@@ -2979,6 +2980,21 @@ class CidUi {
                     ? tr(lang, 'cid.sys.forceHudFound', 'Head-Up Display detected on vehicle')
                     : tr(lang, 'cid.sys.forceHudAuto', 'Auto-detected from vehicle')));
         y1 = this._drawCheckRow(c, x, y1, colW, trRhmi(lang, 'Force Head-Up Display'), forceHudSub, s.forceHud === true, () => this._setSetting('forceHud', !(s.forceHud === true)), accent, clip);
+
+        const dp = model && model.driverProfile ? model.driverProfile : null;
+        const dpSub = (dp && dp.profileId)
+            ? (s.driverProfileOwn === true
+                ? tr(lang, 'cid.sys.profileOwn', 'Using this driver\'s own settings')
+                : tr(lang, 'cid.sys.profileShared', 'Shared across all BMW driver profiles'))
+            : tr(lang, 'cid.sys.profileNone', 'Sign in to a BMW driver profile to save separately');
+        y1 = this._drawCheckRow(c, x, y1, colW, trRhmi(lang, 'Separate settings per driver profile'), dpSub, s.driverProfileOwn === true, () => {
+            const nextOwn = !(s.driverProfileOwn === true);
+            if (nextOwn && !(dp && dp.profileId)) {
+                this.showToast(tr(lang, 'cid.sys.profileNoDriverToast', 'No active BMW driver profile detected yet'));
+                return;
+            }
+            this._setSetting('driverProfileOwn', nextOwn);
+        }, accent, clip);
 
         y1 = this._drawSectionHeader(c, x, y1 + 4, colW, trRhmi(lang, 'About'), null, null, clip);
         // Cluster+ Version (info row)

@@ -11609,6 +11609,74 @@ function inBox(x, y, box) {
         assert.strictEqual(crazySpd.tripDistKm, null, '65533 counterDistance sentinel must be rejected');
     });
 
+    /* Per-driver BMW key fob settings persistence (DriverProfileStore) */
+    await test('DriverProfileStore isolates per-key settings, reverts cleanly to shared & persists across restarts', async () => {
+        const { DriverProfileStore, extractProfileId } = require(path.join(APP_DIR, 'driver_profile'));
+        assert.strictEqual(extractProfileId({ currentUserAccountReference: 'driver-key-1' }), 'driver-key-1');
+        assert.strictEqual(extractProfileId('  '), null);
+
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-dp-test-'));
+        try {
+            const settingsFile = path.join(tmpDir, 'settings.json');
+            const makeSettings = (init) => ({
+                file: settingsFile,
+                memoryOnly: false,
+                schema: [{ key: 'hudNudgeY' }, { key: 'language' }, { key: 'driverProfileOwn' }],
+                values: Object.assign({ hudNudgeY: 0, language: 'auto', driverProfileOwn: false }, init),
+            });
+
+            const s1 = makeSettings();
+            let appliedCount = 0;
+            const dp1 = new DriverProfileStore({ settings: s1, dataDir: tmpDir, onApplied: () => { appliedCount++; } });
+
+            // Before any driver profile is detected, enabling own settings refuses safely
+            assert.strictEqual(dp1.setOwnForCurrentDriver(true), false);
+            assert.strictEqual(s1.values.driverProfileOwn, false);
+
+            // Driver A signs in -> shared by default; edit shared hudNudgeY = -10
+            dp1.feedProfileEvent({ currentUserAccountReference: 'driverA' });
+            s1.values.hudNudgeY = -10;
+            dp1.onSettingChanged('hudNudgeY', -10);
+            dp1.flushDisk();
+
+            // Enable own settings for Driver A and set Driver A's personal hudNudgeY = 20
+            assert.strictEqual(dp1.setOwnForCurrentDriver(true), true);
+            assert.strictEqual(s1.values.driverProfileOwn, true);
+            s1.values.hudNudgeY = 20;
+            s1.values.language = 'zh-CN';
+            dp1.onSettingChanged('hudNudgeY', 20);
+            dp1.flushDisk();
+
+            // Switch to Driver B (not opted into own) -> receives shared hudNudgeY = -10, own = false
+            dp1.feedProfileEvent('driverB');
+            assert.strictEqual(s1.values.driverProfileOwn, false);
+            assert.strictEqual(s1.values.hudNudgeY, -10);
+            assert.strictEqual(s1.values.language, 'auto');
+
+            // Switch back to Driver A -> restores Driver A's own hudNudgeY = 20 & language = zh-CN
+            dp1.feedProfileEvent('driverA');
+            assert.strictEqual(s1.values.driverProfileOwn, true);
+            assert.strictEqual(s1.values.hudNudgeY, 20);
+            assert.strictEqual(s1.values.language, 'zh-CN');
+            assert(appliedCount >= 3);
+            dp1.stop();
+
+            // Reload from disk in fresh instance -> Driver A still restores own settings
+            const s2 = makeSettings();
+            const dp2 = new DriverProfileStore({ settings: s2, dataDir: tmpDir });
+            dp2.feedProfileEvent('driverA');
+            assert.strictEqual(s2.values.driverProfileOwn, true);
+            assert.strictEqual(s2.values.hudNudgeY, 20);
+            // Reverting Driver A to shared restores -10
+            dp2.setOwnForCurrentDriver(false);
+            assert.strictEqual(s2.values.driverProfileOwn, false);
+            assert.strictEqual(s2.values.hudNudgeY, -10);
+            dp2.stop();
+        } finally {
+            try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (e) { /* ignore */ }
+        }
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {
