@@ -11817,6 +11817,141 @@ function inBox(x, y, box) {
         assert.strictEqual(ov.layers.pos_guide_0, undefined, 'Position guide must clear immediately once moving');
     });
 
+    /* Sport mode cluster adaptation: PHEV/ICE enum codes, de-duplication, compact brake rail & crimson theme */
+    await test('Sport mode adapts PHEV layout (compact brake rail, Boost+Torque subline, gear hide) & crimson color theme', async () => {
+        const { driveModeOf } = require(path.join(APP_DIR, 'signals'));
+        const {
+            OverlayRenderer, clusterThemePalette, BRAKE_RAIL_BASE, BRAKE_RAIL_ICE_BASE,
+        } = require(path.join(APP_DIR, 'overlay_renderer'));
+
+        // 1. G30 BN2020 ActualValueModeDrivingExperience2 numeric & string enum coverage (incl. PHEV Sport & Boost)
+        assert.strictEqual(driveModeOf(1), 'sport');
+        assert.strictEqual(driveModeOf(15), 'sport');  // PHEV_SPORT_STANDARD
+        assert.strictEqual(driveModeOf(16), 'sport');  // PHEV_SPORT_INDIVIDUAL
+        assert.strictEqual(driveModeOf(23), 'sport');  // PHEV_SPORT_PLUS
+        assert.strictEqual(driveModeOf(28), 'sport');  // BOOST
+        assert.strictEqual(driveModeOf({ value: 'PHEV_SPORT_STANDARD' }), 'sport');
+        assert.strictEqual(driveModeOf('XTRABOOST'), 'sport');
+        assert.strictEqual(driveModeOf(20), 'eco');    // PHEV_ELECTRIC_STANDARD
+        assert.strictEqual(driveModeOf(17), 'comfort'); // PHEV_HYBRID_STANDARD
+        assert.strictEqual(driveModeOf(63), null);     // SIGNAL_UNBEFUELLT
+
+        const sportTh = clusterThemePalette('sport');
+        const normTh = clusterThemePalette('comfort');
+        assert.strictEqual(sportTh.isSport, true);
+        assert.strictEqual(normTh.isSport, false);
+        assert(sportTh.progFill[0] > sportTh.progFill[2] + 100, 'Sport media progress fill must be crimson-red');
+        assert(normTh.progFill[2] > normTh.progFill[0] + 100, 'Comfort media progress fill must remain cyan-blue');
+
+        const ov = new OverlayRenderer({ allowPanel: true });
+        const settings = {
+            enabled: true, clusterSlotMode: 'panel_only', hudMode: 'on',
+            gearDisplay: 'next_to_d', brakeIndicator: 'bar_num',
+            widgetMedia: true, widgetEfficiency: true, widgetPerformance: true, widgetHealth: true,
+            mediaShowAlbum: true,
+        };
+        const mkSportModel = (overrides) => {
+            const ovr = overrides || {};
+            return {
+                units: unitsMod.US_PRESET,
+                profile: Object.assign({
+                    vehicleType: 'phev', engineOn: true, mode: 'gas_warm',
+                    isEv: false, isCold: false, coldCeilingRpm: null, alert: null,
+                }, ovr.profile || {}),
+                efficiency: Object.assign({ evKmPerKwh: null, fuelLPer100km: 9.8, isDfco: false }, ovr.efficiency || {}),
+                telemetry: Object.assign({
+                    speedKmh: 96, rpm: 3200, hvKw: 2.0, soc: 52, stage: 'D', program: 'D', gear: 4,
+                    driveMode: 'comfort', bmwShowingGear: false,
+                    boostBar: 0.65, torqueNm: 340,
+                    oilTempC: 94, coolantTempC: 90, gearboxOilC: 74, cabinTempC: 21.5, cabinHvacMode: 'fan',
+                    v12: 14.1, soc12: 88, hvVolts: 382, battTempC: 26,
+                    frictionG: 0, brakeBar: 0,
+                    avgFuelL100: 8.5, bcResetLabel: 'SINCE START', tripDistKm: 18.2, bcEdriveKm: 6.4,
+                    media: {
+                        active: true, playing: true, title: 'Nightcall', artist: 'Kavinsky', album: 'OutRun',
+                        elapsedSec: 90, totalSec: 258, remainSec: 168, frac: 0.35, bcStep: 0,
+                    },
+                }, ovr.telemetry || {}),
+                lang: 'en',
+            };
+        };
+
+        // 2. Comfort PHEV: wide brake rail at 1280, below_speed includes RPM + boost, gear visible in normal D
+        ov.render(mkSportModel({ telemetry: { driveMode: 'comfort' } }), settings, 10000);
+        assert.strictEqual(ov.lastSummary.sportMode, false);
+        assert.strictEqual(ov.lastSummary.compactBrakeRail, false);
+        assert.strictEqual(ov.layers.brake_rail.rect.x, BRAKE_RAIL_BASE.x, 'Comfort PHEV must keep wide brake rail');
+        assert(ov.lastSummary.subText.indexOf('3200 RPM') >= 0, 'Comfort gas subline must keep RPM: ' + ov.lastSummary.subText);
+        assert.strictEqual(ov.layers.gear_d.visible, true, 'gear_d must show in Comfort D');
+
+        // Sample Media progress fill pixel (y=445, x=60 inside filled 35% of bar x=42..398) -> cyan in Comfort
+        const samplePx = (cv, x, y) => {
+            const o = (y * cv.w + x) * 4;
+            return [cv.d[o], cv.d[o + 1], cv.d[o + 2], cv.d[o + 3]];
+        };
+        const progComfort = samplePx(ov.layers.right_widget.cv, 72, 445);
+        assert(progComfort[2] > progComfort[0] + 100, 'Comfort Media progress bar must be cyan: ' + JSON.stringify(progComfort));
+
+        // 3. Switch to Sport mode on PHEV:
+        //    - Panel stays active (NEVER auto-paused!)
+        //    - Brake rail switches to compact BRAKE_RAIL_ICE_BASE (x=1226) to clear BMW's Sport '1/min x1000' tachometer label
+        //    - below_speed Line 2 swaps redundant RPM for Boost + Torque
+        //    - Media progress bar repaints immediately to Sport crimson red
+        ov.render(mkSportModel({ telemetry: { driveMode: 'sport' } }), settings, 10250);
+        assert.strictEqual(ov.lastSummary.panelAllowed, true, 'Sport mode must keep cluster overlay active (never auto-pause)');
+        assert.strictEqual(ov.lastSummary.sportMode, true);
+        assert.strictEqual(ov.lastSummary.compactBrakeRail, true);
+        assert.strictEqual(ov.layers.brake_rail.rect.x, BRAKE_RAIL_ICE_BASE.x, 'PHEV Sport must switch brake rail to compact ICE pocket clear of 1/min x1000');
+        assert(ov.lastSummary.subText.indexOf('RPM') < 0, 'Sport warm gas subline must omit redundant RPM: ' + ov.lastSummary.subText);
+        assert(ov.lastSummary.subText.indexOf('PSI') >= 0 && ov.lastSummary.subText.indexOf('LB-FT') >= 0,
+            'Sport warm gas subline must show Boost + Torque: ' + ov.lastSummary.subText);
+        const progSport = samplePx(ov.layers.right_widget.cv, 72, 445);
+        assert(progSport[0] > progSport[2] + 100, 'Sport Media progress bar must switch to crimson red: ' + JSON.stringify(progSport));
+
+        // Unlit brake rail segment in Sport must be warm dark crimson (R > B)
+        const brCv = ov.layers.brake_rail.cv;
+        let warmRailPx = 0;
+        for (let x = 2; x < BRAKE_RAIL_ICE_BASE.activeW - 2; x++) {
+            const p = samplePx(brCv, x, 24);
+            if (p[3] > 80 && p[0] > p[2] + 20) warmRailPx++;
+        }
+        assert(warmRailPx > 40, 'Sport unlit brake rail must use warm crimson track, got warm px=' + warmRailPx);
+
+        // 4. Cold engine in Sport MUST preserve cold RPM ceiling safety readout
+        ov.render(mkSportModel({
+            profile: { isCold: true, coldCeilingRpm: 3500 },
+            telemetry: { driveMode: 'sport', rpm: 2800 },
+        }), settings, 10500);
+        assert.strictEqual(ov.lastSummary.subText, '2800 / 3500 RPM', 'Cold engine in Sport must keep cold RPM ceiling warning');
+
+        // 5. Shifter in S/M or BMW reporting bmwShowingGear=true hides gear_d automatically in Sport mode
+        ov.render(mkSportModel({ telemetry: { driveMode: 'sport', program: 'S', gear: 3 } }), settings, 10750);
+        assert.strictEqual(ov.layers.gear_d.visible, false, 'gear_d must hide when Sport S program shows S1..S8 natively');
+        ov.render(mkSportModel({ telemetry: { driveMode: 'sport', program: 'D', gear: 3, bmwShowingGear: true } }), settings, 11000);
+        assert.strictEqual(ov.layers.gear_d.visible, false, 'gear_d must hide when BMW reports bmwShowingGear=true');
+
+        // 6. Efficiency widget in Sport gas mode uses crimson-coral bar & red-tinted headers (and dots pill turns warm crimson on BC press)
+        ov.render(mkSportModel({
+            telemetry: {
+                driveMode: 'sport',
+                media: { active: true, playing: true, title: 'Nightcall', artist: 'Kavinsky', bcStep: 1 },
+            },
+        }), settings, 11250);
+        assert.strictEqual(ov.lastSummary.rightWidgetPage, 'efficiency');
+        const effCv = ov.layers.right_widget.cv;
+        let sportBarRed = 0;
+        for (let y = 98; y <= 324; y++) {
+            for (let x = 228; x <= 324; x++) {
+                const p = samplePx(effCv, x, y);
+                if (p[3] > 200 && p[0] > 180 && p[0] > p[2] + 80) sportBarRed++;
+            }
+        }
+        assert(sportBarRed > 400, 'Sport Gas Efficiency chevron bar must render crimson-coral fill, got ' + sportBarRed);
+        assert.strictEqual(ov.layers.right_dots.visible, true);
+        const dotPillPx = samplePx(ov.layers.right_dots.cv, Math.round(ov.layers.right_dots.cv.w / 2) - 24, 5);
+        assert(dotPillPx[0] >= dotPillPx[2], 'Sport page-dots pill must shift to warm crimson tint: ' + JSON.stringify(dotPillPx));
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {

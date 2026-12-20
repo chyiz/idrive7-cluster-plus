@@ -517,17 +517,23 @@ function selectionOf(x) {
 }
 
 function driveModeOf(raw) {
-    let v = raw;
+    let v = unwrapEnum(raw);
+    if (v === null || v === undefined) return null;
     if (typeof v === 'string' && /^\d+$/.test(v.trim())) v = Number(v.trim());
     if (typeof v === 'number') {
-        if (v >= 1 && v <= 3) return 'sport';
-        if (v >= 7 && v <= 9) return 'eco';
-        if ((v >= 4 && v <= 6) || v === 10) return 'comfort';
+        // ActualValueModeDrivingExperience2 / DisplayModeDrivingExperience (BN2020 G30 schema):
+        //   1..3: SPORT_DYNAMIC / SPORT_EXPERT / SPORT_INDIVIDUAL
+        //   15..16, 23, 28: PHEV_SPORT_STANDARD / PHEV_SPORT_INDIVIDUAL / PHEV_SPORT_PLUS / BOOST
+        if ((v >= 1 && v <= 3) || v === 15 || v === 16 || v === 23 || v === 28) return 'sport';
+        //   7..9: ECO_PRO_* ; 18, 20..21: PHEV_HYBRID_ECO / PHEV_ELECTRIC_STANDARD / PHEV_ELECTRIC_INDIVIDUAL
+        if ((v >= 7 && v <= 9) || v === 18 || v === 20 || v === 21) return 'eco';
+        //   4..6, 10: COMFORT* / ADAPTIVE ; 17, 19, 22: PHEV_HYBRID_* / PHEV_BATTERYCONTROL
+        if ((v >= 4 && v <= 6) || v === 10 || v === 17 || v === 19 || v === 22) return 'comfort';
         return null;
     }
     if (typeof v !== 'string') return null;
     const u = v.trim().toUpperCase();
-    if (u.indexOf('SPORT') >= 0 || u === 'BOOST') return 'sport';
+    if (u.indexOf('SPORT') >= 0 || u.indexOf('BOOST') >= 0) return 'sport';
     if (u.indexOf('ECO') >= 0 || u.indexOf('ELECTRIC') >= 0) return 'eco';
     if (u.indexOf('COMFORT') >= 0 || u.indexOf('ADAPTIVE') >= 0 || u.indexOf('HYBRID') >= 0 || u.indexOf('BATTERYCONTROL') >= 0) return 'comfort';
     return null;
@@ -2930,7 +2936,18 @@ class SignalHub {
 
         watch('de.bmw.infotainment.drivingexcitement.FES', {
             statusFESVehicleDynamicSwitchHMI: (v) => {
-                const m = driveModeOf(v && v.actualValueModeDrivingExperience);
+                const rawActual = v && v.actualValueModeDrivingExperience;
+                const rawDisp = v && v.displayModeDrivingExperience;
+                let m = driveModeOf(rawActual);
+                let rawUsed = rawActual;
+                if (!m && rawDisp !== undefined) {
+                    m = driveModeOf(rawDisp);
+                    if (m) rawUsed = rawDisp;
+                }
+                if (rawUsed !== undefined && rawUsed !== null) {
+                    const u = unwrapEnum(rawUsed);
+                    if (u !== null && u !== undefined) this.live.driveModeRaw = String(u);
+                }
                 if (m) { this.live.driveMode = m; markReal(); }
             },
             statusSwitchDriveDynamicSport2: (v) => {
@@ -4955,6 +4972,7 @@ class SignalHub {
             probeRemainingSec,
             probeSavedPath: this.probe.savedPath,
             driveMode: l.driveMode || 'comfort',
+            driveModeRaw: l.driveModeRaw || '',
             ambientC: l.ambientC !== undefined ? l.ambientC : null,
             cabinTempC: l.cabinTempC !== undefined ? l.cabinTempC : null,
             cabinHvacMode: resolveHvacMode(this.hvacState, l.cabinTempC),

@@ -1661,7 +1661,10 @@ mgu.run({
                 ? (' | Trip: ' + (units.distUnit === 'mi' ? (t.tripDistKm * 0.621371).toFixed(1) + ' mi' : t.tripDistKm.toFixed(1) + ' km') +
                     (typeof t.rawWayPassed === 'number' ? ' (raw=' + t.rawWayPassed + ')' : ''))
                 : '';
-            const bcDiag = t.bcRawDiag ? (' | BC: ' + t.bcRawDiag) : '';
+            const dmDiag = t.driveMode
+                ? (' | Drive: ' + String(t.driveMode).toUpperCase() + (t.driveModeRaw ? (' (' + t.driveModeRaw + ')') : ''))
+                : '';
+            const bcDiag = (t.bcRawDiag ? (' | BC: ' + t.bcRawDiag) : '') + dmDiag;
             const ptSrcTag = profile.chassis ? (' ' + profile.chassis) : '';
             const ptDetTag = profile.detectionSource ? (' [' + profile.detectionSource + ']') : '';
             rows.DIAG_POWERTRAIN = {
