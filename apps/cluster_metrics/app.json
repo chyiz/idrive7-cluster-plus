@@ -1197,7 +1197,7 @@
         ],
         [
           "show_and_yield",
-          "Hide Cluster+ HUD for unsupported BMW alerts"
+          "Hide Cluster+ HUD only for immediate alerts"
         ],
         [
           "yield_only",

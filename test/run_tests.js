@@ -10480,6 +10480,8 @@ function inBox(x, y, box) {
         assert(item && Array.isArray(item.options), 'hudNavAlerts setting must exist');
         assert.deepStrictEqual(item.options.map((o) => o[0]), ['always_show', 'show_and_yield', 'yield_only'],
             'hudNavAlerts options must start with always_show, then show_and_yield, then yield_only');
+        assert.strictEqual(item.options[1][1], 'Hide Cluster+ HUD only for immediate alerts',
+            'hudNavAlerts 2nd option must describe hiding only for immediate alerts');
         assert.strictEqual(item.aliases && item.aliases.off, 'always_show', 'legacy off value must alias to always_show');
 
         const { HudAlertTracker } = require(path.join(APP_DIR, 'hud_alert_tracker'));

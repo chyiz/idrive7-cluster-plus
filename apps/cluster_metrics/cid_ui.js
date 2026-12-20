@@ -2559,7 +2559,7 @@ class CidUi {
             () => this.openPicker(
                 'hudNavAlerts',
                 trRhmi(lang, 'Road & hazard alerts'),
-                tr(lang, 'cid.desc.hudNavAlerts', 'Collision warnings, takeover requests, and incoming calls always switch to BMW HUD. Choose how road, traffic, and hazard alerts are handled.')
+                tr(lang, 'cid.desc.hudNavAlerts', 'Collision warnings, takeover requests, and calls always use BMW HUD. Immediate alerts also include urgent BMW warnings; road hazards stay on Cluster+ HUD.')
             ), clip);
         y1 = this._drawSectionHeader(c, x, y1 + 10, colW, trRhmi(lang, 'Lead-car headway'), null, null, clip);
         y1 = this._drawHeadwayPreviewCards(c, x, y1 + 10, colW, s.hudHeadway || 'full', units, lang, accent, clip);
