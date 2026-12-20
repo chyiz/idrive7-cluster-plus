@@ -14,6 +14,7 @@
     "",
     "Bundled runtime dependencies retain their upstream licenses:",
     "- kit/* (chyiz/mgu-kit & cauliflowermossgrape/idrive7-apps) and lib/upstream/{redline_hud_nav,redline_nav}.js: MIT License",
+    "- lib/mgu_localsend_client.js (chyiz/mgu-localsend): MIT License",
     "- lib/upstream/cluster_render_client.js & mgu-render/1 protocol: MPL-2.0, Copyright (C) 2026 Robert Nisipeanu",
     "- lib/upstream/jpeg_decoder.js (jpeg-js 0.4.4): BSD-3-Clause (Copyright (c) 2014 Eugene Ware)",
     "- latin_auto.pack & cjk_gothic.pack: Noto Sans & Noto Sans CJK (SC/JP/TC/KR), SIL Open Font License 1.1"
@@ -835,6 +836,11 @@
           "button",
           "BTN_PROBE_BRAKE",
           "Record 30s Brake & HUD Nav Probe"
+        ],
+        [
+          "tworow",
+          "BTN_EXPORT_LOGS",
+          "Export Logs"
         ],
         "demo",
         [

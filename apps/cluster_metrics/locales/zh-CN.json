@@ -11,7 +11,6 @@
     "Live Telemetry & Diagnostics": "实时数据与诊断",
     "GitHub Repository": "GitHub 仓库",
     "github.com/chyiz/mgu-apps": "github.com/chyiz/mgu-apps",
-
     "Enable Cluster+": "启用 Cluster+",
     "Display target": "显示输出目标",
     "Cluster + HUD": "仪表盘 + 抬头显示",
@@ -25,7 +24,6 @@
     "Spanish": "Español",
     "Chinese (Simplified)": "简体中文",
     "Display Language": "显示语言",
-
     "Units system": "单位制式",
     "Auto (follow car)": "自动 (跟随车机)",
     "US (mph, MPG, mi/kWh, degF, psi)": "美制 (mph, MPG, mi/kWh, °F, psi)",
@@ -65,7 +63,6 @@
     "Demo Gas / Diesel (B48 / B58)": "演示：燃油行驶 (B48 / B58)",
     "Demo Pure Electric (iX3)": "演示：纯电行驶 (iX3)",
     "Off": "关闭",
-
     "Tire pressure, temp & slow-leak alerts": "胎压、胎温与慢漏气报警",
     "Powertrain thermal alerts (GBX/Oil/Cool/HV)": "温度报警 (变速箱/机油/水温/高压电池)",
     "12V battery & charging fault alerts": "12V 蓄电池与充电故障报警",
@@ -91,7 +88,6 @@
     "Preview: Speed Camera (HUD)": "预览：前方测速拍照 (HUD)",
     "Preview: Sharp Curve Ahead (HUD)": "预览：前方急转弯 (HUD)",
     "Clear Active Preview": "清除模拟报警",
-
     "Cluster display mode": "仪表显示模式",
     "Full Cluster (all overlays + right widgets)": "完整仪表盘 (全部显示与右侧卡片)",
     "Center Map Area Only (keeps stock BC widgets)": "仅中央地图区 (保留原车右侧 BC 卡片)",
@@ -143,7 +139,6 @@
     "Cluster readout X offset": "仪表读数水平偏移",
     "Cluster readout Y offset": "仪表读数垂直偏移",
     "Backdrop curve calibration": "背景弧线校准",
-
     "Active Control Point": "当前控制点",
     "Move Left (X -5)": "向左移动 (X -5)",
     "Move Right (X +5)": "向右移动 (X +5)",
@@ -158,7 +153,6 @@
     "Save Calibration to File": "保存校准到文件",
     "Reset to Default Curves": "恢复默认曲线",
     "Saved File": "已保存文件",
-
     "Widget Order": "卡片顺序",
     "Position 1": "位置 1",
     "Position 2": "位置 2",
@@ -167,7 +161,6 @@
     "Move Selected Up": "上移所选项",
     "Move Selected Down": "下移所选项",
     "Reset to Default Order": "恢复默认顺序",
-
     "HUD during navigation": "导航期间 HUD 显示",
     "Always use Cluster+ HUD": "始终使用 Cluster+ HUD",
     "Hide Cluster+ HUD for intersection mini-map": "遇路口放大图时隐藏 Cluster+ HUD",
@@ -195,7 +188,6 @@
     "Friction brake bar": "机械刹车力度条",
     "HUD horizontal offset": "HUD 水平偏移",
     "HUD vertical offset": "HUD 垂直偏移",
-
     "Read UDS Sensors Now": "立即读取 UDS 传感器",
     "Record 30s Brake & HUD Nav Probe": "记录 30 秒刹车与 HUD 导航诊断",
     "Cluster & HUD Renderer": "仪表与 HUD 渲染器",
@@ -210,7 +202,6 @@
     "Engine & Gearbox Temperatures": "发动机与变速箱温度",
     "Gearbox & Friction Brake": "变速箱与机械刹车",
     "Read-Only UDS & Aux Telemetry": "只读 UDS 与辅助车况数据",
-
     "Display Mode": "显示模式",
     "Right Widgets": "右侧卡片",
     "Below Speedometer": "车速下方读数",
@@ -266,7 +257,8 @@
     "Map left horizontal offset": "左侧水平偏移",
     "Map left vertical offset": "左侧垂直偏移",
     "Map right horizontal offset": "右侧水平偏移",
-    "Map right vertical offset": "右侧垂直偏移"
+    "Map right vertical offset": "右侧垂直偏移",
+    "Export Logs": "导出日志"
   },
   "runtime": {
     "langName.en": "英语",
@@ -274,13 +266,11 @@
     "langName.zh-CN": "简体中文",
     "mode.auto": "自动",
     "mode.manual": "手动",
-
     "calCurve.outer": "右侧外缘",
     "calCurve.inner": "左侧内缘",
     "calCurve.top": "顶部与手柄",
     "calCurve.handleBottom": "手柄底部",
     "calCurve.bottom": "底部边缘",
-
     "widget.media.label": "媒体播放",
     "widget.media.short": "媒体",
     "widget.efficiency.label": "能效与行程",
@@ -291,14 +281,12 @@
     "widget.health.short": "车况",
     "widget.charging.short": "充电",
     "widget.off": "关闭",
-
     "cornerName.FL": "左前轮",
     "cornerName.FR": "右前轮",
     "cornerName.RL": "左后轮",
     "cornerName.RR": "右后轮",
     "axle.front": "前轴",
     "axle.rear": "后轴",
-
     "alert.tpms.hudCrit": "胎压严重不足",
     "alert.tpms.hudLow": "胎压偏低",
     "alert.tpms.titleCrit": "胎压严重过低",
@@ -307,25 +295,21 @@
     "alert.tpms.detail": "{0}: {1}{2}",
     "alert.tpms.adviceCrit": "请安全停车并检查轮胎",
     "alert.tpms.adviceLow": "请在安全时及时充气",
-
     "alert.leak.label": "{0} 漏气",
     "alert.leak.hud": "轮胎疑似慢漏气 ({0})",
     "alert.leak.title": "轮胎疑似漏气",
     "alert.leak.detail": "{0} 在 5 分钟内下降 {1}",
     "alert.leak.advice": "请尽快检查轮胎是否扎钉",
-
     "alert.tpmsTemp.hudCrit": "轮胎严重过热",
     "alert.tpmsTemp.hudHigh": "轮胎过热",
     "alert.tpmsTemp.titleCrit": "轮胎温度严重过高",
     "alert.tpmsTemp.titleHigh": "轮胎温度过高",
     "alert.tpmsTemp.detail": "{0}: {1} (上限 {2})",
     "alert.tpmsTemp.advice": "请降低车速让轮胎散热",
-
     "alert.imbalance.hud": "{0}胎压不均",
     "alert.imbalance.title": "同轴胎压不均",
     "alert.imbalance.detail": "{0} 比对侧低 {1}",
     "alert.imbalance.advice": "请检查{0}两侧胎压",
-
     "alert.gbx.label": "波箱 {0}",
     "alert.gbx.hudCrit": "变速箱温度过高",
     "alert.gbx.hudHot": "变速箱温度偏高",
@@ -334,7 +318,6 @@
     "alert.gbx.detail": "变速箱油温 > {0}",
     "alert.gbx.adviceCrit": "请安全靠边停车并散热",
     "alert.gbx.adviceHot": "请降低负荷帮助散热",
-
     "alert.oil.label": "机油 {0}",
     "alert.oil.hudCrit": "机油温度过高",
     "alert.oil.hudHot": "机油温度偏高",
@@ -343,7 +326,6 @@
     "alert.oil.detail": "发动机机油温度 > {0}",
     "alert.oil.adviceCrit": "请立即收油并降低发动机负荷",
     "alert.oil.adviceHot": "请降低发动机负荷帮助散热",
-
     "alert.coolant.label": "水温 {0}",
     "alert.coolant.hudCrit": "冷却液过热",
     "alert.coolant.hudHot": "冷却液温度偏高",
@@ -352,7 +334,6 @@
     "alert.coolant.detail": "发动机冷却液 > {0}",
     "alert.coolant.adviceCrit": "请安全停车并关闭发动机",
     "alert.coolant.adviceHot": "避免高负荷并关注水温",
-
     "alert.hvTemp.label": "高压 {0}",
     "alert.hvTemp.hudCrit": "高压电池过热",
     "alert.hvTemp.hudHot": "高压电池偏热",
@@ -364,20 +345,17 @@
     "alert.hvTemp.detailCold": "高压电池低于 {0}",
     "alert.hvTemp.adviceOver": "纯电功率与动能回收可能受限",
     "alert.hvTemp.adviceCold": "纯电功率与动能回收暂时受限",
-
     "alert.coldRpm.label": "{0} RPM",
     "alert.coldRpm.hud": "机油偏冷 - 请控转速",
     "alert.coldRpm.title": "冷机转速偏高",
     "alert.coldRpm.detail": "机油 {0} (建议 <= {1} RPM)",
     "alert.coldRpm.advice": "机油暖机前请保持平缓驾驶",
-
     "alert.soc12.hudCrit": "12V 电量严重不足",
     "alert.soc12.hudLow": "12V 电量低",
     "alert.soc12.titleCrit": "12V 蓄电池电量严重不足",
     "alert.soc12.titleLow": "12V 蓄电池电量低",
     "alert.soc12.detail": "12V 蓄电池电量 < {0}",
     "alert.soc12.advice": "请行驶或充电以补充 12V 电量",
-
     "alert.v12.hudCrit": "12V 电压过低",
     "alert.v12.hudLow": "12V 电量低",
     "alert.v12.titleCrit": "12V 蓄电池电压过低",
@@ -385,18 +363,15 @@
     "alert.v12.detail": "12V 蓄电池电压 < {0}",
     "alert.v12.adviceCrit": "请检查充电系统或蓄电池",
     "alert.v12.adviceLow": "请行驶或充电以补充 12V 电量",
-
     "alert.v12Chg.hud": "12V 未在充电",
     "alert.v12Chg.title": "12V 蓄电池未在充电",
     "alert.v12Chg.detail": "行驶中电压 < 12.6 V",
     "alert.v12Chg.advice": "请检查 12V DC-DC 或发电机输出",
-
     "alert.chgFault.label": "充电故障",
     "alert.chgFault.hud": "充电已中断",
     "alert.chgFault.title": "充电故障",
     "alert.chgFault.detail": "充电系统报告异常",
     "alert.chgFault.advice": "请检查充电枪线缆与电源插座",
-
     "alert.brake.label": "刹车 {0}%",
     "alert.brake.hudCrit": "刹车过热 - 请降挡制动",
     "alert.brake.hudHigh": "刹车热负荷上升",
@@ -404,7 +379,6 @@
     "alert.brake.titleHigh": "刹车温度偏高",
     "alert.brake.detail": "预估刹车盘热负荷 > {0}",
     "alert.brake.advice": "请切低挡位辅助制动散热",
-
     "foresight.SPEED_BUMB": "减速带",
     "foresight.ROUGH_ROAD": "路面颠簸",
     "foresight.ANDREASKREUZ": "铁路道口",
@@ -412,14 +386,12 @@
     "foresight.MAUTSTELLE": "收费站",
     "foresight.STOPPSCHILD": "停车让行",
     "foresight.VORFAHRT_GEWAEHREN": "减速让行",
-
     "media.src.Radio": "收音机",
     "media.src.FM Radio": "FM 收音机",
     "media.src.AM Radio": "AM 收音机",
     "media.src.Music": "音乐",
     "media.src.Disc": "光盘",
     "media.src.Online": "在线媒体",
-
     "ov.cabin": "车内",
     "ov.soc": "电量",
     "ov.chargingAmps": "充电中 {0}A",
@@ -427,7 +399,6 @@
     "ov.noMedia": "未播放媒体",
     "ov.paused": "已暂停",
     "ov.liveAudio": "实时音频",
-
     "ov.tag.oil": "机油",
     "ov.tag.gbx": "波箱",
     "ov.tag.cl": "水温",
@@ -437,7 +408,6 @@
     "ov.tag.pack": "电压",
     "ov.tag.brk": "刹车",
     "ov.tag.tyr": "胎温",
-
     "ov.eff.evRegen": "动能回收",
     "ov.eff.evDrive": "纯电驱动",
     "ov.eff.coasting": "滑行断油",
@@ -447,14 +417,12 @@
     "ov.eff.lblAvgSpd": "平均车速",
     "ov.eff.lblTrip": "本次行程",
     "ov.eff.lblTime": "行驶时间",
-
     "ov.reset.INDIVIDUAL": "自定义统计",
     "ov.reset.SINCE REFUEL": "自加油后",
     "ov.reset.SINCE CHARGE": "自充电后",
     "ov.reset.SINCE START": "本次行程",
     "ov.reset.SINCE FACTORY": "自出厂",
     "ov.reset.AVERAGE": "平均值",
-
     "ov.effSt.sailing": "滑行模式 - 空挡滑行",
     "ov.effSt.regenPct": "eDRIVE - 动能回收 {0}%",
     "ov.effSt.regenActive": "eDRIVE - 动能回收中",
@@ -470,7 +438,6 @@
     "ov.effSt.hybridDrive": "混合动力行驶",
     "ov.effSt.avgSpeed": "平均车速 {0}",
     "ov.effSt.fuelEff": "燃油经济性",
-
     "ov.perf.sportEv": "性能 - SPORT eDRIVE",
     "ov.perf.sport": "性能 - SPORT",
     "ov.perf.ecoEv": "性能 - ECO eDRIVE",
@@ -505,14 +472,12 @@
     "ov.perf.pedal": "电门",
     "ov.perf.peakKw": "峰值",
     "ov.perf.regenPeak": "回收峰值",
-
     "ov.hlth.check": "请检查",
     "ov.hlth.updatesDriving": "车辆行驶后更新胎压",
     "ov.hlth.low": "偏低",
     "ov.hlth.hot": "过热",
     "ov.hlth.cold": "偏冷",
     "ov.hlth.warm": "偏高",
-
     "ov.trip.header": "行程与动力总成",
     "ov.trip.evRange": "纯电续航",
     "ov.trip.efficiency": "瞬时能耗",
@@ -522,11 +487,9 @@
     "ov.trip.hvBatt": "电池温度",
     "ov.trip.intake": "进气温度",
     "ov.trip.aux12v": "12V 电瓶",
-
     "ov.alert.fallback": "车辆警报",
     "ov.alert.dismissed": "监控中 - 已隐藏 HUD",
     "ov.alert.pressBc": "按 BC 键关闭",
-
     "ov.therm.gearbox": "变速箱",
     "ov.therm.engineOil": "机油温度",
     "ov.therm.engOil": "机油",
@@ -536,7 +499,6 @@
     "ov.therm.hvBattShort": "电池",
     "ov.therm.intake": "进气温度",
     "ov.therm.nominal": "所有温度正常",
-
     "ov.elec.batt12v": "12V 蓄电池",
     "ov.elec.hvPack": "高压电池",
     "ov.elec.alternator": "发电机",
@@ -551,7 +513,6 @@
     "ov.elec.charger": "充电机",
     "ov.elec.v12": "12V 电压",
     "ov.elec.chg12": "12V 电量",
-
     "ov.brk.rotorHeat": "刹车盘热负荷预估",
     "ov.brk.hot": "过热",
     "ov.brk.warm": "偏高",
@@ -563,7 +524,6 @@
     "ov.brk.heavy": "重刹",
     "ov.brk.speed": "车速",
     "ov.brk.force": "制动力",
-
     "ov.chg.precon": "预调节",
     "ov.chg.locked": "充电中 - 已锁枪",
     "ov.chg.active": "充电中",
@@ -573,7 +533,6 @@
     "ov.chg.pluggedIn": "已连接充电枪",
     "ov.chg.estFinish": "预计完成时间",
     "ov.chg.full": "已充满",
-
     "hud.pill.CAMERA": "测速",
     "hud.pill.AVG SPD": "区间测速",
     "hud.pill.ROUGH ROAD": "颠簸路段",
@@ -605,7 +564,6 @@
     "hud.pill.STOP": "停车",
     "hud.pill.YIELD": "让行",
     "hud.pill.ALERT": "预警",
-
     "hud.now": "当前",
     "hud.inZone": "区域内",
     "hud.ahead": "前方",
@@ -642,7 +600,6 @@
     "hud.traffic.leftTxt": "剩余 {0}",
     "hud.traffic.slow": "前方缓行",
     "hud.traffic.congestion": "前方拥堵",
-
     "ui.actionConflictTitle": "需要处理：请恢复 cluster-render.local.conf ({0})",
     "ui.actionConflictDesc": "槽位 0x202 会遮挡功率表，请运行 configure-cluster-slot.sh --revert 恢复 0x203",
     "ui.main.mapOverlay": "  |  仅中央地图区 (保留原车 BC)",
@@ -675,7 +632,6 @@
     "ui.main.coldRpm": "冷机转速",
     "ui.main.allOff": "全部关闭",
     "ui.main.activeAlerts": "已开启：{0}",
-
     "ui.wo.moving": "移动 #{0}：{1}",
     "ui.wo.moveHint": "点击上移 / 下移，或直接点击目标位置放置",
     "ui.wo.tapHint": "点击下方任意卡片以调整 BC 切换顺序",
@@ -684,7 +640,6 @@
     "ui.wo.placeHint": "点击将 {0} 移至第 #{1} 位",
     "ui.wo.enabledHint": "已在 BC 循环中启用 - 点击选中",
     "ui.wo.disabledHint": "已在仪表设置中关闭 - 点击选中",
-
     "ui.cal.customActive": "自定义曲线生效中 (点击调整)",
     "ui.cal.defaultCurve": "默认曲线 (点击实时调整)",
     "ui.cal.pointLabel": "  控制点 {0}/{1}",
@@ -700,7 +655,6 @@
     "ui.cal.curveBtn": "当前边缘：{0} (点击切换)",
     "ui.cal.fileSaved": "校准文件已保存",
     "ui.cal.fileUnsaved": "校准文件 (尚未保存)",
-
     "ui.alertPrev.dismissed": "已通过 BC 关闭：",
     "ui.alertPrev.showing": "正在预览：",
     "ui.alertPrev.left": "{0} (剩余 {1} 秒)",
@@ -711,11 +665,9 @@
     "ui.alertPrev.dismissHint": " - 按 BC 键关闭",
     "ui.alertPrev.none": "当前无预警预览",
     "ui.alertPrev.noneHint": "点击下方任意预警，自动在右侧卡片与 HUD 预览 30 秒",
-
     "ui.probe.reading": "正在读取 UDS...",
     "ui.probe.recording": "正在记录诊断 ({0} 秒)...",
     "ui.probe.saved": "已保存 {0}",
-
     "ui.diag.langTitle": "显示语言 ({0})",
     "ui.diag.langWaiting": "当前：{0} ({1}) | iDrive：等待 HMIContext (回退 en)",
     "ui.diag.langDetected": "当前：{0} ({1}) | iDrive：{2} ({3})",
@@ -755,7 +707,6 @@
     "ui.diag.chassisDetail": "挡位：{0} | 刹车：{1}",
     "ui.diag.udsTitle": "只读 UDS 与辅助车况数据 (单位：{0})",
     "ui.diag.nominal": "正常",
-
     "cid.wsub.media": "专辑封面与播放进度",
     "cid.wsub.efficiency": "瞬时能耗与行程均耗",
     "cid.wsub.performance": "功率、涡轮压力与变速箱",
@@ -893,6 +844,43 @@
     "cid.hdr.hvThermalLimits": "电池温度预警范围",
     "cid.al.hvHighLimit": "高压电池高温提醒",
     "cid.al.hvColdLimit": "高压电池低温提醒",
-    "cid.al.hvLimitNote": "高压电池超出正常工作温度范围时将自动触发预警。"
+    "cid.al.hvLimitNote": "高压电池超出正常工作温度范围时将自动触发预警。",
+    "cid.diag.probeShort": "录制30秒诊断",
+    "cid.log.eyebrow": "诊断日志",
+    "cid.log.filesReady": "{0} 个日志文件就绪 ({1})",
+    "cid.log.noFiles": "暂无日志文件",
+    "cid.log.lsUnavailableTitle": "未安装 LocalSend",
+    "cid.log.lsUnavailableDesc": "请在 MGU Store 安装 LocalSend 以通过车机 Wi-Fi 无线发送日志，或通过 SSH 从以下路径获取文件：",
+    "cid.log.sshLabel": "日志文件路径 (SSH)",
+    "cid.log.checkAgain": "重新检测",
+    "cid.log.checking": "正在检测 LocalSend...",
+    "cid.log.checkingSub": "正在检查车机无线传输服务。",
+    "cid.log.device": "设备",
+    "cid.log.waitingAccept": "等待 {0} 接收...",
+    "cid.log.sendingPct": "正在发送到 {0}... {1}%",
+    "cid.log.transferHint": "请在手机或电脑上点击接收以保存日志文件。",
+    "cid.log.sentOk": "已发送 {0} 个文件到 {1}",
+    "cid.log.sentSub": "可在下方继续发送到其他设备，或关闭此面板。",
+    "cid.log.errSub": "点击刷新设备重试，或通过下方 SSH 路径获取日志。",
+    "cid.log.searching": "正在搜索附近的 LocalSend 设备...",
+    "cid.log.wifiHint": "请将手机或电脑连接到车机 Wi-Fi 并打开 LocalSend。",
+    "cid.log.pickDevice": "选择要接收日志的设备",
+    "cid.log.carAlias": "车机 LocalSend 名称: {0}",
+    "cid.log.cancelTransfer": "取消传输",
+    "cid.log.refreshDevices": "刷新设备",
+    "cid.log.noPeersYet": "暂未发现 LocalSend 设备。",
+    "cid.log.sendBtn": "发送",
+    "cid.log.errNoLogs": "尚未记录任何日志文件。",
+    "cid.log.errNetwork": "车机 Wi-Fi 未启用，请连接设备后重试。",
+    "cid.log.errDeclined": "接收设备已拒绝传输。",
+    "cid.log.errPeerBusy": "接收设备正忙于其他传输。",
+    "cid.log.errPin": "请先在接收设备的 LocalSend 中关闭 PIN 码验证后重试。",
+    "cid.log.errUnreachable": "无法连接到该设备，请刷新设备后重试。",
+    "cid.log.errBusy": "当前已有其他 LocalSend 传输正在进行。",
+    "cid.log.errTimeout": "传输超时，请保持设备上的 LocalSend 打开并重试。",
+    "cid.log.errVerify": "传输校验失败，请刷新设备后重试。",
+    "cid.log.errDisk": "接收设备存储空间不足。",
+    "cid.log.errUnavailable": "LocalSend 服务不可用，请检查服务或使用 SSH 获取。",
+    "cid.log.errGeneric": "发送日志失败，请确保设备已打开 LocalSend 后重试。"
   }
 }

@@ -11275,6 +11275,160 @@ function inBox(x, y, box) {
             'Clicking Preview Alerts sub-tab via iDrive must keep focus on Preview Alerts');
     });
 
+    /* 97. Optional LocalSend log export (multi-file send + progress + close cleanup) and SSH path fallback */
+    await test('Optional LocalSend log export sends logs wirelessly when available and shows SSH path fallback otherwise', async () => {
+        const EventEmitter = require('events');
+        const { LogExporter, collectLogFiles, friendlyLocalSendError } = require(path.join(APP_DIR, 'log_exporter'));
+        const { CidUi } = require(path.join(APP_DIR, 'cid_ui'));
+        const appSpec = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'app.json'), 'utf8'));
+
+        // LocalSend must NEVER be a hard requirement in app.json
+        assert(!appSpec.requires || !appSpec.requires['mgu-localsend'],
+            'mgu-localsend must remain an optional runtime integration, not in app.json requires');
+
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-log-export-'));
+        try {
+            fs.writeFileSync(path.join(tmpDir, 'cluster_metrics.log'), '2026-12-20 INFO starting cluster_metrics\n');
+            fs.writeFileSync(path.join(tmpDir, 'hud-alerts.jsonl'), '{"event":"Rough road"}\n');
+
+            const scanned = collectLogFiles(tmpDir);
+            assert.strictEqual(scanned.files.length, 2, 'Must collect existing log files from dataDir');
+            assert.strictEqual(scanned.primaryPath, path.join(tmpDir, 'cluster_metrics.log'));
+
+            // 1. Unavailable path: missing socket -> phase='unavailable', SSH primaryPath preserved
+            const missingSock = path.join(tmpDir, 'nonexistent-localsend.sock');
+            const expOff = new LogExporter({ dataDir: tmpDir, socketPath: missingSock });
+            const stOff = await expOff.open();
+            assert.strictEqual(stOff.phase, 'unavailable');
+            assert.strictEqual(stOff.available, false);
+            assert.strictEqual(stOff.primaryPath, path.join(tmpDir, 'cluster_metrics.log'));
+            assert.strictEqual(stOff.files.length, 2);
+
+            // Render Export Logs drawer in EN, ES & ZH-CN while unavailable (stays at Depth 2!)
+            const vals = {};
+            appSpec.settings.forEach((x) => { vals[x.key] = x.default; });
+            const settings = { values: vals, get: (k) => vals[k], set: (k, v) => { vals[k] = v; }, item: (k) => appSpec.settings.find((x) => x.key === k) };
+            let curLang = 'en';
+            let closeCalls = 0;
+            const cid = new CidUi({
+                settings, spec: appSpec, getLang: () => curLang,
+                getModel: () => ({ telemetry: { driveMode: 'comfort' }, units: unitsMod.US_PRESET, profile: { vehicleType: 'phev', hasHud: true, alerts: [] } }),
+                actions: {
+                    getLogExportState: () => expOff.getState(),
+                    openLogExport: () => {},
+                    closeLogExport: () => { closeCalls++; expOff.close(); },
+                    refreshLogExport: () => {},
+                },
+            });
+            cid.openView('diag');
+            cid.openLogExport();
+            assert.strictEqual(cid.navDepth(), 2, 'Export Logs drawer must stay at Depth 2 with zero RHMI push');
+            ['en', 'es', 'zh-CN'].forEach((l) => {
+                curLang = l;
+                cid.renderToCanvas();
+            });
+            cid.closeOverlay();
+            assert.strictEqual(cid.logExportOpen, false);
+            assert.strictEqual(closeCalls, 1, 'Closing Export Logs drawer must close LogExporter');
+
+            // 2. Available path: mock NDJSON LocalSend daemon over in-memory socket
+            const seenOps = [];
+            let activeSock = null;
+            let destroyedCount = 0;
+            const connectFn = () => {
+                const s = new EventEmitter();
+                s._alreadyConnected = true;
+                s.setEncoding = () => {};
+                s.destroy = () => {
+                    if (!s._destroyed) {
+                        s._destroyed = true;
+                        destroyedCount++;
+                        s.emit('close');
+                    }
+                };
+                s.write = (chunk) => {
+                    const req = JSON.parse(String(chunk).trim());
+                    seenOps.push(req);
+                    const reply = (obj) => {
+                        setImmediate(() => {
+                            if (!s._destroyed) s.emit('data', JSON.stringify(obj) + '\n');
+                        });
+                    };
+                    if (req.op === 'ping') {
+                        reply({ type: 'reply', rid: req.rid, ok: true, version: '0.2.3', apiVersion: 1, capabilities: ['send_multi', 'seq_state'] });
+                    } else if (req.op === 'state') {
+                        reply({ type: 'reply', rid: req.rid, ok: true, seq: 1, state: { seq: 1, alias: 'Fast Pine', peers: [] } });
+                    } else if (req.op === 'start_discovery') {
+                        activeSock = s;
+                        reply({
+                            type: 'reply', rid: req.rid, ok: true, seq: 2,
+                            state: {
+                                seq: 2, alias: 'Fast Pine', localIp: '172.16.222.97',
+                                peers: [{ id: 'peer-iphone', alias: 'iPhone 16 Pro', deviceModel: 'iPhone', ip: '172.16.222.10' }],
+                            },
+                        });
+                    } else if (req.op === 'send_multiple_files') {
+                        reply({
+                            type: 'reply', rid: req.rid, ok: true, transferId: 'tr_1', seq: 3,
+                            state: {
+                                seq: 3,
+                                activeTransfer: { transferId: 'tr_1', direction: 'out', state: 'sending', peerAlias: 'iPhone 16 Pro', percent: 60, filesDone: 1, filesTotal: 2 },
+                            },
+                        });
+                        setTimeout(() => {
+                            if (!s._destroyed) {
+                                s.emit('data', JSON.stringify({
+                                    type: 'transfer_done', ok: true,
+                                    transfer: { transferId: 'tr_1', direction: 'out', state: 'done', peerAlias: 'iPhone 16 Pro', filesDone: 2, filesTotal: 2, percent: 100 },
+                                }) + '\n');
+                            }
+                        }, 20);
+                    }
+                };
+                return s;
+            };
+
+            const expOn = new LogExporter({ dataDir: tmpDir, connectFn });
+            const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+            await expOn.open();
+            await wait(30);
+            const stDisc = expOn.getState();
+            assert.strictEqual(stDisc.available, true);
+            assert.strictEqual(stDisc.phase, 'discovering');
+            assert.strictEqual(stDisc.alias, 'Fast Pine');
+            assert.strictEqual(stDisc.peers.length, 1);
+            assert.strictEqual(stDisc.peers[0].alias, 'iPhone 16 Pro');
+
+            // Render drawer while discovering peers
+            cid.actions.getLogExportState = () => expOn.getState();
+            cid.openLogExport();
+            cid.renderToCanvas();
+
+            // Send logs to discovered peer -> uses send_multiple_files for both files and finishes cleanly
+            await expOn.sendToPeer('peer-iphone');
+            const sendReq = seenOps.find((r) => r.op === 'send_multiple_files');
+            assert(sendReq && sendReq.peerId === 'peer-iphone' && sendReq.files.length === 2,
+                'Must invoke send_multiple_files with both log files');
+            await wait(45);
+            const stDone = expOn.getState();
+            assert.strictEqual(stDone.phase, 'sent');
+            assert.strictEqual(stDone.lastSentPeer, 'iPhone 16 Pro');
+            assert.strictEqual(stDone.lastSentCount, 2);
+
+            // Friendly error copy translates codes cleanly without leaking raw codes
+            const errTxt = friendlyLocalSendError('peer_declined', 'en');
+            assert(errTxt.indexOf('declined') >= 0 && errTxt.indexOf('peer_declined') < 0);
+
+            // Closing exporter tears down the LocalSend socket so daemon can idle-exit
+            const beforeCloseDestroy = destroyedCount;
+            expOn.close();
+            assert(activeSock && destroyedCount > beforeCloseDestroy, 'Closing LogExporter must destroy active LocalSend socket');
+            assert.strictEqual(expOn.getState().phase, 'idle');
+        } finally {
+            try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (e) { /* ignore */ }
+        }
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {

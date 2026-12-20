@@ -38,6 +38,7 @@ const {
     optionLabelForVehicle,
 } = require('./lib/vehicle_settings');
 const { CidUi } = require('./cid_ui');
+const { LogExporter, collectLogFiles, formatBytes } = require('./log_exporter');
 
 const CAL_CURVES = ['outer', 'inner', 'top', 'handleBottom', 'bottom'];
 const CAL_CURVE_LABELS = {
@@ -1684,6 +1685,13 @@ mgu.run({
                 lastProbeActive = false;
                 ui.text('BTN_PROBE_BRAKE', tr(lang, 'ui.probe.saved', 'Saved {0}', asciiOnly(t.probeSavedPath || '/tmp/cluster-metrics-probe.log')));
             }
+            if (ui.comp('BTN_EXPORT_LOGS')) {
+                const scanned = collectLogFiles(ctx.dataDir);
+                const sub = scanned.files.length > 0
+                    ? ('SSH: ' + scanned.primaryPath + ' (' + formatBytes(scanned.totalBytes) + ')')
+                    : ('SSH: ' + scanned.primaryPath);
+                setTwoRow('BTN_EXPORT_LOGS', trRhmi(lang, 'Export Logs'), sub);
+            }
         }
 
         function syncDiagDemand() {
@@ -1760,7 +1768,16 @@ mgu.run({
             tick(Date.now(), true);
         }
 
-        const cidUi = process.env.CLUSTER_METRICS_NO_CID_UI === '1' ? null : new CidUi({
+        let cidUi = null;
+        const logExporter = new LogExporter({
+            dataDir: ctx.dataDir,
+            log,
+            onChange: () => {
+                if (cidUi) cidUi.onLogExportState();
+            },
+        });
+
+        cidUi = process.env.CLUSTER_METRICS_NO_CID_UI === '1' ? null : new CidUi({
             settings,
             spec: ctx.spec,
             log,
@@ -1788,6 +1805,12 @@ mgu.run({
                 readUdsNow: triggerReadUdsNow,
                 isReadingUds: () => readingUdsNow,
                 startProbe: triggerProbeNow,
+                getLogExportState: () => logExporter.getState(),
+                openLogExport: () => { logExporter.open(); },
+                closeLogExport: () => { logExporter.close(); },
+                refreshLogExport: () => { logExporter.refresh(); },
+                sendLogsToPeer: (peerId) => { logExporter.sendToPeer(peerId); },
+                cancelLogExport: () => { logExporter.cancel(); },
                 triggerAlertPreview: (key) => {
                     runtime.setAlertPreview(key, Date.now());
                     tick(Date.now(), true);
@@ -2204,6 +2227,14 @@ mgu.run({
 
         ui.onClick('BTN_PROBE_BRAKE', triggerProbeNow);
 
+        ui.onClick('BTN_EXPORT_LOGS', () => {
+            const scanned = collectLogFiles(ctx.dataDir);
+            const sub = scanned.files.length > 0
+                ? ('SSH: ' + scanned.primaryPath + ' (' + formatBytes(scanned.totalBytes) + ')')
+                : ('SSH: ' + scanned.primaryPath);
+            setTwoRow('BTN_EXPORT_LOGS', trRhmi(activeLang(), 'Export Logs'), sub);
+        });
+
         if (typeof ui.onFocus === 'function') {
             ui.onFocus((name, focused) => {
                 const h = hostInfoOf(name);
@@ -2359,6 +2390,7 @@ mgu.run({
         const stopAll = () => {
             if (cidDepthOpenTimer) { clearTimeout(cidDepthOpenTimer); cidDepthOpenTimer = null; }
             if (cidHideSettleTimer) { clearTimeout(cidHideSettleTimer); cidHideSettleTimer = null; }
+            logExporter.close();
             if (cidUi) cidUi.stop();
             runtime.cleanup();
         };

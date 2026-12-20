@@ -11,7 +11,6 @@
     "Live Telemetry & Diagnostics": "Telemetría en vivo y diagnóstico",
     "GitHub Repository": "Repositorio GitHub",
     "github.com/chyiz/mgu-apps": "github.com/chyiz/mgu-apps",
-
     "Enable Cluster+": "Activar Cluster+",
     "Display target": "Pantalla de destino",
     "Cluster + HUD": "Cuadro + HUD",
@@ -25,7 +24,6 @@
     "Spanish": "Español",
     "Chinese (Simplified)": "简体中文",
     "Display Language": "Idioma de pantalla",
-
     "Units system": "Sistema de unidades",
     "Auto (follow car)": "Auto (seguir vehículo)",
     "US (mph, MPG, mi/kWh, degF, psi)": "EE. UU. (mph, MPG, mi/kWh, °F, psi)",
@@ -65,7 +63,6 @@
     "Demo Gas / Diesel (B48 / B58)": "Demo gasolina / diésel (B48 / B58)",
     "Demo Pure Electric (iX3)": "Demo eléctrico puro (iX3)",
     "Off": "Desactivado",
-
     "Tire pressure, temp & slow-leak alerts": "Alertas de presión, temp. y fuga de neumáticos",
     "Powertrain thermal alerts (GBX/Oil/Cool/HV)": "Alertas térmicas (Cambio/Aceite/Refrig./HV)",
     "12V battery & charging fault alerts": "Alertas de batería 12V y fallos de carga",
@@ -91,7 +88,6 @@
     "Preview: Speed Camera (HUD)": "Prueba: Radar de velocidad (HUD)",
     "Preview: Sharp Curve Ahead (HUD)": "Prueba: Curva peligrosa (HUD)",
     "Clear Active Preview": "Cerrar vista previa activa",
-
     "Cluster display mode": "Modo de visualización del cuadro",
     "Full Cluster (all overlays + right widgets)": "Cuadro completo (vistas + widgets)",
     "Center Map Area Only (keeps stock BC widgets)": "Solo zona central (mantiene BC original)",
@@ -143,7 +139,6 @@
     "Cluster readout X offset": "Desplazamiento X en cuadro",
     "Cluster readout Y offset": "Desplazamiento Y en cuadro",
     "Backdrop curve calibration": "Calibración de curvas de fondo",
-
     "Active Control Point": "Punto de control activo",
     "Move Left (X -5)": "Mover izq. (X -5)",
     "Move Right (X +5)": "Mover der. (X +5)",
@@ -158,7 +153,6 @@
     "Save Calibration to File": "Guardar calibración en archivo",
     "Reset to Default Curves": "Restablecer curvas predeterminadas",
     "Saved File": "Archivo guardado",
-
     "Widget Order": "Orden de widgets",
     "Position 1": "Posición 1",
     "Position 2": "Posición 2",
@@ -167,7 +161,6 @@
     "Move Selected Up": "Subir seleccionado",
     "Move Selected Down": "Bajar seleccionado",
     "Reset to Default Order": "Restablecer orden predeterminado",
-
     "HUD during navigation": "HUD durante navegación",
     "Always use Cluster+ HUD": "Usar siempre Cluster+ HUD",
     "Hide Cluster+ HUD for intersection mini-map": "Ocultar Cluster+ HUD en mini-mapa de cruce",
@@ -195,7 +188,6 @@
     "Friction brake bar": "Barra de freno hidráulico",
     "HUD horizontal offset": "Desplazamiento horizontal HUD",
     "HUD vertical offset": "Desplazamiento vertical HUD",
-
     "Read UDS Sensors Now": "Leer sensores UDS ahora",
     "Record 30s Brake & HUD Nav Probe": "Grabar sonda freno/HUD (30 s)",
     "Cluster & HUD Renderer": "Renderizador Cuadro y HUD",
@@ -210,7 +202,6 @@
     "Engine & Gearbox Temperatures": "Temperaturas de motor y cambio",
     "Gearbox & Friction Brake": "Cambio y freno hidráulico",
     "Read-Only UDS & Aux Telemetry": "Telemetría UDS solo lectura y auxiliar",
-
     "Display Mode": "Modo de visualización",
     "Right Widgets": "Widgets derechos",
     "Below Speedometer": "Bajo el velocímetro",
@@ -266,7 +257,8 @@
     "Map left horizontal offset": "Desplazamiento horizontal izquierdo",
     "Map left vertical offset": "Desplazamiento vertical izquierdo",
     "Map right horizontal offset": "Desplazamiento horizontal derecho",
-    "Map right vertical offset": "Desplazamiento vertical derecho"
+    "Map right vertical offset": "Desplazamiento vertical derecho",
+    "Export Logs": "Exportar registros"
   },
   "runtime": {
     "langName.en": "English",
@@ -274,13 +266,11 @@
     "langName.zh-CN": "简体中文",
     "mode.auto": "Auto",
     "mode.manual": "Manual",
-
     "calCurve.outer": "Exterior derecho",
     "calCurve.inner": "Interior izquierdo",
     "calCurve.top": "Superior y asa",
     "calCurve.handleBottom": "Base del asa",
     "calCurve.bottom": "Borde inferior",
-
     "widget.media.label": "Reproducción multimedia",
     "widget.media.short": "Media",
     "widget.efficiency.label": "Eficiencia y viaje",
@@ -291,14 +281,12 @@
     "widget.health.short": "Salud",
     "widget.charging.short": "Carga",
     "widget.off": "Desact.",
-
     "cornerName.FL": "Del. izq.",
     "cornerName.FR": "Del. der.",
     "cornerName.RL": "Tras. izq.",
     "cornerName.RR": "Tras. der.",
     "axle.front": "Delantero",
     "axle.rear": "Trasero",
-
     "alert.tpms.hudCrit": "Presión neumático crítica",
     "alert.tpms.hudLow": "Presión neumático baja",
     "alert.tpms.titleCrit": "NEUMÁTICO DESINFLADO",
@@ -307,25 +295,21 @@
     "alert.tpms.detail": "{0}: {1}{2}",
     "alert.tpms.adviceCrit": "Detente con seguridad y revisa el neumático",
     "alert.tpms.adviceLow": "Infla el neumático cuando puedas",
-
     "alert.leak.label": "{0} FUGA",
     "alert.leak.hud": "Posible fuga lenta ({0})",
     "alert.leak.title": "POSIBLE FUGA DE AIRE",
     "alert.leak.detail": "{0} perdió {1} en <5 min",
     "alert.leak.advice": "Revisa si hay un pinchazo pronto",
-
     "alert.tpmsTemp.hudCrit": "Temp. neumático crítica",
     "alert.tpmsTemp.hudHigh": "Temp. neumático alta",
     "alert.tpmsTemp.titleCrit": "TEMP. NEUMÁTICO CRÍTICA",
     "alert.tpmsTemp.titleHigh": "TEMP. NEUMÁTICO ALTA",
     "alert.tpmsTemp.detail": "{0}: {1} (Lím. {2})",
     "alert.tpmsTemp.advice": "Reduce velocidad para enfriar el neumático",
-
     "alert.imbalance.hud": "Desequilibrio eje {0}",
     "alert.imbalance.title": "DESEQUILIBRIO EN EJE",
     "alert.imbalance.detail": "{0} está {1} bajo el lado opuesto",
     "alert.imbalance.advice": "Revisa la presión de ambos neumáticos",
-
     "alert.gbx.label": "CAM {0}",
     "alert.gbx.hudCrit": "Cambio sobrecalentado",
     "alert.gbx.hudHot": "Cambio caliente",
@@ -334,7 +318,6 @@
     "alert.gbx.detail": "Aceite de transmisión > {0}",
     "alert.gbx.adviceCrit": "Detente con seguridad y deja enfriar",
     "alert.gbx.adviceHot": "Reduce la carga para enfriar el cambio",
-
     "alert.oil.label": "ACE {0}",
     "alert.oil.hudCrit": "Aceite motor crítico",
     "alert.oil.hudHot": "Aceite motor caliente",
@@ -343,7 +326,6 @@
     "alert.oil.detail": "Temp. aceite motor > {0}",
     "alert.oil.adviceCrit": "Afloja de inmediato y enfría el motor",
     "alert.oil.adviceHot": "Reduce la carga del motor para enfriar",
-
     "alert.coolant.label": "REF {0}",
     "alert.coolant.hudCrit": "Refrigerante crítico",
     "alert.coolant.hudHot": "Refrigerante alto",
@@ -352,7 +334,6 @@
     "alert.coolant.detail": "Refrigerante motor > {0}",
     "alert.coolant.adviceCrit": "Detente con seguridad y apaga el motor",
     "alert.coolant.adviceHot": "Evita exigencia y vigila la temperatura",
-
     "alert.hvTemp.label": "HV {0}",
     "alert.hvTemp.hudCrit": "Batería HV crítica",
     "alert.hvTemp.hudHot": "Batería HV caliente",
@@ -364,20 +345,17 @@
     "alert.hvTemp.detailCold": "Batería HV bajo {0}",
     "alert.hvTemp.adviceOver": "Potencia EV y regen. pueden reducirse",
     "alert.hvTemp.adviceCold": "Potencia EV y regen. limitadas en frío",
-
     "alert.coldRpm.label": "{0} RPM",
     "alert.coldRpm.hud": "Aceite frío - Baja RPM",
     "alert.coldRpm.title": "RPM ALTAS EN FRÍO",
     "alert.coldRpm.detail": "Aceite {0} (Límite {1} RPM)",
     "alert.coldRpm.advice": "Mantén RPM suaves hasta calentar aceite",
-
     "alert.soc12.hudCrit": "Batería 12V crítica",
     "alert.soc12.hudLow": "Batería 12V baja",
     "alert.soc12.titleCrit": "BATERÍA 12V CRÍTICA",
     "alert.soc12.titleLow": "BATERÍA 12V BAJA",
     "alert.soc12.detail": "Carga batería auxiliar 12V < {0}",
     "alert.soc12.advice": "Conduce o carga para reponer 12V",
-
     "alert.v12.hudCrit": "Voltaje 12V crítico",
     "alert.v12.hudLow": "Batería 12V baja",
     "alert.v12.titleCrit": "VOLTAJE 12V CRÍTICO",
@@ -385,18 +363,15 @@
     "alert.v12.detail": "Voltaje auxiliar 12V < {0}",
     "alert.v12.adviceCrit": "Revisa el sistema de carga y batería",
     "alert.v12.adviceLow": "Conduce o carga para reponer 12V",
-
     "alert.v12Chg.hud": "12V sin carga",
     "alert.v12Chg.title": "12V NO ESTÁ CARGANDO",
     "alert.v12Chg.detail": "Voltaje < 12.6 V en marcha",
     "alert.v12Chg.advice": "Revisa salida DC-DC / alternador 12V",
-
     "alert.chgFault.label": "FALLO CARGA",
     "alert.chgFault.hud": "Carga interrumpida",
     "alert.chgFault.title": "FALLO DE CARGA",
     "alert.chgFault.detail": "El cargador reportó un error",
     "alert.chgFault.advice": "Revisa cable de carga y toma",
-
     "alert.brake.label": "FRN {0}%",
     "alert.brake.hudCrit": "Frenos calientes - Reduce marcha",
     "alert.brake.hudHigh": "Frenos calentándose",
@@ -404,7 +379,6 @@
     "alert.brake.titleHigh": "CALOR DE FRENOS ALTO",
     "alert.brake.detail": "Calor estimado en discos > {0}",
     "alert.brake.advice": "Usa marcha más corta para enfriar",
-
     "foresight.SPEED_BUMB": "RESALTO",
     "foresight.ROUGH_ROAD": "CALZADA IRREGULAR",
     "foresight.ANDREASKREUZ": "PASO A NIVEL",
@@ -412,14 +386,12 @@
     "foresight.MAUTSTELLE": "PEAJE",
     "foresight.STOPPSCHILD": "ALTO ADELANTE",
     "foresight.VORFAHRT_GEWAEHREN": "CEDA EL PASO",
-
     "media.src.Radio": "Radio",
     "media.src.FM Radio": "Radio FM",
     "media.src.AM Radio": "Radio AM",
     "media.src.Music": "Música",
     "media.src.Disc": "Disco",
     "media.src.Online": "En línea",
-
     "ov.cabin": "CABINA",
     "ov.soc": "SOC",
     "ov.chargingAmps": "CARGANDO {0}A",
@@ -451,7 +423,6 @@
     "ov.reset.SINCE START": "DESDE INICIO",
     "ov.reset.SINCE FACTORY": "DESDE FÁBRICA",
     "ov.reset.AVERAGE": "PROMEDIO",
-
     "ov.effSt.sailing": "VELA  -  INERCIA LIBRE",
     "ov.effSt.regenPct": "eDRIVE  -  {0}% RECUP. REGEN.",
     "ov.effSt.regenActive": "eDRIVE  -  REGEN. ACTIVA",
@@ -467,7 +438,6 @@
     "ov.effSt.hybridDrive": "PROPULSIÓN HÍBRIDA",
     "ov.effSt.avgSpeed": "VEL. MEDIA  {0}",
     "ov.effSt.fuelEff": "EFICIENCIA COMBUSTIBLE",
-
     "ov.perf.sportEv": "RENDIMIENTO  -  SPORT eDRIVE",
     "ov.perf.sport": "RENDIMIENTO  -  SPORT",
     "ov.perf.ecoEv": "RENDIMIENTO  -  ECO eDRIVE",
@@ -502,14 +472,12 @@
     "ov.perf.pedal": "PEDAL",
     "ov.perf.peakKw": "PICO",
     "ov.perf.regenPeak": "PICO REGEN.",
-
     "ov.hlth.check": "REVISAR",
     "ov.hlth.updatesDriving": "Se actualiza al conducir",
     "ov.hlth.low": "BAJA",
     "ov.hlth.hot": "ALTA",
     "ov.hlth.cold": "FRÍA",
     "ov.hlth.warm": "TIBIA",
-
     "ov.trip.header": "VIAJE Y PROPULSIÓN",
     "ov.trip.evRange": "AUTON. EV",
     "ov.trip.efficiency": "EFICIENCIA",
@@ -519,11 +487,9 @@
     "ov.trip.hvBatt": "BATERÍA HV",
     "ov.trip.intake": "ADMISIÓN",
     "ov.trip.aux12v": "AUX. 12V",
-
     "ov.alert.fallback": "ALERTA DEL VEHÍCULO",
     "ov.alert.dismissed": "Vigilando - HUD oculto",
     "ov.alert.pressBc": "Pulsa BC para ocultar",
-
     "ov.therm.gearbox": "CAMBIO",
     "ov.therm.engineOil": "ACEITE MOTOR",
     "ov.therm.engOil": "ACEITE",
@@ -533,7 +499,6 @@
     "ov.therm.hvBattShort": "BAT. HV",
     "ov.therm.intake": "ADMISIÓN",
     "ov.therm.nominal": "Temperaturas dentro de rango",
-
     "ov.elec.batt12v": "BATERÍA 12V",
     "ov.elec.hvPack": "BATERÍA HV",
     "ov.elec.alternator": "ALTERNADOR",
@@ -548,7 +513,6 @@
     "ov.elec.charger": "CARGADOR",
     "ov.elec.v12": "VOLTAJE 12V",
     "ov.elec.chg12": "CARGA 12V",
-
     "ov.brk.rotorHeat": "TEMP. DISCOS EST.",
     "ov.brk.hot": "ALTA",
     "ov.brk.warm": "MEDIA",
@@ -560,7 +524,6 @@
     "ov.brk.heavy": "Fuerte",
     "ov.brk.speed": "VELOCIDAD",
     "ov.brk.force": "FUERZA FRENO",
-
     "ov.chg.precon": "PREACOND.",
     "ov.chg.locked": "CARGANDO  -  BLOQ.",
     "ov.chg.active": "CARGANDO",
@@ -570,7 +533,6 @@
     "ov.chg.pluggedIn": "Enchufado",
     "ov.chg.estFinish": "FIN ESTIMADO",
     "ov.chg.full": "COMPLETO",
-
     "hud.pill.CAMERA": "CÁMARA",
     "hud.pill.AVG SPD": "VEL. MED.",
     "hud.pill.ROUGH ROAD": "MAL FIRME",
@@ -638,7 +600,6 @@
     "hud.traffic.leftTxt": "{0} rest.",
     "hud.traffic.slow": "Tráfico lento",
     "hud.traffic.congestion": "Retención",
-
     "ui.actionConflictTitle": "Acción requerida: revertir cluster-render.local.conf ({0})",
     "ui.actionConflictDesc": "La ranura 0x202 oculta el medidor de potencia; ejecuta configure-cluster-slot.sh --revert para 0x203",
     "ui.main.mapOverlay": "  |  Solo mapa (BC OK)",
@@ -704,11 +665,9 @@
     "ui.alertPrev.dismissHint": " - pulsa BC para ocultar",
     "ui.alertPrev.none": "Sin vista previa de alerta",
     "ui.alertPrev.noneHint": "Toca cualquier alerta para mostrarla en Widget y HUD 30s",
-
     "ui.probe.reading": "Leyendo UDS...",
     "ui.probe.recording": "Grabando sonda ({0}s)...",
     "ui.probe.saved": "Guardado {0}",
-
     "ui.diag.langTitle": "Idioma de pantalla ({0})",
     "ui.diag.langWaiting": "Activo: {0} ({1}) | iDrive: Esperando HMIContext (por defecto en)",
     "ui.diag.langDetected": "Activo: {0} ({1}) | iDrive: {2} ({3})",
@@ -748,7 +707,6 @@
     "ui.diag.chassisDetail": "Marcha: {0} | Freno: {1}",
     "ui.diag.udsTitle": "Telemetría UDS solo lectura y auxiliar (Unidades: {0})",
     "ui.diag.nominal": "Normal",
-
     "cid.wsub.media": "Carátula y progreso de pista",
     "cid.wsub.efficiency": "Eficiencia en vivo y promedios de viaje",
     "cid.wsub.performance": "Potencia, turbo y caja de cambios",
@@ -886,6 +844,43 @@
     "cid.hdr.hvThermalLimits": "Límites térmicos de batería",
     "cid.al.hvHighLimit": "Aviso de batería HV alta",
     "cid.al.hvColdLimit": "Aviso de batería HV fría",
-    "cid.al.hvLimitNote": "Las alertas térmicas de la batería de alto voltaje se activan automáticamente fuera de su rango normal."
+    "cid.al.hvLimitNote": "Las alertas térmicas de la batería de alto voltaje se activan automáticamente fuera de su rango normal.",
+    "cid.diag.probeShort": "Grabar sonda 30s",
+    "cid.log.eyebrow": "REGISTROS DE DIAGNÓSTICO",
+    "cid.log.filesReady": "{0} archivos de registro listos ({1})",
+    "cid.log.noFiles": "Aún no hay archivos de registro",
+    "cid.log.lsUnavailableTitle": "LocalSend no está instalado",
+    "cid.log.lsUnavailableDesc": "Instala LocalSend desde MGU Store para enviar registros por Wi-Fi a tu teléfono o computadora, o cópialos por SSH desde:",
+    "cid.log.sshLabel": "RUTA DEL ARCHIVO DE REGISTRO (SSH)",
+    "cid.log.checkAgain": "Comprobar de nuevo",
+    "cid.log.checking": "Comprobando LocalSend...",
+    "cid.log.checkingSub": "Buscando el servicio de transferencia inalámbrica en el vehículo.",
+    "cid.log.device": "Dispositivo",
+    "cid.log.waitingAccept": "Esperando que {0} acepte...",
+    "cid.log.sendingPct": "Enviando a {0}... {1}%",
+    "cid.log.transferHint": "Acepta la transferencia en tu teléfono o computadora para guardar los registros.",
+    "cid.log.sentOk": "Se enviaron {0} archivo(s) a {1}",
+    "cid.log.sentSub": "Puedes enviar a otro dispositivo abajo o cerrar este panel.",
+    "cid.log.errSub": "Pulsa Actualizar dispositivos para reintentar o copia los registros por SSH abajo.",
+    "cid.log.searching": "Buscando dispositivos LocalSend cercanos...",
+    "cid.log.wifiHint": "Conecta tu teléfono o computadora al Wi-Fi del vehículo y abre LocalSend.",
+    "cid.log.pickDevice": "Selecciona un dispositivo para enviar registros",
+    "cid.log.carAlias": "Nombre del vehículo en LocalSend: {0}",
+    "cid.log.cancelTransfer": "Cancelar envío",
+    "cid.log.refreshDevices": "Actualizar dispositivos",
+    "cid.log.noPeersYet": "Aún no se han encontrado dispositivos LocalSend.",
+    "cid.log.sendBtn": "Enviar",
+    "cid.log.errNoLogs": "Aún no se han guardado archivos de registro.",
+    "cid.log.errNetwork": "El Wi-Fi del vehículo no está activo. Conecta tu dispositivo y reintenta.",
+    "cid.log.errDeclined": "La transferencia fue rechazada en el dispositivo receptor.",
+    "cid.log.errPeerBusy": "El dispositivo receptor está ocupado con otra transferencia.",
+    "cid.log.errPin": "Desactiva el requisito de PIN en LocalSend en el dispositivo receptor y reintenta.",
+    "cid.log.errUnreachable": "No se pudo contactar con ese dispositivo. Actualiza la lista y reintenta.",
+    "cid.log.errBusy": "Ya hay otra transferencia de LocalSend en curso.",
+    "cid.log.errTimeout": "Se agotó el tiempo de envío. Mantén LocalSend abierto en tu dispositivo y reintenta.",
+    "cid.log.errVerify": "Error de verificación. Actualiza los dispositivos e inténtalo de nuevo.",
+    "cid.log.errDisk": "No hay suficiente espacio disponible en el dispositivo receptor.",
+    "cid.log.errUnavailable": "LocalSend dejó de estar disponible. Comprueba el servicio o usa SSH.",
+    "cid.log.errGeneric": "No se pudieron enviar los registros. Abre LocalSend en tu dispositivo y reintenta."
   }
 }

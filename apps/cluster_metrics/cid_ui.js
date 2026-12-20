@@ -33,6 +33,7 @@ const {
     normalizeWidgetOrder,
     moveWidgetInOrder,
 } = require('./media_tracker');
+const { formatBytes, friendlyLocalSendError } = require('./log_exporter');
 
 const W = 1796;
 const H = 632;
@@ -216,6 +217,7 @@ class CidUi {
         this.alertsSub = 'monitors'; // 'monitors' | 'previews'
         this.picker = null;          // { key, title, opts: [[val, label], ...] }
         this.creditsOpen = false;
+        this.logExportOpen = false;
         this.confirmModal = null;    // { title, body, dontShowLabel, dontShowAgain, confirmLabel, onConfirm }
         this.diagModal = null;       // { group, title, detail }
         this.editingSlider = null;   // { key, min, max, step } while CCU rotary edit mode is active
@@ -429,6 +431,7 @@ class CidUi {
     }
 
     stop() {
+        this._closeLogExportIfOpen();
         this._hideNow();
         if (this._closedReshowTimer) { clearTimeout(this._closedReshowTimer); this._closedReshowTimer = null; }
         if (this.toastTimer) { clearTimeout(this.toastTimer); this.toastTimer = null; }
@@ -543,6 +546,7 @@ class CidUi {
             this.clusterSub = 'style';
             if (this.actions.setCalActive) this.actions.setCalActive(false);
         }
+        this._closeLogExportIfOpen();
         if (this.gpu && this.gpu.ready && this.gpu.native) {
             this.gpu.claim([]);
             this.gpu.grab(false);
@@ -710,7 +714,9 @@ class CidUi {
                 if (this.actions.setCalActive) this.actions.setCalActive(false);
             }
             this._exitSliderEdit();
-            const changed = this.view !== null || Boolean(this.picker || this.creditsOpen || this.confirmModal || this.diagModal);
+            const hadLogExport = this.logExportOpen;
+            this._closeLogExportIfOpen();
+            const changed = this.view !== null || Boolean(this.picker || this.creditsOpen || hadLogExport || this.confirmModal || this.diagModal);
             this.view = null;
             this.picker = null;
             this.creditsOpen = false;
@@ -730,7 +736,9 @@ class CidUi {
         }
         if (d === 2) {
             this._exitSliderEdit();
-            const hadOverlay = Boolean(this.picker || this.creditsOpen || this.confirmModal || this.diagModal);
+            const hadLogExport = this.logExportOpen;
+            this._closeLogExportIfOpen();
+            const hadOverlay = Boolean(this.picker || this.creditsOpen || hadLogExport || this.confirmModal || this.diagModal);
             this.picker = null;
             this.creditsOpen = false;
             this.confirmModal = null;
@@ -754,6 +762,7 @@ class CidUi {
         this.view = v;
         this.picker = null;
         this.creditsOpen = false;
+        this._closeLogExportIfOpen();
         this.confirmModal = null;
         this.diagModal = null;
         this._exitSliderEdit();
@@ -798,7 +807,37 @@ class CidUi {
     }
 
     _hasOverlay() {
-        return Boolean(this.picker || this.creditsOpen || this.confirmModal || this.diagModal);
+        return Boolean(this.picker || this.creditsOpen || this.logExportOpen || this.confirmModal || this.diagModal);
+    }
+
+    _closeLogExportIfOpen() {
+        if (!this.logExportOpen) return;
+        this.logExportOpen = false;
+        if (this.actions && typeof this.actions.closeLogExport === 'function') {
+            try { this.actions.closeLogExport(); } catch (e) { /* ignore */ }
+        }
+    }
+
+    openLogExport() {
+        this._savePreOverlayFocus();
+        this.logExportOpen = true;
+        this.picker = null;
+        this.creditsOpen = false;
+        this.confirmModal = null;
+        this.diagModal = null;
+        this._exitSliderEdit();
+        this.drawerScroll = 0;
+        this.focusIdx = -1;
+        if (this.actions && typeof this.actions.openLogExport === 'function') {
+            try { this.actions.openLogExport(); } catch (e) { /* ignore */ }
+        }
+        this.requestRedraw();
+    }
+
+    onLogExportState() {
+        if (this.logExportOpen) {
+            this.requestRedraw();
+        }
     }
 
     _savePreOverlayFocus() {
@@ -931,12 +970,20 @@ class CidUi {
             this.requestRedraw();
             return true;
         }
+        if (this.logExportOpen) {
+            this._closeLogExportIfOpen();
+            this.drawerScroll = 0;
+            this._restorePreOverlayFocus();
+            this.requestRedraw();
+            return true;
+        }
         return false;
     }
 
     openCredits() {
         this._savePreOverlayFocus();
         this.creditsOpen = true;
+        this._closeLogExportIfOpen();
         this.picker = null;
         this.confirmModal = null;
         this.diagModal = null;
@@ -1198,15 +1245,15 @@ class CidUi {
     _findScrollTarget(x, y) {
         if (this.confirmModal || this.diagModal) return null;
         if (this.picker && x >= this.w - DRAWER_W && y >= 94) return 'drawer';
-        if (this.creditsOpen && x >= this.w - CREDITS_W && y >= 94) return 'drawer';
-        if (!this.picker && !this.creditsOpen && this.scrollBox && pointInRect(x, y, this.scrollBox)) {
+        if ((this.creditsOpen || this.logExportOpen) && x >= this.w - CREDITS_W && y >= 94) return 'drawer';
+        if (!this.picker && !this.creditsOpen && !this.logExportOpen && this.scrollBox && pointInRect(x, y, this.scrollBox)) {
             return this.scrollBox.target;
         }
         return null;
     }
 
     _findSliderHit(x, y) {
-        if (this.picker || this.creditsOpen || this.confirmModal || this.diagModal) return null;
+        if (this.picker || this.creditsOpen || this.logExportOpen || this.confirmModal || this.diagModal) return null;
         for (let i = this.hits.length - 1; i >= 0; i--) {
             const h = this.hits[i];
             if (!h.slider) continue;
@@ -1348,7 +1395,12 @@ class CidUi {
             }
             return (this.picker && focusables.length > 1) ? 1 : 0;
         }
-        if (this.creditsOpen) return 0;
+        if (this.creditsOpen || this.logExportOpen) {
+            for (let i = 0; i < focusables.length; i++) {
+                if (focusables[i].selected) return i;
+            }
+            return 0;
+        }
         if (this.view !== null) {
             const ci = this._firstContentFocusIndex(focusables);
             if (ci >= 0) return ci;
@@ -1357,7 +1409,7 @@ class CidUi {
     }
 
     _focusableHits() {
-        const overlay = Boolean(this.picker || this.creditsOpen || this.confirmModal || this.diagModal);
+        const overlay = this._hasOverlay();
         const out = [];
         for (let i = 0; i < this.hits.length; i++) {
             const h = this.hits[i];
@@ -1750,6 +1802,8 @@ class CidUi {
             this._renderConfirmModal(c, lang, accent);
         } else if (this.picker) {
             this._renderPickerDrawer(c, lang, accent);
+        } else if (this.logExportOpen) {
+            this._renderLogExportDrawer(c, lang, accent);
         } else if (this.creditsOpen) {
             this._renderCreditsDrawer(c, lang, accent);
         }
@@ -2993,14 +3047,15 @@ class CidUi {
         const topY = 16;
         const btnH = 54;
 
-        // Read UDS Sensors Now button
+        // Top action toolbar (4 balanced controls: Read UDS, 30s Probe, Export Logs, Demo picker)
+        const gap = 12;
         const readLbl = this.actions.isReadingUds && this.actions.isReadingUds()
             ? tr(lang, 'ui.probe.reading', 'Reading UDS...')
             : trRhmi(lang, 'Read UDS Sensors Now');
-        const readW = Math.min(360, Math.max(260, Math.ceil(c.textWidth(readLbl, 23, { font: 'label' })) + 38));
+        const readW = Math.min(290, Math.max(210, Math.ceil(c.textWidth(readLbl, 22, { font: 'label' })) + 30));
         c.fillRect(x, topY + 1, readW, btnH, accent.fill);
         c.strokeRect(x, topY + 1, readW, btnH, 1, accent.hex);
-        c.textClipped(readLbl, x + readW / 2, topY + 37, 23, '#ffffff', readW - 20, { font: 'label', align: 'center' });
+        c.textClipped(readLbl, x + readW / 2, topY + 37, 22, '#ffffff', readW - 18, { font: 'label', align: 'center' });
         this._addHit(x, topY + 1, readW, btnH, () => {
             if (this.actions.readUdsNow) this.actions.readUdsNow();
             this.showToast(tr(lang, 'ui.probe.reading', 'Reading UDS...'));
@@ -3010,29 +3065,40 @@ class CidUi {
         const probeRem = t.probeRemainingSec || 0;
         const probeLbl = probeRem > 0
             ? tr(lang, 'ui.probe.recording', 'Recording Probe ({0}s)...', probeRem)
-            : trRhmi(lang, 'Record 30s Brake & HUD Nav Probe');
-        const probeX = x + readW + 14;
-        const probeW = Math.min(490, Math.max(340, Math.ceil(c.textWidth(probeLbl, 23, { font: 'label' })) + 38));
+            : tr(lang, 'cid.diag.probeShort', 'Record 30s Probe');
+        const probeX = x + readW + gap;
+        const probeW = Math.min(310, Math.max(215, Math.ceil(c.textWidth(probeLbl, 22, { font: 'label' })) + 30));
         c.fillRect(probeX, topY + 1, probeW, btnH, probeRem > 0 ? COL.amberFill : COL.btnBg);
         c.strokeRect(probeX, topY + 1, probeW, btnH, 1, probeRem > 0 ? [245, 158, 11, 175] : COL.btnBorder);
-        c.textClipped(probeLbl, probeX + probeW / 2, topY + 37, 23, probeRem > 0 ? COL.amberText : COL.textPri, probeW - 20, { font: 'label', align: 'center' });
+        c.textClipped(probeLbl, probeX + probeW / 2, topY + 37, 22, probeRem > 0 ? COL.amberText : COL.textPri, probeW - 18, { font: 'label', align: 'center' });
         this._addHit(probeX, topY + 1, probeW, btnH, () => {
             if (this.actions.startProbe) this.actions.startProbe();
             this.showToast(tr(lang, 'ui.probe.recording', 'Recording Probe ({0}s)...', 30));
         });
 
-        // Right-aligned Demo picker button
+        // Export Logs button (LocalSend when installed, SSH file path fallback otherwise)
+        const expLbl = trRhmi(lang, 'Export Logs');
+        const expX = probeX + probeW + gap;
+        const expW = Math.min(250, Math.max(175, Math.ceil(c.textWidth(expLbl, 22, { font: 'label' })) + 34));
+        c.fillRect(expX, topY + 1, expW, btnH, COL.btnBg);
+        c.strokeRect(expX, topY + 1, expW, btnH, 1, COL.btnBorder);
+        c.textClipped(expLbl, expX + expW / 2, topY + 37, 22, COL.textPri, expW - 18, { font: 'label', align: 'center' });
+        this._addHit(expX, topY + 1, expW, btnH, () => this.openLogExport());
+
+        // Right-aligned Demo picker button (occupies remaining toolbar width cleanly)
         const demoVal = s.demo || 'auto';
         const demoLbl = this._settingOptionLabel('demo', demoVal, lang);
         const demoPrefix = tr(lang, 'ui.main.demo', 'Demo') + ': ';
-        const demoW = Math.min(450, Math.max(260, Math.ceil(c.textWidth(demoPrefix + demoLbl, 23, { font: 'label' })) + 64));
+        const minDemoX = expX + expW + gap;
+        const maxDemoW = Math.max(210, x + w - minDemoX);
+        const demoW = Math.min(maxDemoW, Math.max(220, Math.ceil(c.textWidth(demoPrefix + demoLbl, 22, { font: 'label' })) + 58));
         const demoX = x + w - demoW;
         c.fillRect(demoX, topY + 1, demoW, btnH, COL.btnBg);
         c.strokeRect(demoX, topY + 1, demoW, btnH, 1, COL.btnBorder);
-        const prefW = c.textWidth(demoPrefix, 23, { font: 'label' });
-        c.text(demoPrefix, demoX + 18, topY + 37, 23, COL.textMute, { font: 'label' });
+        const prefW = c.textWidth(demoPrefix, 22, { font: 'label' });
+        c.text(demoPrefix, demoX + 16, topY + 37, 22, COL.textMute, { font: 'label' });
         const demoForced = demoVal !== 'auto' && demoVal !== 'off';
-        c.textClipped(demoLbl, demoX + 18 + prefW, topY + 37, 23, demoForced ? COL.amberText : '#ffffff', demoW - prefW - 52, { font: demoForced ? 'bold' : 'label' });
+        c.textClipped(demoLbl, demoX + 16 + prefW, topY + 37, 22, demoForced ? COL.amberText : '#ffffff', demoW - prefW - 46, { font: demoForced ? 'bold' : 'label' });
         this._drawChevronRight(c, demoX + demoW - 18, topY + 28, COL.textMute);
         this._addHit(demoX, topY + 1, demoW, btnH, () => this.openPicker('demo', trRhmi(lang, 'Demo data')));
 
@@ -3216,6 +3282,244 @@ class CidUi {
         const totalH = OPEN_SOURCE_CREDITS.length * rowH;
         this.drawerMaxScroll = Math.max(0, totalH - listH);
         if (this.drawerScroll > this.drawerMaxScroll) this.drawerScroll = this.drawerMaxScroll;
+    }
+
+    // ==================== EXPORT LOGS DRAWER (OPTIONAL LOCALSEND / SSH FALLBACK) ====================
+
+    _renderLogExportDrawer(c, lang, accent) {
+        const dx = this.w - CREDITS_W;
+        const innerX = dx + 32;
+        const innerW = CREDITS_W - 64;
+        const st = (this.actions && typeof this.actions.getLogExportState === 'function' && this.actions.getLogExportState()) || {
+            phase: 'unavailable',
+            available: false,
+            files: [],
+            totalBytes: 0,
+            primaryPath: '/var/opt/public/oap/oap_<uid>/data/cluster_metrics.log',
+            peers: [],
+            alias: '',
+            transfer: null,
+            lastSentPeer: '',
+            lastSentCount: 0,
+            errorCode: '',
+        };
+
+        // Dim scrim on left — tap outside to close
+        c.fillRect(0, 0, dx, this.h, COL.scrim);
+        this._addHit(0, 0, dx, this.h, () => this.closeOverlay(), { focusable: false, overlay: true });
+
+        // Drawer body
+        c.fillGradV(dx, 0, CREDITS_W, this.h, COL.drawerTop, COL.drawerBot);
+        c.fillRect(dx, 0, 1, this.h, COL.borderBright);
+
+        // Header
+        c.fillRect(dx + 1, 0, CREDITS_W - 1, 96, [0, 0, 0, 95]);
+        c.fillRect(dx + 1, 96, CREDITS_W - 1, 1, COL.hairlineStrong);
+        c.text(tr(lang, 'cid.log.eyebrow', 'DIAGNOSTIC LOGS').toUpperCase(), innerX, 32, 20, COL.textMute, { font: 'bold' });
+        c.textClipped(trRhmi(lang, 'Export Logs'), innerX, 74, 33, '#ffffff', CREDITS_W - 220, { font: 'label' });
+
+        // Close button
+        const closeW = 132, closeX = this.w - closeW - 28;
+        c.fillRect(closeX, 23, closeW, 50, COL.btnBg);
+        c.strokeRect(closeX, 23, closeW, 50, 1, COL.btnBorder);
+        c.textClipped(tr(lang, 'cid.act.close', 'Close'), closeX + closeW / 2, 56, 24, COL.textPri, closeW - 14, { font: 'label', align: 'center' });
+        this._addHit(closeX, 23, closeW, 50, () => this.closeOverlay(), { overlay: true });
+
+        // Log files summary bar
+        const files = Array.isArray(st.files) ? st.files : [];
+        let topCursor = 114;
+        const filesSummary = files.length > 0
+            ? tr(lang, 'cid.log.filesReady', '{0} log files ready ({1})', files.length, formatBytes(st.totalBytes))
+            : tr(lang, 'cid.log.noFiles', 'No log files recorded yet');
+        const filesListStr = files.length > 0
+            ? files.map((f) => f.name + ' (' + formatBytes(f.size) + ')').join('  ·  ')
+            : (st.primaryPath || '');
+        c.fillRect(innerX, topCursor, innerW, 74, [255, 255, 255, 10]);
+        c.strokeRect(innerX, topCursor, innerW, 74, 1, COL.hairlineStrong);
+        c.textClipped(filesSummary, innerX + 20, topCursor + 32, 24, '#ffffff', innerW - 40, { font: 'bold' });
+        c.textClipped(filesListStr, innerX + 20, topCursor + 60, 20, COL.textMute, innerW - 40, { font: 'label' });
+        topCursor += 90;
+
+        if (st.phase === 'unavailable') {
+            // Optional LocalSend is not installed — show clear guidance + exact SSH path
+            const cardH = 312;
+            c.fillRect(innerX, topCursor, innerW, cardH, [255, 255, 255, 8]);
+            c.fillRect(innerX, topCursor, 4, cardH, COL.amber);
+            c.strokeRect(innerX, topCursor, innerW, cardH, 1, COL.hairlineStrong);
+
+            c.textClipped(
+                tr(lang, 'cid.log.lsUnavailableTitle', 'LocalSend is not installed'),
+                innerX + 24, topCursor + 44, 28, '#ffffff', innerW - 48, { font: 'bold' }
+            );
+            const descText = tr(
+                lang,
+                'cid.log.lsUnavailableDesc',
+                'Install LocalSend from MGU Store to send logs wirelessly to your phone or computer, or copy them over SSH from:'
+            );
+            const descLines = c.wrapText(descText, 23, innerW - 48, { font: 'label' }, 3);
+            for (let i = 0; i < descLines.length; i++) {
+                c.text(descLines[i], innerX + 24, topCursor + 82 + i * 32, 23, COL.textSec, { font: 'label' });
+            }
+
+            // Highlighted SSH path box
+            const pathY = topCursor + 94 + descLines.length * 32;
+            const pathH = 98;
+            c.fillRect(innerX + 24, pathY, innerW - 48, pathH, [0, 0, 0, 130]);
+            c.strokeRect(innerX + 24, pathY, innerW - 48, pathH, 1, [255, 255, 255, 42]);
+            c.text(tr(lang, 'cid.log.sshLabel', 'LOG FILE PATH (SSH)').toUpperCase(), innerX + 42, pathY + 30, 18, COL.textMute, { font: 'bold' });
+            const pathLines = c.wrapText(st.primaryPath || '', 23, innerW - 84, { font: 'bold' }, 2);
+            for (let pi = 0; pi < pathLines.length; pi++) {
+                c.text(pathLines[pi], innerX + 42, pathY + 62 + pi * 28, 23, '#ffffff', { font: 'bold' });
+            }
+
+            // Bottom action buttons: Check Again + Close
+            const btnY = topCursor + cardH + 22;
+            const btnH = 54;
+            const retryW = 280;
+            c.fillRect(innerX, btnY, retryW, btnH, accent.fill);
+            c.strokeRect(innerX, btnY, retryW, btnH, 1, accent.hex);
+            c.textClipped(tr(lang, 'cid.log.checkAgain', 'Check Again'), innerX + retryW / 2, btnY + 36, 24, '#ffffff', retryW - 18, { font: 'bold', align: 'center' });
+            this._addHit(innerX, btnY, retryW, btnH, () => {
+                if (this.actions && typeof this.actions.refreshLogExport === 'function') this.actions.refreshLogExport();
+            }, { overlay: true, selected: true });
+
+            this.drawerMaxScroll = 0;
+            this.drawerScroll = 0;
+            return;
+        }
+
+        // LocalSend available / active states: probing, discovering, sending, sent, error
+        let statusTitle = '';
+        let statusSub = '';
+        let barCol = accent.hex;
+        const peers = Array.isArray(st.peers) ? st.peers : [];
+        const trState = st.transfer || null;
+
+        if (st.phase === 'probing') {
+            statusTitle = tr(lang, 'cid.log.checking', 'Checking LocalSend...');
+            statusSub = tr(lang, 'cid.log.checkingSub', 'Looking for the wireless sharing service on the car.');
+        } else if (st.phase === 'sending' && trState) {
+            const pName = trState.peerAlias || tr(lang, 'cid.log.device', 'Device');
+            statusTitle = trState.state === 'waiting'
+                ? tr(lang, 'cid.log.waitingAccept', 'Waiting for {0} to accept...', pName)
+                : tr(lang, 'cid.log.sendingPct', 'Sending to {0}... {1}%', pName, Math.round(trState.percent || 0));
+            statusSub = tr(lang, 'cid.log.transferHint', 'Accept the transfer on your phone or computer to save the logs.');
+        } else if (st.phase === 'sent') {
+            barCol = '#34d399';
+            statusTitle = tr(lang, 'cid.log.sentOk', 'Sent {0} file(s) to {1}', st.lastSentCount || files.length || 1, st.lastSentPeer || tr(lang, 'cid.log.device', 'Device'));
+            statusSub = tr(lang, 'cid.log.sentSub', 'You can send to another device below or close this panel.');
+        } else if (st.phase === 'error') {
+            barCol = COL.amber;
+            statusTitle = friendlyLocalSendError(st.errorCode, lang, tr);
+            statusSub = tr(lang, 'cid.log.errSub', 'Tap Refresh Devices to retry, or copy logs via SSH below.');
+        } else if (peers.length === 0) {
+            statusTitle = tr(lang, 'cid.log.searching', 'Searching for nearby LocalSend devices...');
+            statusSub = tr(lang, 'cid.log.wifiHint', 'Connect your phone or computer to the car Wi-Fi and open LocalSend.');
+        } else {
+            statusTitle = tr(lang, 'cid.log.pickDevice', 'Select a device to send logs');
+            statusSub = st.alias
+                ? tr(lang, 'cid.log.carAlias', 'Car name on LocalSend: {0}', st.alias)
+                : tr(lang, 'cid.log.wifiHint', 'Connect your phone or computer to the car Wi-Fi and open LocalSend.');
+        }
+
+        const isSending = st.phase === 'sending' && Boolean(trState);
+        const statusH = isSending ? 116 : 94;
+        c.fillRect(innerX, topCursor, innerW, statusH, [255, 255, 255, 8]);
+        c.fillRect(innerX, topCursor, 4, statusH, barCol);
+        c.strokeRect(innerX, topCursor, innerW, statusH, 1, COL.hairlineStrong);
+        c.textClipped(statusTitle, innerX + 22, topCursor + 38, 26, '#ffffff', innerW - 44, { font: 'bold' });
+        c.textClipped(statusSub, innerX + 22, topCursor + 72, 21, COL.textSec, innerW - 44, { font: 'label' });
+        if (isSending) {
+            const pct = Math.max(0, Math.min(100, Number(trState.percent) || 0));
+            const pbX = innerX + 22, pbY = topCursor + 92, pbW = innerW - 44, pbH = 8;
+            c.fillRect(pbX, pbY, pbW, pbH, [255, 255, 255, 26]);
+            if (pct > 0) c.fillRect(pbX, pbY, Math.max(8, Math.round((pbW * pct) / 100)), pbH, accent.hex);
+        }
+        topCursor += statusH + 14;
+
+        // Action bar: Refresh Devices or Cancel Transfer
+        const actH = 50;
+        if (isSending) {
+            const canW = 260;
+            c.fillRect(innerX, topCursor, canW, actH, COL.amberFill);
+            c.strokeRect(innerX, topCursor, canW, actH, 1, [245, 158, 11, 175]);
+            c.textClipped(tr(lang, 'cid.log.cancelTransfer', 'Cancel Transfer'), innerX + canW / 2, topCursor + 34, 23, COL.amberText, canW - 18, { font: 'bold', align: 'center' });
+            this._addHit(innerX, topCursor, canW, actH, () => {
+                if (this.actions && typeof this.actions.cancelLogExport === 'function') this.actions.cancelLogExport();
+            }, { overlay: true, selected: true });
+        } else {
+            const refW = 260;
+            c.fillRect(innerX, topCursor, refW, actH, COL.btnBg);
+            c.strokeRect(innerX, topCursor, refW, actH, 1, COL.btnBorder);
+            c.textClipped(tr(lang, 'cid.log.refreshDevices', 'Refresh Devices'), innerX + refW / 2, topCursor + 34, 23, COL.textPri, refW - 18, { font: 'label', align: 'center' });
+            this._addHit(innerX, topCursor, refW, actH, () => {
+                if (this.actions && typeof this.actions.refreshLogExport === 'function') this.actions.refreshLogExport();
+            }, { overlay: true, selected: peers.length === 0 });
+        }
+        topCursor += actH + 14;
+
+        // Scrollable peer list above subtle SSH footer
+        const footH = 44;
+        const listY = topCursor;
+        const listH = Math.max(80, this.h - listY - footH);
+        const clip = { x: dx + 1, y: listY, w: CREDITS_W - 1, h: listH };
+        c.setClip(clip.x, clip.y, clip.w, clip.h);
+
+        const rowH = 82;
+        let y = listY - this.drawerScroll;
+        if (peers.length === 0) {
+            c.textClipped(
+                tr(lang, 'cid.log.noPeersYet', 'No LocalSend devices found yet.'),
+                innerX, listY + 46, 23, COL.textMute, innerW, { font: 'label' }
+            );
+        } else {
+            for (let i = 0; i < peers.length; i++) {
+                const p = peers[i];
+                const metaParts = [];
+                if (p.deviceModel) metaParts.push(p.deviceModel);
+                else if (p.deviceType) metaParts.push(p.deviceType);
+                if (p.ip) metaParts.push(p.ip);
+                const subMeta = metaParts.join(' · ');
+
+                c.fillRect(innerX, y, innerW, rowH - 8, [255, 255, 255, 8]);
+                c.strokeRect(innerX, y, innerW, rowH - 8, 1, COL.hairlineStrong);
+                c.textClipped(p.alias || tr(lang, 'cid.log.device', 'Device'), innerX + 20, y + 34, 26, '#ffffff', innerW - 210, { font: 'bold' });
+                if (subMeta) {
+                    c.textClipped(subMeta, innerX + 20, y + 62, 20, COL.textMute, innerW - 210, { font: 'label' });
+                }
+                const sendTxt = tr(lang, 'cid.log.sendBtn', 'Send');
+                c.text(sendTxt, innerX + innerW - 44, y + 46, 23, isSending ? COL.textDim : '#ffffff', { font: 'bold', align: 'right' });
+                this._drawChevronRight(c, innerX + innerW - 22, y + 37, isSending ? COL.textDim : COL.textSec);
+
+                if (!isSending) {
+                    const pid = p.id;
+                    this._addHit(innerX, y, innerW, rowH - 8, () => {
+                        if (this.actions && typeof this.actions.sendLogsToPeer === 'function') {
+                            this.actions.sendLogsToPeer(pid);
+                        }
+                    }, { clip, overlay: true, selected: i === 0 });
+                }
+                y += rowH;
+            }
+        }
+        c.clearClip();
+
+        const totalH = peers.length * rowH;
+        this.drawerMaxScroll = Math.max(0, totalH - listH);
+        if (this.drawerScroll > this.drawerMaxScroll) this.drawerScroll = this.drawerMaxScroll;
+        if (this.drawerMaxScroll > 0) {
+            const barH = Math.max(36, Math.round((listH / totalH) * listH));
+            const barY = listY + Math.round((this.drawerScroll / this.drawerMaxScroll) * (listH - barH));
+            c.fillRect(this.w - 8, listY + 4, 4, listH - 8, [255, 255, 255, 16]);
+            c.fillRect(this.w - 8, barY, 4, barH, [255, 255, 255, 85]);
+        }
+
+        // Subtle SSH path footer (always accessible)
+        c.fillRect(dx + 1, this.h - footH, CREDITS_W - 1, 1, COL.hairline);
+        c.textClipped(
+            'SSH: ' + (st.primaryPath || ''),
+            innerX, this.h - 14, 19, COL.textMute, innerW, { font: 'label' }
+        );
     }
 
     // ==================== CENTERED CONFIRMATION / WARNING MODAL ====================
