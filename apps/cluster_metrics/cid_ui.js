@@ -231,6 +231,7 @@ class CidUi {
         this.scrollBox = null;       // { x, y, w, h, target: 'detail' | 'drawer' }
         this.hits = [];              // { x, y, w, h, id, focusable, clip, action, slider }
         this.focusIdx = -1;
+        this._preOverlayFocusIdx = -1;
         this.ccuActive = false;
 
         // Touch drag state
@@ -441,6 +442,9 @@ class CidUi {
 
     setHostVisible(on) {
         on = !!on;
+        if (on && this.hostVisible && this.shown && !this.closedByOutsideTouch && this.gpu && this.gpu.visible) {
+            return;
+        }
         this.hostVisible = on;
         if (on) {
             if (this._closedReshowTimer) { clearTimeout(this._closedReshowTimer); this._closedReshowTimer = null; }
@@ -668,9 +672,10 @@ class CidUi {
     // ==================== NAVIGATION & SETTING MUTATORS ====================
 
     navDepth() {
-        if (this.view === null) return 1;
-        if (this.picker || this.creditsOpen || this.confirmModal || this.diagModal) return 3;
-        return 2;
+        // Keep RHMI host depth strictly 2 levels (1 = Home Hub, 2 = Detail view).
+        // Right-side option drawers and modals stay in-page at Depth 2 with zero RHMI state push,
+        // eliminating screen flicker and BMW title-bar refreshes when opening/closing option panels.
+        return this.view === null ? 1 : 2;
     }
 
     _syncHostDepth(suppressAction) {
@@ -784,12 +789,29 @@ class CidUi {
         this.requestRedraw();
     }
 
+    _hasOverlay() {
+        return Boolean(this.picker || this.creditsOpen || this.confirmModal || this.diagModal);
+    }
+
+    _savePreOverlayFocus() {
+        if (!this._hasOverlay() && this.focusIdx >= 0) {
+            this._preOverlayFocusIdx = this.focusIdx;
+        }
+    }
+
+    _restorePreOverlayFocus() {
+        const prev = this._preOverlayFocusIdx;
+        this._preOverlayFocusIdx = -1;
+        this.focusIdx = prev >= 0 ? prev : -1;
+    }
+
     openPicker(key, title, desc) {
         const model = this.getModel();
         const s = this._effectiveSettings();
         const lang = this.getLang(model);
         const vt = this._vehicleType(model, s);
         const opts = this._settingChoices(key, lang, vt);
+        this._savePreOverlayFocus();
         this.picker = { key, title, opts, desc: desc || '', vt };
         this.creditsOpen = false;
         this.confirmModal = null;
@@ -797,7 +819,6 @@ class CidUi {
         this._exitSliderEdit();
         this.drawerScroll = 0;
         this.focusIdx = -1;
-        this._syncHostDepth(false);
         this.requestRedraw();
     }
 
@@ -807,6 +828,7 @@ class CidUi {
 
     openGearDigitWarning(langArg) {
         const lang = langArg || this.getLang();
+        this._savePreOverlayFocus();
         this.picker = null;
         this.creditsOpen = false;
         this.diagModal = null;
@@ -834,11 +856,11 @@ class CidUi {
             },
         };
         this.focusIdx = -1;
-        this._syncHostDepth(false);
         this.requestRedraw();
     }
 
     openDiagDetail(group, title, detail) {
+        this._savePreOverlayFocus();
         this.picker = null;
         this.creditsOpen = false;
         this.confirmModal = null;
@@ -849,7 +871,6 @@ class CidUi {
             detail: String(detail == null ? '--' : detail),
         };
         this.focusIdx = -1;
-        this._syncHostDepth(false);
         this.requestRedraw();
     }
 
@@ -878,31 +899,27 @@ class CidUi {
         }
         if (this.diagModal) {
             this.diagModal = null;
-            this.focusIdx = -1;
-            this._syncHostDepth(false);
+            this._restorePreOverlayFocus();
             this.requestRedraw();
             return true;
         }
         if (this.confirmModal) {
             this.confirmModal = null;
-            this.focusIdx = -1;
-            this._syncHostDepth(false);
+            this._restorePreOverlayFocus();
             this.requestRedraw();
             return true;
         }
         if (this.picker) {
             this.picker = null;
             this.drawerScroll = 0;
-            this.focusIdx = -1;
-            this._syncHostDepth(false);
+            this._restorePreOverlayFocus();
             this.requestRedraw();
             return true;
         }
         if (this.creditsOpen) {
             this.creditsOpen = false;
             this.drawerScroll = 0;
-            this.focusIdx = -1;
-            this._syncHostDepth(false);
+            this._restorePreOverlayFocus();
             this.requestRedraw();
             return true;
         }
@@ -910,6 +927,7 @@ class CidUi {
     }
 
     openCredits() {
+        this._savePreOverlayFocus();
         this.creditsOpen = true;
         this.picker = null;
         this.confirmModal = null;
@@ -917,7 +935,6 @@ class CidUi {
         this._exitSliderEdit();
         this.drawerScroll = 0;
         this.focusIdx = -1;
-        this._syncHostDepth(false);
         this.requestRedraw();
     }
 
@@ -3109,7 +3126,7 @@ class CidUi {
             this._addHit(dx + 1, y, DRAWER_W - 1, rowH, () => {
                 this.picker = null;
                 this.drawerScroll = 0;
-                this.focusIdx = -1;
+                this._restorePreOverlayFocus();
                 if (!this._setSetting(pk.key, val)) this.requestRedraw();
             }, { clip, overlay: true, selected: sel });
             y += rowH;
@@ -3263,7 +3280,7 @@ class CidUi {
             const cb = m.onConfirm;
             const persist = Boolean(m.dontShowAgain);
             this.confirmModal = null;
-            this.focusIdx = -1;
+            this._restorePreOverlayFocus();
             if (typeof cb === 'function') cb(persist);
             this.requestRedraw();
         }, { overlay: true, selected: true });

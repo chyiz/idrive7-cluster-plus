@@ -959,23 +959,6 @@
       ]
     },
     {
-      "name": "CID_EMBED_OVL",
-      "kind": "menu",
-      "widget": "LT_State_A4A_WelcomeApp",
-      "parent": "CID_EMBED_SUB",
-      "title": "Cluster+",
-      "appendVersion": true,
-      "repoLink": false,
-      "items": [
-        [
-          "text",
-          "CID_EMBED_OVL_HOST",
-          "",
-          { "2": 0, "3": 0 }
-        ]
-      ]
-    },
-    {
       "name": "CID_LAYER",
       "kind": "menu",
       "widget": "LT_State_Wide",
@@ -1004,23 +987,6 @@
         [
           "text",
           "CID_LAYER_SUB_HOST",
-          "",
-          { "2": 0, "3": 0 }
-        ]
-      ]
-    },
-    {
-      "name": "CID_LAYER_OVL",
-      "kind": "menu",
-      "widget": "LT_State_Wide",
-      "parent": "CID_LAYER_SUB",
-      "title": "Cluster+",
-      "appendVersion": true,
-      "repoLink": false,
-      "items": [
-        [
-          "text",
-          "CID_LAYER_OVL_HOST",
           "",
           { "2": 0, "3": 0 }
         ]

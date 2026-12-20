@@ -10774,17 +10774,16 @@ function inBox(x, y, box) {
             byName[uiDesc.containers[id].name] = { id: Number(id), c: uiDesc.containers[id] };
         });
 
-        // 1. Multi-depth host states exist with exact BMW RHMI parent chain:
-        //    CID_EMBED <- CID_EMBED_SUB <- CID_EMBED_OVL, and CID_LAYER <- CID_LAYER_SUB <- CID_LAYER_OVL
-        ['CID_EMBED', 'CID_EMBED_SUB', 'CID_EMBED_OVL', 'CID_LAYER', 'CID_LAYER_SUB', 'CID_LAYER_OVL'].forEach((n) => {
+        // 1. 2-level host states exist with exact BMW RHMI parent chain (no Depth-3 *_OVL state pushes for drawers/modals):
+        //    CID_EMBED <- CID_EMBED_SUB, and CID_LAYER <- CID_LAYER_SUB
+        ['CID_EMBED', 'CID_EMBED_SUB', 'CID_LAYER', 'CID_LAYER_SUB'].forEach((n) => {
             assert(byName[n], 'Built uiDescription must include host state ' + n);
         });
+        assert(!byName.CID_EMBED_OVL && !byName.CID_LAYER_OVL, 'Unused Depth-3 *_OVL host states must not exist');
         assert.strictEqual(byName.CID_EMBED_SUB.c.properties.ParentState.value, byName.CID_EMBED.id, 'CID_EMBED_SUB parent must be CID_EMBED');
-        assert.strictEqual(byName.CID_EMBED_OVL.c.properties.ParentState.value, byName.CID_EMBED_SUB.id, 'CID_EMBED_OVL parent must be CID_EMBED_SUB');
         assert.strictEqual(byName.CID_LAYER_SUB.c.properties.ParentState.value, byName.CID_LAYER.id, 'CID_LAYER_SUB parent must be CID_LAYER');
-        assert.strictEqual(byName.CID_LAYER_OVL.c.properties.ParentState.value, byName.CID_LAYER_SUB.id, 'CID_LAYER_OVL parent must be CID_LAYER_SUB');
 
-        // 2. CidUi tracks navDepth 1 -> 2 -> 3 and notifies host; stock BMW `<` back pops 3 -> 2 -> 1 cleanly without double-closing!
+        // 2. CidUi tracks navDepth 1 <-> 2 (drawers/modals stay in-page at Depth 2 with zero RHMI transitions!)
         const { CidUi } = require(path.join(APP_DIR, 'cid_ui'));
         const appSpec = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'app.json'), 'utf8'));
         const vals = {};
@@ -10807,21 +10806,23 @@ function inBox(x, y, box) {
         assert.strictEqual(cid.navDepth(), 2);
         assert.strictEqual(depthTransitions.length, 1, 'Switching detail rail tabs must stay at depth 2');
 
-        // Opening a right-side picker drawer pushes depth 2 -> 3
+        // Opening and closing a right-side "Select Option" drawer keeps depth at 2 (zero RHMI flicker / title refresh!)
+        cid.ccuActive = true;
+        cid.renderToCanvas();
+        cid.focusIdx = 4;
         cid.openPicker('hudNavAlerts', 'Road & hazard alerts');
-        assert.strictEqual(cid.navDepth(), 3);
-        assert.deepStrictEqual(depthTransitions[1], [2, 3], 'Opening drawer must push RHMI depth 2 -> 3');
+        assert.strictEqual(cid.navDepth(), 2, 'Right-side picker drawer must stay at Depth 2 with zero RHMI push');
+        assert.strictEqual(depthTransitions.length, 1, 'Opening right-side option drawer must emit zero onNavDepthChange calls');
+        cid.closeOverlay();
+        assert.strictEqual(cid.picker, null);
+        assert.strictEqual(cid.focusIdx, 4, 'Closing picker drawer must restore prior iDrive focus index');
+        assert.strictEqual(depthTransitions.length, 1, 'Closing right-side option drawer must emit zero onNavDepthChange calls');
 
-        // Stock BMW `<` back from depth 3 pops back to depth 2 (closes drawer, stays on HUD detail, does NOT emit onNavDepthChange!)
+        // Stock BMW `<` back from depth 2 (even with drawer open) pops back to depth 1 (Home Hub instead of exiting app!)
+        cid.openPicker('hudNavAlerts', 'Road & hazard alerts');
         const beforeBack = depthTransitions.length;
-        cid.handleHostBackToDepth(2);
-        assert.strictEqual(cid.picker, null, 'Stock back from depth 3 must close active drawer');
-        assert.strictEqual(cid.view, 'hud', 'Stock back from depth 3 must stay on detail page');
-        assert.strictEqual(cid.navDepth(), 2);
-        assert.strictEqual(depthTransitions.length, beforeBack, 'Host-driven back must NOT double-close via onNavDepthChange');
-
-        // Stock BMW `<` back from depth 2 pops back to depth 1 (returns to Home Hub instead of exiting app!)
         cid.handleHostBackToDepth(1);
+        assert.strictEqual(cid.picker, null, 'Stock back to depth 1 must close active drawer');
         assert.strictEqual(cid.view, null, 'Stock back from depth 2 must return to Home Hub');
         assert.strictEqual(cid.navDepth(), 1);
         assert.strictEqual(depthTransitions.length, beforeBack, 'Host-driven back to Home Hub must NOT double-close');
@@ -10831,6 +10832,16 @@ function inBox(x, y, box) {
         assert.deepStrictEqual(depthTransitions[depthTransitions.length - 1], [1, 2]);
         cid.goHome();
         assert.deepStrictEqual(depthTransitions[depthTransitions.length - 1], [2, 1], 'In-app Home button must close depth 2 -> 1');
+
+        // Redundant setHostVisible(true) across CID_EMBED -> CID_EMBED_SUB handoff must not tear down or re-show GPU
+        let showCalls = 0;
+        cid.gpu = { ready: true, native: true, visible: true, info: { controller: true }, show: () => { showCalls++; }, claim: () => {}, grab: () => {}, ackInput: () => {}, frameWords: () => true };
+        cid._gpuReady = true;
+        cid.mode = 'embed';
+        cid.hostVisible = true;
+        cid.shown = true;
+        cid.setHostVisible(true);
+        assert.strictEqual(showCalls, 0, 'Already-visible host handoff must not re-call gpu.show()');
     });
 
     await test('Rough road hazard alert redraws without yielding and supports approach vs inside remaining-length (↔) modes', () => {

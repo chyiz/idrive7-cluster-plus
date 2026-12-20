@@ -705,8 +705,8 @@ mgu.run({
         const runtime = ctx.background || createBackgroundRuntime(ctx);
         const { hub, renderer, computeModel, tick } = runtime;
 
-        const CID_EMBED_STATES = ['CID_EMBED', 'CID_EMBED_SUB', 'CID_EMBED_OVL'];
-        const CID_LAYER_STATES = ['CID_LAYER', 'CID_LAYER_SUB', 'CID_LAYER_OVL'];
+        const CID_EMBED_STATES = ['CID_EMBED', 'CID_EMBED_SUB'];
+        const CID_LAYER_STATES = ['CID_LAYER', 'CID_LAYER_SUB'];
         const hostStateName = (mode, depth) => {
             const arr = mode === 'embed' ? CID_EMBED_STATES : (mode === 'layer' ? CID_LAYER_STATES : null);
             return arr && depth >= 1 && depth <= arr.length ? arr[depth - 1] : null;
@@ -725,10 +725,11 @@ mgu.run({
         const cidLayerVis = CID_LAYER_STATES.map((n) => (typeof ui.isVisible === 'function' ? Boolean(ui.isVisible(n)) : false));
         const anyHostVis = (mode) => {
             const arr = mode === 'embed' ? cidEmbedVis : (mode === 'layer' ? cidLayerVis : null);
-            return Boolean(arr && (arr[0] || arr[1] || arr[2]));
+            return Boolean(arr && (arr[0] || arr[1]));
         };
         let cidMode = null; // null | 'embed' | 'layer'
         let cidDepthOpeningTo = 0;
+        let cidDepthTransitionUntil = 0;
         let cidDepthOpenTimer = null;
         let cidHideSettleTimer = null;
         const cidProgrammaticClose = Object.create(null);
@@ -1845,13 +1846,14 @@ mgu.run({
                 onNavDepthChange: (nextDepth, prevDepth) => {
                     if (!cidMode) return;
                     if (!anyHostVis(cidMode)) return;
+                    cidDepthTransitionUntil = Date.now() + 650;
                     if (nextDepth > prevDepth) {
                         cidDepthOpeningTo = nextDepth;
                         if (cidDepthOpenTimer) clearTimeout(cidDepthOpenTimer);
                         cidDepthOpenTimer = setTimeout(() => {
                             cidDepthOpenTimer = null;
                             cidDepthOpeningTo = 0;
-                        }, 600);
+                        }, 650);
                         if (cidDepthOpenTimer.unref) cidDepthOpenTimer.unref();
                         for (let d = prevDepth + 1; d <= nextDepth; d++) {
                             const sn = hostStateName(cidMode, d);
@@ -1924,13 +1926,15 @@ mgu.run({
                     cidHideSettleTimer = null;
                 }
                 cidUi.setHostVisible(true);
-            } else if (allowSettle && !anySub && cidUi.hostVisible && (cidDepthOpeningTo > 0 || cidUi.navDepth() > 1)) {
-                // Bridge brief RHMI transition gap between sibling host depths (e.g. CID_EMBED_SUB -> CID_EMBED)
+            } else if (allowSettle && !anySub && cidUi.hostVisible &&
+                (cidDepthOpeningTo > 0 || Date.now() < cidDepthTransitionUntil || cidUi.navDepth() > 1)) {
+                // Bridge brief RHMI state-handoff gap between CID_EMBED <-> CID_EMBED_SUB so mgu-render never
+                // tears down the embedded 0x500 surface to black during Main <-> Detail navigation.
                 if (!cidHideSettleTimer) {
                     cidHideSettleTimer = setTimeout(() => {
                         cidHideSettleTimer = null;
                         syncCidHostVisibility(false);
-                    }, 120);
+                    }, 350);
                     if (cidHideSettleTimer.unref) cidHideSettleTimer.unref();
                 }
             } else {
@@ -2265,7 +2269,8 @@ mgu.run({
                         }
                     }
                 }
-                syncCidHostVisibility(!shown && h.depth > 1);
+                const inTransition = cidDepthOpeningTo > 0 || Date.now() < cidDepthTransitionUntil;
+                syncCidHostVisibility(!shown && (h.depth > 1 || inTransition));
                 return;
             }
             if (name === 'MAIN') {
