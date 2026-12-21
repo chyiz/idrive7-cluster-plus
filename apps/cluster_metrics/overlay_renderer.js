@@ -119,6 +119,11 @@ function drawLightningBolt(cv, x0, y0, col, heightPx) {
 
 // Shifted +16px down so there is generous breathing room under the main digital speed digits while clearing the traffic light sign (>=536)
 const BELOW_SPEED_BASE = { x: 392, y: 445, w: 214, h: 84 };
+// In BMW iDrive 7 Sport mode with ACC active, BMW moves the digital speed digits down into below_speed's
+// normal pocket and places the green ACC icon in the speed digits' original spot (y~340..420).
+// Relocate below_speed cleanly above the ACC icon (y=236..320, inked wy~248..314), clear of top dial scale
+// (y<=165), left speed arc/needle (x<=386), and center map (x>=660).
+const BELOW_SPEED_SPORT_ACC_BASE = { x: 408, y: 236, w: 214, h: 84 };
 // Strictly x >= 1461 so we NEVER overlap KOMBI4's GEAR_WIN (1380..1460), which both clips digits
 // and latches BMW's safety BLACK_BOX over the Right Wing (1406..1597, 342..419).
 const GEAR_D_BASE = { x: 1461, y: 650, w: 26, h: 56 };
@@ -1868,11 +1873,12 @@ class OverlayRenderer {
             (profile && profile.vehicleType === 'ice') ||
             (isSportMode && profile && profile.vehicleType === 'phev')
         );
+        const sportAccShift = Boolean(isSportMode && t && t.accDisplayActive);
 
         this.lastSummary = {
             hero, heroCol, heroUnitCol, subText, subCol, subBolt, inNormalD, dGearText,
             gearDisplay, gearDigitX, mClusterSafe,
-            driveMode: driveModeNow, sportMode: isSportMode, clusterAccentTheme: clTheme.accent, compactBrakeRail: useCompactBrakeRail,
+            driveMode: driveModeNow, sportMode: isSportMode, sportAccShift, clusterAccentTheme: clTheme.accent, compactBrakeRail: useCompactBrakeRail,
             isParked, isCharging, showBrakeRail, brakeHold,
             belowSpeedLine1, belowSpeedLine2, showBelowSpeed,
             iceChargeActive, iceChargeKw, iceChargeLit,
@@ -1894,14 +1900,21 @@ class OverlayRenderer {
 
         // 1. CLUSTER PANEL LAYERS (slot 0x203)
         if (panelAllowed) {
-            // 1a. Zone 1: Below Speed Indicator (392..606, 445..529; clear gap under speed & above traffic light sign)
+            // 1a. Zone 1: Below Speed Indicator (normal: 392..606, 445..529; Sport + ACC: 408..622, 236..320 above green ACC icon)
             if (showBelowSpeed) {
-                const bsRect = {
-                    x: clamp(BELOW_SPEED_BASE.x + cx, 387, 412),
-                    y: clamp(BELOW_SPEED_BASE.y + cy, 433, 452),
-                    w: BELOW_SPEED_BASE.w,
-                    h: BELOW_SPEED_BASE.h,
-                };
+                const bsRect = sportAccShift
+                    ? {
+                        x: clamp(BELOW_SPEED_SPORT_ACC_BASE.x + cx, 396, 424),
+                        y: clamp(BELOW_SPEED_SPORT_ACC_BASE.y + cy, 224, 248),
+                        w: BELOW_SPEED_SPORT_ACC_BASE.w,
+                        h: BELOW_SPEED_SPORT_ACC_BASE.h,
+                    }
+                    : {
+                        x: clamp(BELOW_SPEED_BASE.x + cx, 387, 412),
+                        y: clamp(BELOW_SPEED_BASE.y + cy, 433, 452),
+                        w: BELOW_SPEED_BASE.w,
+                        h: BELOW_SPEED_BASE.h,
+                    };
                 const lBs = this._ensureOrLocal('below_speed', Object.assign({ target: 'panel', visible: false, z: 12 }, bsRect));
                 const bsKey = [
                     showBsLine1 ? 1 : 0, showBsLine2 ? 1 : 0,
@@ -5752,6 +5765,7 @@ module.exports = {
     performanceDrivePalette,
     cabinHvacPalette,
     BELOW_SPEED_BASE,
+    BELOW_SPEED_SPORT_ACC_BASE,
     GEAR_D_BASE,
     CABIN_TEMP_BASE,
     BRAKE_RAIL_BASE,

@@ -1832,6 +1832,7 @@ class HudAlertTracker {
     start(ctx, log, opts) {
         this._stopped = false;
         const skipCallState = Boolean(opts && opts.skipCallState);
+        const skipTsdc = Boolean(opts && opts.skipTsdc);
         if (log && !this.log) this.log = log;
         if (!ctx || !ctx.signals) return;
 
@@ -1889,9 +1890,11 @@ class HudAlertTracker {
         addWatch('foresight', 'de.bmw.dass.DisplayForesight', '1', {
             displayForesight: (v) => this.feedDisplayForesight(v, Date.now()),
         });
-        addWatch('tsdcForesight', 'de.bmw.dass.driverassistanceapplications.TrafficSignDisplayControl', '1', {
-            displayForesight: (v) => this.feedDisplayForesight(v, Date.now()),
-        });
+        if (!skipTsdc) {
+            addWatch('tsdcForesight', 'de.bmw.dass.driverassistanceapplications.TrafficSignDisplayControl', '1', {
+                displayForesight: (v) => this.feedDisplayForesight(v, Date.now()),
+            });
+        }
 
         // 4. ConnectedForesight road condition broadcasts (recreate as HUD pill + log raw code for exact eventType mapping)
         addBroadcast('roadCond', 'de.bmw.infotainment.navigation.foresight.connected.ConnectedForesight', '1', 'backendDataRoadCondition', (args) => {

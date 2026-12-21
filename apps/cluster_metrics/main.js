@@ -1664,7 +1664,10 @@ mgu.run({
             const dmDiag = t.driveMode
                 ? (' | Drive: ' + String(t.driveMode).toUpperCase() + (t.driveModeRaw ? (' (' + t.driveModeRaw + ')') : ''))
                 : '';
-            const bcDiag = (t.bcRawDiag ? (' | BC: ' + t.bcRawDiag) : '') + dmDiag;
+            const accDiag = (t.accDisplayActive || t.accRaw)
+                ? (' | ACC: ' + (t.accDisplayActive ? 'ON' : 'OFF') + (t.accRaw ? (' (' + t.accRaw + ')') : ''))
+                : '';
+            const bcDiag = (t.bcRawDiag ? (' | BC: ' + t.bcRawDiag) : '') + dmDiag + accDiag;
             const ptSrcTag = profile.chassis ? (' ' + profile.chassis) : '';
             const ptDetTag = profile.detectionSource ? (' [' + profile.detectionSource + ']') : '';
             rows.DIAG_POWERTRAIN = {

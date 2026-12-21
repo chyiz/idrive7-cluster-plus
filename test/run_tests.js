@@ -12082,6 +12082,147 @@ function inBox(x, y, box) {
         assert.strictEqual(missing.length, 0, 'Every ru glyph must resolve in bundled fonts; missing: ' + missing.slice(0, 10).join(', '));
     });
 
+    /* Sport mode + ACC detection & below_speed relocation above shifted speed/ACC zone */
+    await test('ACC detection decodes TrafficSignDisplayControl/XAD/SteeringWheel, deduplicates proxy & relocates below_speed in Sport+ACC', async () => {
+        const {
+            SignalHub, decodeAccLongitudinal, decodeAccSteeringWheel, decodeAccXad,
+        } = require(path.join(APP_DIR, 'signals'));
+        const {
+            OverlayRenderer, BELOW_SPEED_BASE, BELOW_SPEED_SPORT_ACC_BASE,
+        } = require(path.join(APP_DIR, 'overlay_renderer'));
+
+        // 1. Decoders handle both enum names & numeric values cleanly
+        assert.strictEqual(decodeAccLongitudinal({
+            dispXCC: { dispXCCStatus: 'NO_DISP_XCC', functionActive: false },
+            activeFuncLongitudinal: 'KEINE_LAENGSDYNAMIKFUNKTION_AKTIV',
+            dispRequestedSpeed: { dispRequestedSpeedStatus: 'NO_DISP_OF_REQUESTED_SPEED' },
+        }).active, false);
+        assert.strictEqual(decodeAccLongitudinal({
+            dispXCC: { dispXCCStatus: 'DISP_ACC', functionActive: true },
+            activeFuncLongitudinal: 'XCC_AKTIV',
+            dispRequestedSpeed: { dispRequestedSpeedStatus: 'DISP_OF_REQUESTED_SPEED_ACTIVE' },
+        }).active, true);
+        assert.strictEqual(decodeAccLongitudinal({ dispXCC: { dispXCCStatus: 1, functionActive: false } }).active, true);
+        assert.strictEqual(decodeAccLongitudinal({ dispXCC: { dispXCCStatus: 0, functionActive: false }, activeFuncLongitudinal: 1 }).active, true);
+        assert.strictEqual(decodeAccLongitudinal({ dispRequestedSpeed: { dispRequestedSpeedStatus: 2 } }).active, true);
+        assert.strictEqual(decodeAccSteeringWheel({ steeringWheelDisplay: 'DISPLAY' }).active, true);
+        assert.strictEqual(decodeAccSteeringWheel({ steeringWheelDisplay: 'NO_DISPLAY' }).active, false);
+        assert.strictEqual(decodeAccXad({ statusDisplayGapInformation: 'GAP_ACTIVE' }).active, true);
+        assert.strictEqual(decodeAccXad({ statusDisplayGapInformation: 'GAP_AVAILABLE' }).active, false);
+
+        // 2. SignalHub opens exactly ONE TrafficSignDisplayControl proxy, updates accDisplayActive, and shuts down cleanly when displays are off
+        const watchedIfaces = [];
+        const watchHandlers = {};
+        const mockSignals = {
+            watch(iface, inst, handlers) {
+                watchedIfaces.push(iface);
+                watchHandlers[iface] = handlers;
+                return Promise.resolve({ shutdown: () => Promise.resolve() });
+            },
+        };
+        const appSpec = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'app.json'), 'utf8'));
+        const defVals = {};
+        appSpec.settings.forEach((x) => { defVals[x.key] = x.default; });
+        const settingsMock = { values: defVals, get: (k) => defVals[k] };
+        const hub = new SignalHub(
+            { signals: mockSignals, settings: settingsMock, spec: appSpec, log: { info() {}, warn() {}, error() {}, debug() {} } },
+            { deferSecondaryMs: 10, noDiag: true }
+        );
+        try {
+            hub.start();
+            await new Promise((r) => setTimeout(r, 30));
+            const tsdcCount = watchedIfaces.filter((n) => n === 'de.bmw.dass.driverassistanceapplications.TrafficSignDisplayControl').length;
+            assert.strictEqual(tsdcCount, 1, 'TrafficSignDisplayControl must open exactly 1 shared proxy (got ' + tsdcCount + ')');
+            assert.strictEqual(hub.snapshot().accDisplayActive, false);
+
+            watchHandlers['de.bmw.dass.driverassistanceapplications.TrafficSignDisplayControl']
+                .displayDriverAssistanceLongitudinal({
+                    dispXCC: { dispXCCStatus: 'DISP_ACC', functionActive: true },
+                    activeFuncLongitudinal: 'XCC_AKTIV',
+                });
+            assert.strictEqual(hub.snapshot().accDisplayActive, true, 'DISP_ACC must latch accDisplayActive=true');
+
+            watchHandlers['de.bmw.dass.driverassistanceapplications.TrafficSignDisplayControl']
+                .displayDriverAssistanceLongitudinal({
+                    dispXCC: { dispXCCStatus: 'NO_DISP_XCC', functionActive: false },
+                    activeFuncLongitudinal: 'KEINE_LAENGSDYNAMIKFUNKTION_AKTIV',
+                });
+            assert.strictEqual(hub.snapshot().accDisplayActive, false, 'NO_DISP_XCC must clear accDisplayActive');
+
+            // Disabling cluster panel while keeping HUD keeps shared TSDC for HUD alerts but disables ACC watcher demand
+            hub.syncDemand({ clusterSlotMode: 'off', hudMode: 'on' });
+            assert.strictEqual(hub.activeWatchers().acc, false, 'ACC watcher demand must turn off when cluster panel is off');
+            assert.strictEqual(hub.activeWatchers().hudAlerts, true, 'HUD alerts must stay active while HUD is on');
+
+            // Disabling both displays tears down ACC & shared TSDC watchers cleanly
+            hub.syncDemand({ clusterSlotMode: 'off', hudMode: 'off' });
+            assert.strictEqual(hub.activeWatchers().acc, false, 'ACC watchers must shut down when displays are off');
+        } finally {
+            hub.stop();
+        }
+
+        // 3. OverlayRenderer relocates below_speed ONLY in Sport + ACC, clears all KOMBI4 hardware keepouts, and restores smoothly
+        const ov = new OverlayRenderer({ allowPanel: true });
+        const settings = { enabled: true, clusterSlotMode: 'panel_only', hudMode: 'on' };
+        const mk = (driveMode, accDisplayActive) => ({
+            units: unitsMod.US_PRESET,
+            profile: { vehicleType: 'phev', engineOn: true, mode: 'gas_warm', isEv: false, isCold: false, coldCeilingRpm: null, alert: null },
+            efficiency: { evKmPerKwh: null, fuelLPer100km: 9.2, isDfco: false },
+            telemetry: {
+                speedKmh: 108, rpm: 2400, hvKw: 1.5, soc: 60, stage: 'D', program: 'D', gear: 7,
+                driveMode, accDisplayActive, boostBar: 0.45, torqueNm: 260,
+                oilTempC: 92, coolantTempC: 89, cabinTempC: 21, soc12: 88,
+            },
+            lang: 'en',
+        });
+
+        // Comfort + ACC ON -> stays in normal BELOW_SPEED_BASE (ACC icon is already above speed in Comfort!)
+        ov.render(mk('comfort', true), settings, 1000);
+        assert.strictEqual(ov.lastSummary.sportAccShift, false);
+        assert.strictEqual(ov.layers.below_speed.rect.x, BELOW_SPEED_BASE.x);
+        assert.strictEqual(ov.layers.below_speed.rect.y, BELOW_SPEED_BASE.y);
+
+        // Sport + ACC OFF -> stays in normal BELOW_SPEED_BASE
+        ov.render(mk('sport', false), settings, 1250);
+        assert.strictEqual(ov.lastSummary.sportAccShift, false);
+        assert.strictEqual(ov.layers.below_speed.rect.x, BELOW_SPEED_BASE.x);
+        assert.strictEqual(ov.layers.below_speed.rect.y, BELOW_SPEED_BASE.y);
+
+        // Sport + ACC ON -> shifts cleanly above green ACC icon at BELOW_SPEED_SPORT_ACC_BASE (408, 236)
+        ov.render(mk('sport', true), settings, 1500);
+        assert.strictEqual(ov.lastSummary.sportAccShift, true);
+        const bs = ov.layers.below_speed;
+        assert.strictEqual(bs.visible, true);
+        assert.strictEqual(bs.rect.x, BELOW_SPEED_SPORT_ACC_BASE.x);
+        assert.strictEqual(bs.rect.y, BELOW_SPEED_SPORT_ACC_BASE.y);
+        assert(bs.rect.y + bs.rect.h <= 325, 'Relocated below_speed must stay strictly above green ACC icon / speed slot (y<=325)');
+        // Verify every painted pixel clears all KOMBI4 hardware keepouts (HOOD, SPEED_NEEDLE_FAN, MAIN_SPEED_DIGITS, CENTER_MAP, etc.)
+        const sportKeepouts = [
+            visible.SPEED_NEEDLE_FAN, visible.MAIN_SPEED_DIGITS, visible.TRAFFIC_LIGHT_SIGN,
+            visible.CENTER_MAP, visible.LANE_CENTERING, visible.BRAKE_ABS_DSC,
+        ];
+        let paintedPx = 0;
+        for (let py = 0; py < bs.rect.h; py++) {
+            const wy = bs.rect.y + py;
+            for (let px = 0; px < bs.rect.w; px++) {
+                if (bs.cv.d[(py * bs.rect.w + px) * 4 + 3] === 0) continue;
+                paintedPx++;
+                const wx = bs.rect.x + px;
+                assert(wy > visible.hoodY(wx) + 4, 'Sport+ACC below_speed hits HOOD at (' + wx + ',' + wy + ')');
+                for (let k = 0; k < sportKeepouts.length; k++) {
+                    assert(!inBox(wx, wy, sportKeepouts[k]), 'Sport+ACC below_speed hits keepout #' + k + ' at (' + wx + ',' + wy + ')');
+                }
+            }
+        }
+        assert(paintedPx > 200, 'Relocated below_speed must render live telemetry pixels');
+
+        // Turning ACC OFF restores normal below_speed position immediately
+        ov.render(mk('sport', false), settings, 1750);
+        assert.strictEqual(ov.lastSummary.sportAccShift, false);
+        assert.strictEqual(ov.layers.below_speed.rect.x, BELOW_SPEED_BASE.x);
+        assert.strictEqual(ov.layers.below_speed.rect.y, BELOW_SPEED_BASE.y);
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {

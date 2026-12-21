@@ -539,6 +539,97 @@ function driveModeOf(raw) {
     return null;
 }
 
+/**
+ * Decode BMW TrafficSignDisplayControl.displayDriverAssistanceLongitudinal to detect when the
+ * cluster is displaying an ACC / Cruise Control / Speed Limiter icon (active or standby).
+ * In BMW iDrive 7 Sport mode, activating ACC puts the green cruise icon in the speed indicator's
+ * original slot and shifts the digital speed digits downward into below_speed.
+ */
+function decodeAccLongitudinal(v) {
+    if (!v || typeof v !== 'object') return null;
+    const xcc = v.dispXCC && typeof v.dispXCC === 'object' ? v.dispXCC : null;
+    const rawXccStatus = xcc ? unwrapEnum(xcc.dispXCCStatus) : null;
+    const rawFnActive = xcc ? xcc.functionActive : undefined;
+    const rawLong = unwrapEnum(v.activeFuncLongitudinal);
+    const reqSpdObj = v.dispRequestedSpeed && typeof v.dispRequestedSpeed === 'object' ? v.dispRequestedSpeed : null;
+    const rawReqSpd = reqSpdObj ? unwrapEnum(reqSpdObj.dispRequestedSpeedStatus) : null;
+    const sldObj = v.dispSLD && typeof v.dispSLD === 'object' ? v.dispSLD : null;
+    const rawSld = sldObj ? unwrapEnum(sldObj.dispSLDStatus) : null;
+
+    const isXccStatusOn = (val) => {
+        if (val === 1 || val === 2) return true;
+        if (typeof val === 'string') {
+            const u = val.trim().toUpperCase();
+            return u === 'DISP_ACC' || u === 'DISP_XCC';
+        }
+        return false;
+    };
+    const isLongActive = (val) => {
+        if (val === 1 || val === 3) return true;
+        if (typeof val === 'string') {
+            const u = val.trim().toUpperCase();
+            return u === 'XCC_AKTIV' || u === 'SLD_AKTIV';
+        }
+        return false;
+    };
+    const isReqSpeedOn = (val) => {
+        if (val === 1 || val === 2) return true;
+        if (typeof val === 'string') {
+            const u = val.trim().toUpperCase();
+            return u === 'DISP_OF_REQUESTED_SPEED_STANDBY' || u === 'DISP_OF_REQUESTED_SPEED_ACTIVE';
+        }
+        return false;
+    };
+    const isSldOn = (val) => {
+        if (val === 1 || val === 2) return true;
+        if (typeof val === 'string') {
+            const u = val.trim().toUpperCase();
+            return u === 'SLD_STANDBY' || u === 'SLD_ACTIVE';
+        }
+        return false;
+    };
+
+    const fnActive = rawFnActive === true || rawFnActive === 1;
+    const active = Boolean(
+        isXccStatusOn(rawXccStatus) ||
+        fnActive ||
+        isLongActive(rawLong) ||
+        isReqSpeedOn(rawReqSpd) ||
+        isSldOn(rawSld)
+    );
+    const raw = 'xcc=' + String(rawXccStatus !== null && rawXccStatus !== undefined ? rawXccStatus : '-') +
+        ',act=' + (fnActive ? 1 : 0) +
+        ',fn=' + String(rawLong !== null && rawLong !== undefined ? rawLong : '-') +
+        ',spd=' + String(rawReqSpd !== null && rawReqSpd !== undefined ? rawReqSpd : '-');
+    return { active, raw };
+}
+
+function decodeAccSteeringWheel(v) {
+    if (!v || typeof v !== 'object') return null;
+    const disp = unwrapEnum(v.steeringWheelDisplay);
+    if (disp === null || disp === undefined) return null;
+    let active = false;
+    if (disp === 1) active = true;
+    else if (typeof disp === 'string') {
+        const u = disp.trim().toUpperCase();
+        active = u === 'DISPLAY';
+    }
+    return { active, raw: 'sw=' + String(disp) };
+}
+
+function decodeAccXad(v) {
+    if (!v || typeof v !== 'object') return null;
+    const gap = unwrapEnum(v.statusDisplayGapInformation);
+    if (gap === null || gap === undefined) return null;
+    let active = false;
+    if (gap === 2) active = true;
+    else if (typeof gap === 'string') {
+        const u = gap.trim().toUpperCase();
+        active = u === 'GAP_ACTIVE';
+    }
+    return { active, raw: 'xad=' + String(gap) };
+}
+
 function pad2(n) {
     const v = Math.max(0, Math.min(99, Math.round(n)));
     return v < 10 ? ('0' + v) : String(v);
@@ -3602,6 +3693,7 @@ class SignalHub {
 
         const wantBelow1 = wantPanel && s.belowSpeedLine1 !== false && (s.belowSpeedLine1 || 'efficiency') !== 'off';
         const wantBelow2 = wantPanel && s.belowSpeedLine2 !== false && (s.belowSpeedLine2 || 'power') !== 'off';
+        const wantAccCluster = Boolean(wantPanel && (wantBelow1 || wantBelow2 || (s.gearDisplay || 'next_to_d') === 'below_speed')) || forceAll;
         const wantGapAhead = hudAvailable && ((wantHud && ((s.hudHeadway || 'full') !== 'off' || anyHudHeadway)) || forceAll);
         const wantClimate = (wantPanel && s.cabinTempDisplay !== false) || (wantMap && mapRightMode === 'cabin') || forceAll;
         const wantMedia = (wantPanel && mediaEnabled) || forceAll;
@@ -3668,6 +3760,7 @@ class SignalHub {
             effReason: wantIceReason,
             effSailing: wantSailing,
             gearSecure: wantGearSecure,
+            accCluster: wantAccCluster,
             tpms: wantTpms,
             brakeUds: (wantPanel && (perfEnabled || wantBrakeOnPanel)) || wantBrakeOnMap || (wantHud && anyHudBrakeEff) || (anyDisplayOn && wantBrakeAlerts) || forceAll,
             hvUds: wantHvUds,
@@ -3928,9 +4021,64 @@ class SignalHub {
             this.navTracker.stop();
         }
 
+        if (!wantAccCluster) {
+            this.live.accLongActive = false;
+            this.live.accLongRaw = '';
+            this.live.accSteerActive = false;
+            this.live.accSteerRaw = '';
+            this.live.accXadActive = false;
+            this.live.accXadRaw = '';
+        }
+        // Single shared TrafficSignDisplayControl proxy (deduplicates HUD foresight alerts + cluster ACC status)
+        this._setDynSub('tsdc', wantAccCluster || wantHudAlerts, 'de.bmw.dass.driverassistanceapplications.TrafficSignDisplayControl', '1', {
+            displayForesight: (v) => {
+                if (!this._hudAlertsActive) return;
+                this.hudAlertTracker.feedDisplayForesight(v, Date.now());
+            },
+            displayDriverAssistanceLongitudinal: (v) => {
+                if (!this._demand.accCluster) return;
+                const dec = decodeAccLongitudinal(v);
+                if (!dec) return;
+                this.live.accLongActive = dec.active;
+                this.live.accLongRaw = dec.raw;
+                markReal();
+            },
+        }, () => {
+            this.live.accLongActive = false;
+            this.live.accLongRaw = '';
+        });
+
+        this._setDynSub('accSteer', wantAccCluster, 'de.bmw.dass.driverassistanceapplications.DisplayDriverAssistanceLateralCoordinated', '1', {
+            displaySteeringWheel: (v) => {
+                if (!this._demand.accCluster) return;
+                const dec = decodeAccSteeringWheel(v);
+                if (!dec) return;
+                this.live.accSteerActive = dec.active;
+                this.live.accSteerRaw = dec.raw;
+                markReal();
+            },
+        }, () => {
+            this.live.accSteerActive = false;
+            this.live.accSteerRaw = '';
+        });
+
+        this._setDynSub('accXad', wantAccCluster, 'de.bmw.dass.driverassistanceapplications.StatusDisplayXADAndSpeed', '1', {
+            statusDisplayXAD: (v) => {
+                if (!this._demand.accCluster) return;
+                const dec = decodeAccXad(v);
+                if (!dec) return;
+                this.live.accXadActive = dec.active;
+                this.live.accXadRaw = dec.raw;
+                markReal();
+            },
+        }, () => {
+            this.live.accXadActive = false;
+            this.live.accXadRaw = '';
+        });
+
         if (wantHudAlerts && !this._hudAlertsActive) {
             this._hudAlertsActive = true;
-            this.hudAlertTracker.start(this.ctx, this.log, { skipCallState: true });
+            this.hudAlertTracker.start(this.ctx, this.log, { skipCallState: true, skipTsdc: true });
         } else if (!wantHudAlerts && this._hudAlertsActive) {
             this._hudAlertsActive = false;
             this.hudAlertTracker.stop();
@@ -3959,6 +4107,7 @@ class SignalHub {
             tpms: Boolean(this._dynSubs.tpms),
             nav: this._navActive,
             hudAlerts: this._hudAlertsActive,
+            acc: Boolean(this._demand.accCluster && (this._dynSubs.tsdc || this._dynSubs.accSteer || this._dynSubs.accXad)),
             brakeUds: Boolean(this._demand.brakeUds),
             hvUds: Boolean(this._demand.hvUds),
             fuelUds: Boolean(this._demand.fuelUds),
@@ -4792,6 +4941,8 @@ class SignalHub {
             }, now);
             d.peakG = d.gearbox.peakG;
             d.bmwShowingGear = Boolean(d.program === 'S' || d.program === 'M');
+            d.accDisplayActive = false;
+            d.accRaw = '';
             d.bcRawDiag = 'DEMO';
             d.displayLanguage = this.live.displayLanguage || null;
             d.callState = effCallState;
@@ -4973,6 +5124,8 @@ class SignalHub {
             probeSavedPath: this.probe.savedPath,
             driveMode: l.driveMode || 'comfort',
             driveModeRaw: l.driveModeRaw || '',
+            accDisplayActive: Boolean(l.accLongActive || l.accSteerActive || l.accXadActive),
+            accRaw: [l.accLongRaw, l.accSteerRaw, l.accXadRaw].filter(Boolean).join(' '),
             ambientC: l.ambientC !== undefined ? l.ambientC : null,
             cabinTempC: l.cabinTempC !== undefined ? l.cabinTempC : null,
             cabinHvacMode: resolveHvacMode(this.hvacState, l.cabinTempC),
@@ -5088,5 +5241,6 @@ module.exports = {
     decodePositiveEngagement, decodeSailingState, decodeSportPowertrain, decodeBasicDataSetExtras,
     decodeDscPressure, decodeDscPedal, decodeDscRegen, bcToL100, bcEvToKmPerKwh, decodeResetOption, decodeResetLogicData,
     flagActive, gearOf, stageOf, selectionOf, programOf, driveModeOf, decodeMDriveGearbox,
+    decodeAccLongitudinal, decodeAccSteeringWheel, decodeAccXad,
     decodeVehiclePartType, decodeVehicleType, decodeGearboxSecure, decodeHudHardware,
 };

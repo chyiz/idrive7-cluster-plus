@@ -281,8 +281,17 @@
       "displayForesight": "s"
     },
     "de.bmw.dass.driverassistanceapplications.TrafficSignDisplayControl": {
-      "_optional": "driver assistance foresight road hazard events and takeover requests",
-      "displayForesight": "s"
+      "_optional": "driver assistance foresight road hazard events, takeover requests, and longitudinal ACC/cruise status",
+      "displayForesight": "s",
+      "displayDriverAssistanceLongitudinal": "s"
+    },
+    "de.bmw.dass.driverassistanceapplications.DisplayDriverAssistanceLateralCoordinated": {
+      "_optional": "steering-assist icon display state for Sport + ACC layout relocation",
+      "displaySteeringWheel": "s"
+    },
+    "de.bmw.dass.driverassistanceapplications.StatusDisplayXADAndSpeed": {
+      "_optional": "assisted driving gap display state for Sport + ACC layout relocation",
+      "statusDisplayXAD": "s"
     },
     "de.bmw.infotainment.navigation.traffic2.TrafficInformation2": {
       "_optional": "BMW traffic and road hazard warning pop-ups for HUD alerts and auto-yield",
