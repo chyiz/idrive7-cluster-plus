@@ -611,10 +611,11 @@ const STOCK_EQ_CELLS = [
  * Generate a cached stock-BMW 6x6 equalizer default album cover (176x176 RGBA foreground +
  * 256x256 RGB zoomed neutral grid backdrop) matching iDrive 7's native cluster Media placeholder.
  */
-function buildStockDefaultCover(driveMode, active) {
+function buildStockDefaultCover(driveMode, active, themeAccent) {
     const dm = driveMode === 'eco' ? 'eco' : (driveMode === 'sport' ? 'sport' : 'comfort');
+    const ta = themeAccent === 'crimson' ? 'crimson' : (themeAccent === 'blue' ? 'blue' : '');
     const isAct = active !== false;
-    const key = dm + ':' + (isAct ? '1' : '0');
+    const key = dm + ':' + ta + ':' + (isAct ? '1' : '0');
     if (_defaultCoverCache[key]) return _defaultCoverCache[key];
 
     const side = 176;
@@ -634,7 +635,7 @@ function buildStockDefaultCover(driveMode, active) {
 
     const heroRgb = dm === 'eco'
         ? [82, 210, 255]
-        : (dm === 'sport' ? [232, 76, 70] : [214, 222, 232]);
+        : ((dm === 'sport' || ta === 'crimson') ? [232, 76, 70] : [214, 222, 232]);
     const greyRgb = [174, 182, 192];
     const actMul = isAct ? 1.0 : 0.78;
 

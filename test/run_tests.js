@@ -11819,11 +11819,11 @@ function inBox(x, y, box) {
         assert.strictEqual(ov.layers.pos_guide_0, undefined, 'Position guide must clear immediately once moving');
     });
 
-    /* Sport mode cluster adaptation: PHEV/ICE enum codes, de-duplication, compact brake rail & crimson theme */
-    await test('Sport mode adapts PHEV layout (compact brake rail, Boost+Torque subline, gear hide) & crimson color theme', async () => {
+    /* Sport mode & vehicle-aware cluster theme: neutral utility labels, ICE/PHEV/BEV accent rules, de-duplication & compact brake rail */
+    await test('Sport mode adapts PHEV layout (compact brake rail, Boost+Torque subline, gear hide) & vehicle-aware theme with neutral labels', async () => {
         const { driveModeOf } = require(path.join(APP_DIR, 'signals'));
         const {
-            OverlayRenderer, clusterThemePalette, BRAKE_RAIL_BASE, BRAKE_RAIL_ICE_BASE,
+            OverlayRenderer, resolveClusterAccentTheme, clusterThemePalette, BRAKE_RAIL_BASE, BRAKE_RAIL_ICE_BASE,
         } = require(path.join(APP_DIR, 'overlay_renderer'));
 
         // 1. G30 BN2020 ActualValueModeDrivingExperience2 numeric & string enum coverage (incl. PHEV Sport & Boost)
@@ -11838,12 +11838,29 @@ function inBox(x, y, box) {
         assert.strictEqual(driveModeOf(17), 'comfort'); // PHEV_HYBRID_STANDARD
         assert.strictEqual(driveModeOf(63), null);     // SIGNAL_UNBEFUELLT
 
-        const sportTh = clusterThemePalette('sport');
-        const normTh = clusterThemePalette('comfort');
-        assert.strictEqual(sportTh.isSport, true);
-        assert.strictEqual(normTh.isSport, false);
+        // Vehicle-aware BMW cluster accent theme:
+        //   - ICE: Comfort/Adaptive/Comfort+ & Sport -> crimson; Eco Pro -> blue
+        //   - PHEV: Hybrid/Eco/Electric -> blue; Sport -> crimson
+        //   - BEV (e.g. iX3): Comfort/Eco -> blue; Sport -> crimson
+        assert.strictEqual(resolveClusterAccentTheme('comfort', 'ice'), 'crimson');
+        assert.strictEqual(resolveClusterAccentTheme('sport', 'ice'), 'crimson');
+        assert.strictEqual(resolveClusterAccentTheme('eco', 'ice'), 'blue');
+        assert.strictEqual(resolveClusterAccentTheme('comfort', 'phev'), 'blue');
+        assert.strictEqual(resolveClusterAccentTheme('eco', 'phev'), 'blue');
+        assert.strictEqual(resolveClusterAccentTheme('sport', 'phev'), 'crimson');
+        assert.strictEqual(resolveClusterAccentTheme('comfort', 'bev'), 'blue');
+        assert.strictEqual(resolveClusterAccentTheme('eco', 'bev'), 'blue');
+        assert.strictEqual(resolveClusterAccentTheme('sport', 'bev'), 'crimson');
+
+        const sportTh = clusterThemePalette('sport', 'phev');
+        const iceComfTh = clusterThemePalette('comfort', 'ice');
+        const phevHybTh = clusterThemePalette('comfort', 'phev');
+        assert.strictEqual(sportTh.isCrimson, true);
+        assert.strictEqual(iceComfTh.isCrimson, true);
+        assert.strictEqual(phevHybTh.isCrimson, false);
         assert(sportTh.progFill[0] > sportTh.progFill[2] + 100, 'Sport media progress fill must be crimson-red');
-        assert(normTh.progFill[2] > normTh.progFill[0] + 100, 'Comfort media progress fill must remain cyan-blue');
+        assert(iceComfTh.progFill[0] > iceComfTh.progFill[2] + 100, 'ICE Comfort media progress fill must be crimson-red');
+        assert(phevHybTh.progFill[2] > phevHybTh.progFill[0] + 100, 'PHEV Hybrid media progress fill must remain cyan-blue');
 
         const ov = new OverlayRenderer({ allowPanel: true });
         const settings = {
@@ -11878,30 +11895,51 @@ function inBox(x, y, box) {
             };
         };
 
-        // 2. Comfort PHEV: wide brake rail at 1280, below_speed includes RPM + boost, gear visible in normal D
+        // 2. Hybrid PHEV: wide brake rail at 1280, below_speed includes RPM + boost, gear visible in normal D
         ov.render(mkSportModel({ telemetry: { driveMode: 'comfort' } }), settings, 10000);
         assert.strictEqual(ov.lastSummary.sportMode, false);
+        assert.strictEqual(ov.lastSummary.clusterAccentTheme, 'blue');
         assert.strictEqual(ov.lastSummary.compactBrakeRail, false);
-        assert.strictEqual(ov.layers.brake_rail.rect.x, BRAKE_RAIL_BASE.x, 'Comfort PHEV must keep wide brake rail');
-        assert(ov.lastSummary.subText.indexOf('3200 RPM') >= 0, 'Comfort gas subline must keep RPM: ' + ov.lastSummary.subText);
-        assert.strictEqual(ov.layers.gear_d.visible, true, 'gear_d must show in Comfort D');
+        assert.strictEqual(ov.layers.brake_rail.rect.x, BRAKE_RAIL_BASE.x, 'Hybrid PHEV must keep wide brake rail');
+        assert(ov.lastSummary.subText.indexOf('3200 RPM') >= 0, 'Hybrid gas subline must keep RPM: ' + ov.lastSummary.subText);
+        assert.strictEqual(ov.layers.gear_d.visible, true, 'gear_d must show in Hybrid D');
 
-        // Sample Media progress fill pixel (y=445, x=60 inside filled 35% of bar x=42..398) -> cyan in Comfort
         const samplePx = (cv, x, y) => {
             const o = (y * cv.w + x) * 4;
             return [cv.d[o], cv.d[o + 1], cv.d[o + 2], cv.d[o + 3]];
         };
+        const assertBandNeutral = (cv, y0, y1, label) => {
+            let maxDiff = 0, lit = 0;
+            for (let y = y0; y <= y1; y++) {
+                for (let x = 0; x < cv.w; x++) {
+                    const p = samplePx(cv, x, y);
+                    if (p[3] > 140) {
+                        lit++;
+                        const diff = Math.abs(p[0] - p[2]);
+                        if (diff > maxDiff) maxDiff = diff;
+                    }
+                }
+            }
+            assert(lit > 10 && maxDiff <= 24, label + ' must stay neutral gray (lit=' + lit + ', max|R-B|=' + maxDiff + ')');
+        };
+        // Verify SOC, CABIN, 12V labels are neutral in Hybrid mode (no faint blue tint!)
+        assertBandNeutral(ov.layers.hv_soc_gauge.cv, 6, 22, 'Hybrid SOC label');
+        assertBandNeutral(ov.layers.cabin_temp.cv, 4, 19, 'Hybrid CABIN label');
+        assertBandNeutral(ov.layers.corner_right.cv, 40, 58, 'Hybrid 12V corner_right');
+
         const progComfort = samplePx(ov.layers.right_widget.cv, 72, 445);
-        assert(progComfort[2] > progComfort[0] + 100, 'Comfort Media progress bar must be cyan: ' + JSON.stringify(progComfort));
+        assert(progComfort[2] > progComfort[0] + 100, 'PHEV Hybrid Media progress bar must be cyan: ' + JSON.stringify(progComfort));
 
         // 3. Switch to Sport mode on PHEV:
         //    - Panel stays active (NEVER auto-paused!)
         //    - Brake rail switches to compact BRAKE_RAIL_ICE_BASE (x=1226) to clear BMW's Sport '1/min x1000' tachometer label
         //    - below_speed Line 2 swaps redundant RPM for Boost + Torque
         //    - Media progress bar repaints immediately to Sport crimson red
+        //    - Utility labels (SOC, CABIN, 12V, unlit brake rail) stay strictly neutral (NOT crimson!)
         ov.render(mkSportModel({ telemetry: { driveMode: 'sport' } }), settings, 10250);
         assert.strictEqual(ov.lastSummary.panelAllowed, true, 'Sport mode must keep cluster overlay active (never auto-pause)');
         assert.strictEqual(ov.lastSummary.sportMode, true);
+        assert.strictEqual(ov.lastSummary.clusterAccentTheme, 'crimson');
         assert.strictEqual(ov.lastSummary.compactBrakeRail, true);
         assert.strictEqual(ov.layers.brake_rail.rect.x, BRAKE_RAIL_ICE_BASE.x, 'PHEV Sport must switch brake rail to compact ICE pocket clear of 1/min x1000');
         assert(ov.lastSummary.subText.indexOf('RPM') < 0, 'Sport warm gas subline must omit redundant RPM: ' + ov.lastSummary.subText);
@@ -11910,14 +11948,33 @@ function inBox(x, y, box) {
         const progSport = samplePx(ov.layers.right_widget.cv, 72, 445);
         assert(progSport[0] > progSport[2] + 100, 'Sport Media progress bar must switch to crimson red: ' + JSON.stringify(progSport));
 
-        // Unlit brake rail segment in Sport must be warm dark crimson (R > B)
+        // Utility labels & unlit brake rail stay neutral in Sport mode (no overdone crimson!)
+        assertBandNeutral(ov.layers.hv_soc_gauge.cv, 6, 22, 'Sport SOC label');
+        assertBandNeutral(ov.layers.cabin_temp.cv, 4, 19, 'Sport CABIN label');
+        assertBandNeutral(ov.layers.corner_right.cv, 40, 58, 'Sport 12V corner_right');
         const brCv = ov.layers.brake_rail.cv;
-        let warmRailPx = 0;
+        let neutralRailPx = 0;
         for (let x = 2; x < BRAKE_RAIL_ICE_BASE.activeW - 2; x++) {
             const p = samplePx(brCv, x, 24);
-            if (p[3] > 80 && p[0] > p[2] + 20) warmRailPx++;
+            if (p[3] > 80 && Math.abs(p[0] - p[2]) <= 20) neutralRailPx++;
         }
-        assert(warmRailPx > 40, 'Sport unlit brake rail must use warm crimson track, got warm px=' + warmRailPx);
+        assert(neutralRailPx > 40, 'Unlit brake rail must stay neutral charcoal across drive modes, got px=' + neutralRailPx);
+
+        // 3b. ICE car in Comfort/Adaptive mode uses crimson theme on Media progress bar (while ECO PRO uses blue)
+        ov.render(mkSportModel({
+            profile: { vehicleType: 'ice', engineOn: true, mode: 'gas_warm', isEv: false, isCold: false },
+            telemetry: { driveMode: 'comfort' },
+        }), settings, 10350);
+        assert.strictEqual(ov.lastSummary.clusterAccentTheme, 'crimson');
+        const progIceComf = samplePx(ov.layers.right_widget.cv, 72, 445);
+        assert(progIceComf[0] > progIceComf[2] + 100, 'ICE Comfort/Adaptive Media progress bar must use crimson theme: ' + JSON.stringify(progIceComf));
+        ov.render(mkSportModel({
+            profile: { vehicleType: 'ice', engineOn: true, mode: 'gas_warm', isEv: false, isCold: false },
+            telemetry: { driveMode: 'eco' },
+        }), settings, 10400);
+        assert.strictEqual(ov.lastSummary.clusterAccentTheme, 'blue');
+        const progIceEco = samplePx(ov.layers.right_widget.cv, 72, 445);
+        assert(progIceEco[2] > progIceEco[0] + 100, 'ICE Eco Pro Media progress bar must use blue theme: ' + JSON.stringify(progIceEco));
 
         // 4. Cold engine in Sport MUST preserve cold RPM ceiling safety readout
         ov.render(mkSportModel({
@@ -11932,7 +11989,7 @@ function inBox(x, y, box) {
         ov.render(mkSportModel({ telemetry: { driveMode: 'sport', program: 'D', gear: 3, bmwShowingGear: true } }), settings, 11000);
         assert.strictEqual(ov.layers.gear_d.visible, false, 'gear_d must hide when BMW reports bmwShowingGear=true');
 
-        // 6. Efficiency widget in Sport gas mode uses crimson-coral bar & red-tinted headers (and dots pill turns warm crimson on BC press)
+        // 6. Efficiency widget in Sport gas mode uses crimson-coral bar while page dots stay clean neutral graphite
         ov.render(mkSportModel({
             telemetry: {
                 driveMode: 'sport',
@@ -11951,7 +12008,7 @@ function inBox(x, y, box) {
         assert(sportBarRed > 400, 'Sport Gas Efficiency chevron bar must render crimson-coral fill, got ' + sportBarRed);
         assert.strictEqual(ov.layers.right_dots.visible, true);
         const dotPillPx = samplePx(ov.layers.right_dots.cv, Math.round(ov.layers.right_dots.cv.w / 2) - 24, 5);
-        assert(dotPillPx[0] >= dotPillPx[2], 'Sport page-dots pill must shift to warm crimson tint: ' + JSON.stringify(dotPillPx));
+        assert(Math.abs(dotPillPx[0] - dotPillPx[2]) <= 16, 'Page-dots pill must stay clean neutral graphite: ' + JSON.stringify(dotPillPx));
     });
 
     await test('Russian (ru) catalog parity with es.json, placeholders, Cyrillic glyph coverage & iDrive language decoding', () => {
