@@ -65,6 +65,17 @@ const PAGE_DOTS_TOTAL_MS = PAGE_DOTS_HOLD_MS + PAGE_DOTS_FADE_MS;
 const ALERT_CYCLE_MS = 4000;
 const RIGHT_DOTS_W = 200;
 const RIGHT_DOTS_H = 20;
+const DOTS_FADE_FS = [
+    '#version 100',
+    'precision mediump float;',
+    'uniform sampler2D u_tex;',
+    'uniform float u_alpha;',
+    'varying vec2 v_uv;',
+    'void main() {',
+    '    vec4 c = texture2D(u_tex, v_uv);',
+    '    gl_FragColor = vec4(c.rgb, c.a * u_alpha);',
+    '}',
+].join('\n');
 const BOLT_ROWS = [
     [4, 3], [3, 4], [3, 3], [2, 4], [1, 4],
     [0, 8], [0, 8],
@@ -1298,6 +1309,7 @@ class OverlayRenderer {
     }
 
     isPageDotsFading(nowMs) {
+        if (this._canUseDotsGpu() && this.layers.right_dots && this.layers.right_dots.isEffect) return false;
         if (!(this._pageDotsStartMs > 0)) return false;
         const now = typeof nowMs === 'number' && isFinite(nowMs) ? nowMs : Date.now();
         const age = now - this._pageDotsStartMs;
@@ -1308,10 +1320,85 @@ class OverlayRenderer {
         let sum = 0;
         const keys = Object.keys(this.layers);
         for (let i = 0; i < keys.length; i++) {
-            const r = this.layers[keys[i]].rect;
-            sum += r.w * r.h * 8; // Compositor counts image layers 2x RGBA
+            const l = this.layers[keys[i]];
+            if (l.isEffect && !l.assetRef) continue;
+            const r = l.rect;
+            sum += r.w * r.h * 8; // Compositor counts image layers and rgba8 assets 2x RGBA
         }
         return sum;
+    }
+
+    _canUseDotsGpu() {
+        return Boolean(
+            this.cr &&
+            typeof this.cr.effect === 'function' &&
+            typeof this.cr.asset === 'function' &&
+            typeof this.cr.bind === 'function' &&
+            typeof this.cr.uniform === 'function' &&
+            typeof this.cr.animate === 'function'
+        );
+    }
+
+    _ensureDotsGpuLayer(rect) {
+        const existing = this.layers.right_dots;
+        if (existing && existing.isEffect) {
+            if (!existing.cv) {
+                existing.cv = new Canvas(existing.rect.w, existing.rect.h);
+                existing.prevBuf = null;
+                existing.paintKey = '';
+            }
+            if (existing.rect.x !== rect.x || existing.rect.y !== rect.y) {
+                existing.rect.x = rect.x;
+                existing.rect.y = rect.y;
+                if (this.cr) this.cr.set(existing.ref, { x: rect.x, y: rect.y });
+            }
+            return existing;
+        }
+        if (!this.cr) return null;
+        const assetRef = this.cr.asset({
+            target: 'panel',
+            format: 'rgba8',
+            w: rect.w,
+            h: rect.h,
+            sampling: 'nearest',
+            wrap: 'clamp',
+        });
+        if (!assetRef) return null;
+        const ref = this.cr.effect({
+            target: 'panel',
+            klass: 'overlay',
+            z: 16,
+            x: rect.x,
+            y: rect.y,
+            w: rect.w,
+            h: rect.h,
+            visible: false,
+            contend: true,
+            fs: DOTS_FADE_FS,
+        });
+        if (!ref) {
+            if (typeof this.cr.drop === 'function') this.cr.drop(assetRef);
+            return null;
+        }
+        this.cr.bind(ref, 'u_tex', assetRef);
+        this.cr.uniform(ref, 'u_alpha', [1]);
+        const entry = {
+            ref,
+            assetRef,
+            isEffect: true,
+            fadeAnimId: 0,
+            lastAnimStartMs: -Infinity,
+            target: 'panel',
+            rect: { x: rect.x, y: rect.y, w: rect.w, h: rect.h },
+            cv: new Canvas(rect.w, rect.h),
+            prevBuf: null,
+            paintKey: '',
+            hiddenSinceMs: 0,
+            visible: false,
+            contend: true,
+        };
+        this.layers.right_dots = entry;
+        return entry;
     }
 
     layerCount() {
@@ -1486,7 +1573,7 @@ class OverlayRenderer {
             const l = this.layers[n];
             if (!l || !l._wantVisible || l.visible) continue;
             const crLayer = (this.cr && this.cr.layers && typeof this.cr.layers.get === 'function')
-                ? this.cr.layers.get(l.ref) : null;
+                ? this.cr.layers.get(l.assetRef || l.ref) : null;
             const queued = Boolean(crLayer && (crLayer.whole || (crLayer.dirty && crLayer.dirty.length > 0)));
             if (queued) {
                 anyStillQueued = true;
@@ -1516,7 +1603,7 @@ class OverlayRenderer {
         this._upload(name, forceWhole, dirtyBand);
         l._wantVisible = true;
         if (!l.visible && this.cr && this.cr.layers && typeof this.cr.layers.get === 'function') {
-            const crLayer = this.cr.layers.get(l.ref);
+            const crLayer = this.cr.layers.get(l.assetRef || l.ref);
             const stillQueued = Boolean(crLayer && (crLayer.whole || (crLayer.dirty && crLayer.dirty.length > 0)));
             if (stillQueued) {
                 this._hookDrainFlush();
@@ -1529,9 +1616,10 @@ class OverlayRenderer {
     _upload(name, forceWhole, dirtyBand) {
         const l = this.layers[name];
         if (!l || !l.cv || !this.cr) return;
+        const targetRef = l.assetRef || l.ref;
         const nowBuf = Buffer.from(l.cv.d.buffer, l.cv.d.byteOffset, l.cv.d.length);
         if (forceWhole || !l.prevBuf || l.prevBuf.length !== nowBuf.length) {
-            this.cr.pixels(l.ref, null, nowBuf);
+            this.cr.pixels(targetRef, null, nowBuf);
             if (l.prevBuf && l.prevBuf.length === nowBuf.length) {
                 nowBuf.copy(l.prevBuf);
             } else {
@@ -1556,7 +1644,7 @@ class OverlayRenderer {
         let dirtyBytes = 0;
         for (let i = 0; i < rects.length; i++) dirtyBytes += rects[i].w * rects[i].h * 4;
         if (dirtyBytes > nowBuf.length * 0.72) {
-            this.cr.pixels(l.ref, null, nowBuf);
+            this.cr.pixels(targetRef, null, nowBuf);
             this.bytesSent += nowBuf.length;
             if (hasBand) {
                 const b0 = Math.max(0, Math.floor(dirtyBand.y0)) * rowBytes;
@@ -1567,7 +1655,7 @@ class OverlayRenderer {
             }
         } else {
             const packed = packRects(nowBuf, l.rect.w, rects, this);
-            this.cr.pixels(l.ref, rects, packed);
+            this.cr.pixels(targetRef, rects, packed);
             this.bytesSent += packed.length;
             for (let i = 0; i < rects.length; i++) {
                 const r = rects[i];
@@ -1593,9 +1681,11 @@ class OverlayRenderer {
             this._lastSlotConfAt = Date.now();
             const keys = Object.keys(this.layers);
             for (let i = 0; i < keys.length; i++) {
-                this.layers[keys[i]].prevBuf = null;
-                this.layers[keys[i]].paintKey = '';
-                if (!cr.preload) this.layers[keys[i]].preload = false;
+                const lyr = this.layers[keys[i]];
+                lyr.prevBuf = null;
+                lyr.paintKey = '';
+                if (lyr.lastAnimStartMs !== undefined) lyr.lastAnimStartMs = -Infinity;
+                if (!cr.preload) lyr.preload = false;
             }
             this._flushPendingVisible();
             this.log.info('cluster-render ready (panelSlot=' + this.slotStatus.panelSlot + ', canPanel=' + this.canUsePanel() + ')');
@@ -2726,25 +2816,68 @@ class OverlayRenderer {
                     w: RIGHT_DOTS_W,
                     h: RIGHT_DOTS_H,
                 };
-                const lDots = this._ensureOrLocal('right_dots', Object.assign({ target: 'panel', visible: false, z: 16 }, dotsRect));
-                const alphaBucket = Math.round(pageDotsAlpha * 255);
                 const alertSevSig = dotCycle.map((p) => {
                     if (String(p).indexOf('alert:') !== 0) return '';
                     const a = alertsByPage[String(p).slice(6)];
                     return a ? (a.severity === 'red' ? 'R' : 'A') : 'A';
                 }).join('');
-                const dotsKey = dotCycle.length + ':' + pageDotsIdx + ':' + (dotCycle[dotCycle.length - 1] === 'off' ? 1 : 0) + ':' + alertSevSig + ':' + alphaBucket;
-                const dotsPainted = this._layerNeedsPaint(lDots, dotsKey) || dotsKey !== this.lastRightDotsKey;
-                if (dotsPainted) {
-                    this._paintRightPageDots(lDots.cv, dotCycle, pageDotsIdx, pageDotsAlpha, alertsByPage);
-                    this.lastRightDotsKey = dotsKey;
-                    lDots.paintKey = dotsKey;
+                const dotsStaticKey = dotCycle.length + ':' + pageDotsIdx + ':' + (dotCycle[dotCycle.length - 1] === 'off' ? 1 : 0) + ':' + alertSevSig;
+                if (this._canUseDotsGpu()) {
+                    const lDots = this._ensureDotsGpuLayer(dotsRect);
+                    const dotsPainted = this._layerNeedsPaint(lDots, dotsStaticKey) || dotsStaticKey !== this.lastRightDotsKey;
+                    if (dotsPainted) {
+                        this._paintRightPageDots(lDots.cv, dotCycle, pageDotsIdx, 1.0, alertsByPage);
+                        this.lastRightDotsKey = dotsStaticKey;
+                        lDots.paintKey = dotsStaticKey;
+                    }
+                    this._finishLayer('right_dots', lDots, dotsPainted);
+                    if (lDots.lastAnimStartMs !== this._pageDotsStartMs) {
+                        const dotAge = Math.max(0, now - this._pageDotsStartMs);
+                        const holdRem = Math.max(0, Math.round(PAGE_DOTS_HOLD_MS - dotAge));
+                        const totalRem = Math.max(16, Math.round(PAGE_DOTS_TOTAL_MS - dotAge));
+                        const keys = holdRem > 0
+                            ? ('0:1 ' + holdRem + ':1 ' + totalRem + ':0')
+                            : ('0:' + pageDotsAlpha.toFixed(3) + ' ' + totalRem + ':0');
+                        const interp = this.cr.curves ? 'ease_out' : 'linear';
+                        this.cr.uniform(lDots.ref, 'u_alpha', [holdRem > 0 ? 1 : pageDotsAlpha]);
+                        lDots.fadeAnimId = this.cr.animate(lDots.ref, {
+                            anim: lDots.fadeAnimId || undefined,
+                            property: 'uniform',
+                            name: 'u_alpha',
+                            keys,
+                            loop: false,
+                            interp,
+                        });
+                        lDots.lastAnimStartMs = this._pageDotsStartMs;
+                    }
+                } else {
+                    const lDots = this._ensureOrLocal('right_dots', Object.assign({ target: 'panel', visible: false, z: 16 }, dotsRect));
+                    const alphaBucket = Math.round(pageDotsAlpha * 255);
+                    const dotsKey = dotsStaticKey + ':' + alphaBucket;
+                    const dotsPainted = this._layerNeedsPaint(lDots, dotsKey) || dotsKey !== this.lastRightDotsKey;
+                    if (dotsPainted) {
+                        this._paintRightPageDots(lDots.cv, dotCycle, pageDotsIdx, pageDotsAlpha, alertsByPage);
+                        this.lastRightDotsKey = dotsKey;
+                        lDots.paintKey = dotsKey;
+                    }
+                    this._finishLayer('right_dots', lDots, dotsPainted);
                 }
-                this._finishLayer('right_dots', lDots, dotsPainted);
             } else {
+                const lDots = this.layers.right_dots;
+                if (lDots && lDots.isEffect && lDots.fadeAnimId && this.cr && typeof this.cr.stop === 'function') {
+                    this.cr.stop(lDots.ref, lDots.fadeAnimId);
+                    lDots.fadeAnimId = 0;
+                    lDots.lastAnimStartMs = -Infinity;
+                }
                 this._setVisible('right_dots', false, now);
             }
         } else {
+            const lDots = this.layers.right_dots;
+            if (lDots && lDots.isEffect && lDots.fadeAnimId && this.cr && typeof this.cr.stop === 'function') {
+                this.cr.stop(lDots.ref, lDots.fadeAnimId);
+                lDots.fadeAnimId = 0;
+                lDots.lastAnimStartMs = -Infinity;
+            }
             PANEL_ALL_LAYERS.forEach((n) => this._setVisible(n, false, now));
         }
 

@@ -12741,6 +12741,109 @@ function inBox(x, y, box) {
         ovLeg.close();
     });
 
+    await test('GPU-animated right_dots fade uploads 1 asset frame and uses ease_out curve when supported', async () => {
+        const { OverlayRenderer } = require(path.join(APP_DIR, 'overlay_renderer'));
+        const { ClusterRender } = require(path.join(APP_DIR, 'lib', 'upstream', 'cluster_render_client'));
+
+        function makeCR(helloFlags) {
+            const ops = [];
+            const frames = [];
+            class InMemCR extends ClusterRender {
+                _open() {
+                    if (this.closed || this.sock) return;
+                    const clientEnd = new EventEmitter();
+                    clientEnd.write = (buf) => {
+                        let off = 0;
+                        while (buf.length - off >= 5) {
+                            const len = buf.readUInt32LE(off);
+                            const type = buf[off + 4];
+                            const body = buf.slice(off + 5, off + 4 + len);
+                            off += 4 + len;
+                            if (type === 0x4a) {
+                                const msg = JSON.parse(body.toString('utf8'));
+                                ops.push(msg);
+                                if (msg.op === 'hello') {
+                                    const ev = Buffer.from(JSON.stringify(Object.assign({
+                                        ev: 'hello', backend: 'id7', targets: 'panel:1920x720', proto: 1,
+                                    }, helloFlags)), 'utf8');
+                                    const pkt = Buffer.alloc(5 + ev.length);
+                                    pkt.writeUInt32LE(ev.length + 1, 0);
+                                    pkt[4] = 0x4a;
+                                    ev.copy(pkt, 5);
+                                    setImmediate(() => clientEnd.emit('data', pkt));
+                                }
+                            } else if (type === 0x46) {
+                                frames.push({ ref: body.readUInt32LE(0), bytes: body.length });
+                            }
+                        }
+                        return true;
+                    };
+                    clientEnd.destroy = () => setImmediate(() => clientEnd.emit('close'));
+                    this.sock = clientEnd;
+                    this.blocked = false;
+                    this.connected = false;
+                    this.inbuf = Buffer.alloc(0);
+                    clientEnd.on('data', (d) => { if (this.sock === clientEnd) this._data(d); });
+                    clientEnd.on('close', () => { if (this.sock === clientEnd) { this.sock = null; this.ready = false; this.connected = false; } });
+                    this.connected = true;
+                    this._send({ op: 'hello', app: this.app, proto: 1 });
+                }
+            }
+            return { InMemCR, ops, frames };
+        }
+
+        const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+        const mkModel = (bcStep) => ({
+            units: unitsMod.US_PRESET,
+            lang: 'en',
+            profile: { vehicleType: 'phev', engineOn: false, mode: 'ev_drive', isEv: true, isCold: false },
+            efficiency: { evKmPerKwh: 5.0, fuelLPer100km: null, isDfco: false },
+            telemetry: {
+                speedKmh: 70, rpm: 0, hvKw: 12, soc: 65, stage: 'D', program: 'D', gear: 5,
+                media: { active: true, playing: true, title: 'Song', artist: 'Artist', bcStep },
+            },
+        });
+        const cfg = { enabled: true, hudMode: 'off', clusterSlotMode: 'panel_only', rightWidgetMode: 'MEH', widgetOrder: ['media', 'efficiency', 'health'] };
+
+        // 1. Modern daemon with curves: 1
+        const modern = makeCR({ curves: 1 });
+        const ov = new OverlayRenderer({ ClusterRender: modern.InMemCR, allowPanel: true });
+        ov.connect();
+        await wait(30);
+        ov.render(mkModel(0), cfg, 10000);
+        ov.render(mkModel(1), cfg, 11000); // triggers page dots
+        assert.strictEqual(ov.layers.right_dots.isEffect, true);
+        const dotAssetRef = ov.layers.right_dots.assetRef;
+        const dotLayerRef = ov.layers.right_dots.ref;
+        assert(dotAssetRef > 0 && dotLayerRef > 0);
+        assert.strictEqual(ov.isPageDotsFading(13500), false, 'GPU-animated dots must not wake 20Hz laneAnimTimer');
+        // Step through fade window — must upload exactly 1 asset frame total
+        [13300, 13500, 13700, 13900].forEach((ts) => ov.render(mkModel(1), cfg, ts));
+        const dotFrames = modern.frames.filter((f) => f.ref === dotAssetRef);
+        assert.strictEqual(dotFrames.length, 1, 'GPU right_dots fade must upload asset exactly once, got ' + dotFrames.length);
+        const animOps = modern.ops.filter((m) => m.op === 'animate' && m.ref === dotLayerRef);
+        assert.strictEqual(animOps.length, 1);
+        assert.strictEqual(animOps[0].property, 'uniform');
+        assert.strictEqual(animOps[0].name, 'u_alpha');
+        assert.strictEqual(animOps[0].interp, 'ease_out');
+        // After 3.0s: hides right_dots and stops animation
+        ov.render(mkModel(1), cfg, 14100);
+        assert.strictEqual(ov.layers.right_dots.visible, false);
+        assert(modern.ops.some((m) => m.op === 'stop' && m.ref === dotLayerRef), 'must stop animation when dots hide');
+        ov.close();
+
+        // 2. Legacy daemon without curves uses linear interpolation
+        const legacy = makeCR({});
+        const ovLeg = new OverlayRenderer({ ClusterRender: legacy.InMemCR, allowPanel: true });
+        ovLeg.connect();
+        await wait(30);
+        ovLeg.render(mkModel(0), cfg, 10000);
+        ovLeg.render(mkModel(1), cfg, 11000);
+        const legAnim = legacy.ops.find((m) => m.op === 'animate' && m.ref === ovLeg.layers.right_dots.ref);
+        assert(legAnim && legAnim.interp === 'linear', 'legacy daemon without curves must use linear interp');
+        ovLeg.close();
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {
