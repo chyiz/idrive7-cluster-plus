@@ -72,12 +72,13 @@ function roundLanePath(path, r, headRun) {
     return out;
 }
 
-function laneGlyphSpec(dir, hasStraight, stemX) {
+function laneGlyphSpec(dir, hasStraight, stemX, isMulti) {
     const d = String(dir || '');
     const mir = laneDirSide(d);
     const sx = typeof stemX === 'number' ? stemX : 0;
+    const multi = typeof isMulti === 'boolean' ? isMulti : Boolean(hasStraight);
     if (/UTURN|U_TURN/.test(d)) {
-        if (!hasStraight) {
+        if (!multi) {
             // Full-height standalone U-turn with wide open hairpin channel
             const p = [[12, 35], [12, -14]];
             for (let i = 1; i <= 8; i++) {
@@ -94,21 +95,31 @@ function laneGlyphSpec(dir, hasStraight, stemX) {
             p.push([localSx + 10 + 10 * Math.cos(a), -10 - 10 * Math.sin(a)]);
         }
         p.push([localSx + 20, 15]);
-        return { path: p, mir, head: 0.74, round: 0, widthScale: 0.84 };
+        return { path: p, mir, head: 0.72, round: 0, widthScale: 0.78 };
     }
     const deg = laneTurnDeg(d);
-    if (deg === 0) return { path: [[sx, 35], [sx, -37]], mir: 1, head: 1.0, round: 0 };
-    if (!hasStraight) {
+    if (deg === 0) {
+        return multi
+            ? { path: [[sx, 35], [sx, -37]], mir: 1, head: 0.92, round: 0, widthScale: 0.82 }
+            : { path: [[sx, 35], [sx, -37]], mir: 1, head: 1.0, round: 0 };
+    }
+    if (!multi) {
         // Standalone turning lane: full-height stem + rounded bend so turning lanes match straight height
         if (deg === 90) return { path: [[-8, 35], [-8, -15], [25, -15]], mir, head: 0.96, round: 9 };
         if (deg === 45) return { path: [[-4, 35], [-4, -1], [24, -31]], mir, head: 0.96, round: 9 };
         return { path: [[-10, 35], [-10, -16], [23, 17]], mir, head: 0.92, round: 9 };
     }
-    // Combo lane (straight + turn): stem shifted slightly opposite the turn so the arm has clear horizontal neck
+    // Multi-direction combo lane (straight + turn OR left + right): share ONE stem so arrows never cross or fuse
     const localSx = sx * mir;
-    if (deg === 90) return { path: [[localSx, 35], [localSx, 3], [27, 3]], mir, head: 0.80, round: 7 };
-    if (deg === 45) return { path: [[localSx, 35], [localSx, 7], [26, -18]], mir, head: 0.82, round: 7 };
-    return { path: [[localSx, 35], [localSx, -2], [24, 21]], mir, head: 0.80, round: 7 };
+    if (deg === 90) {
+        const by = hasStraight ? 3 : -4;
+        return { path: [[localSx, 35], [localSx, by], [hasStraight ? 27 : 26, by]], mir, head: 0.76, round: 6, widthScale: 0.78 };
+    }
+    if (deg === 45) {
+        const by = hasStraight ? 7 : -2;
+        return { path: [[localSx, 35], [localSx, by], [26, hasStraight ? -18 : -28]], mir, head: 0.78, round: 6, widthScale: 0.78 };
+    }
+    return { path: [[localSx, 35], [localSx, -2], [24, 21]], mir, head: 0.76, round: 6, widthScale: 0.78 };
 }
 
 function drawLaneArrowPath(cv, path, X, Y, s, W, col, headScale) {
@@ -351,6 +362,7 @@ function drawBoldLaneArrows(cv, lane, cx, cy, cellW, cellH, col, dim) {
         return;
     }
 
+    const isMulti = allDirs.length > 1;
     const hasStraight = allDirs.some((d) => d === 'STRAIGHT_ON');
     const hasLeft = allDirs.some((d) => /LEFT/.test(String(d || '')));
     const hasRight = allDirs.some((d) => /RIGHT/.test(String(d || '')));
@@ -374,14 +386,14 @@ function drawBoldLaneArrows(cv, lane, cx, cy, cellW, cellH, col, dim) {
     }
 
     // Shift shared stem away from a one-sided combo turn (or away from a tucked side badge)
-    let stemX = hasStraight ? (hasRight && !hasLeft ? -7 : (hasLeft && !hasRight ? 7 : 0)) : 0;
+    let stemX = hasStraight ? (hasRight && !hasLeft ? -9 : (hasLeft && !hasRight ? 9 : 0)) : 0;
     if (badgeMode === 'tuck_side' && hasStraight) {
         stemX = -9 * turnMir;
     }
 
     const one = (d, c) => {
         if (!d || d === 'NONE' || LANE_TURN_DIRECTIONS.indexOf(d) < 0) return;
-        let g = laneGlyphSpec(d, hasStraight, stemX);
+        let g = laneGlyphSpec(d, hasStraight, stemX, isMulti);
         let arrowW = W * (g.widthScale || 1);
         let arrowHead = g.head || 1;
         let yScale = 1;
@@ -1336,6 +1348,11 @@ function localizedAlertTitle(alert, langArg) {
         if (fVal) return fVal;
     }
     const raw = prepareHudText(alert.title || '').trim();
+    if (lang !== 'en' && raw) {
+        const up = foldAscii(raw).toUpperCase().trim();
+        const tVal = tr(lang, 'hud.title.' + up, '');
+        if (tVal) return tVal;
+    }
     return raw ? raw.toUpperCase() : tr(lang, 'hud.roadAlert', 'ROAD ALERT');
 }
 
@@ -1346,6 +1363,7 @@ function shortAlertLabel(alert, langArg) {
     const mapPill = (enTok) => tr(lang, 'hud.pill.' + enTok, enTok);
     if (/SPEED\s+CAMERA/.test(raw)) return mapPill('CAMERA');
     if (/AVG\s+SPEED/.test(raw)) return mapPill('AVG SPD');
+    if (/ROUGH\s+ROAD|ROUGH\s+SURF|BAD\s+ROAD/.test(raw)) return mapPill('ROUGH ROAD');
     if (/UNEVEN/.test(raw)) return mapPill('UNEVEN');
     if (/SPEED\s+BUMP|BUMP/.test(raw)) return mapPill('BUMP');
     if (/OBJECT|DEBRIS|OBSTACLE/.test(raw)) return mapPill('OBJECT');
@@ -1386,18 +1404,92 @@ function shortAlertLabel(alert, langArg) {
     return ic ? ic.toUpperCase().slice(0, 8) : mapPill('ALERT');
 }
 
+/**
+ * Crisp horizontal double-headed arrow (↔) rendered before remaining segment length
+ * when inside a ranged road hazard (e.g. "Rough road ↔ 400 ft"), matching BMW HUD.
+ */
+function drawLengthArrow(cv, x, cy, w, h, col) {
+    const ww = Math.max(12, Math.round(w));
+    const hh = Math.max(8, Math.round(h));
+    const halfH = hh / 2;
+    const headW = Math.max(4, Math.min(Math.round(ww * 0.34), Math.round(hh * 0.62)));
+    const shaftH = Math.max(2, Math.round(hh * 0.32));
+    const shaftHalf = shaftH / 2;
+    const x0 = Math.round(x);
+    const x1 = x0 + ww;
+    const innerL = x0 + headW - 1;
+    const innerR = x1 - headW + 1;
+
+    // Subtle dark halo for windshield contrast
+    cv.fillRect(Math.round(innerL) - 1, Math.round(cy - shaftHalf) - 1, Math.max(2, Math.round(innerR - innerL)) + 2, Math.max(2, Math.round(shaftH)) + 2, OUTLINE);
+    cv.triangle([
+        [x0 - 1.5, cy],
+        [x0 + headW + 1, cy - halfH - 1.5],
+        [x0 + headW + 1, cy + halfH + 1.5],
+    ], OUTLINE);
+    cv.triangle([
+        [x1 + 1.5, cy],
+        [x1 - headW - 1, cy - halfH - 1.5],
+        [x1 - headW - 1, cy + halfH + 1.5],
+    ], OUTLINE);
+
+    // Solid white shaft + arrowheads
+    if (innerR > innerL) {
+        cv.fillRect(Math.round(innerL), Math.round(cy - shaftHalf), Math.max(1, Math.round(innerR - innerL)), Math.max(2, Math.round(shaftH)), col);
+    }
+    cv.triangle([
+        [x0, cy],
+        [x0 + headW, cy - halfH],
+        [x0 + headW, cy + halfH],
+    ], col);
+    cv.triangle([
+        [x1, cy],
+        [x1 - headW, cy - halfH],
+        [x1 - headW, cy + halfH],
+    ], col);
+}
+
+/**
+ * Resolve whether a road-hazard alert displays approach distance ("2000 ft") or
+ * remaining segment length ("↔ 400 ft") when the vehicle is inside the hazard segment.
+ */
+function resolveAlertDistanceDisplay(alert, langArg) {
+    const lang = normalizeActiveLang(langArg);
+    const rawDist = prepareHudText((alert && alert.dist) || '');
+    const rawUnit = prepareHudText((alert && alert.unit) || '');
+    const isZeroDist = rawDist === '0' || rawDist === '0.0';
+    const distNum = (alert && alert.inside && isZeroDist) ? '' : rawDist;
+    const distFull = distNum ? (rawUnit ? (distNum + ' ' + rawUnit) : distNum) : '';
+
+    const lenNum = prepareHudText((alert && alert.lengthDist) || '');
+    const lenUnit = prepareHudText((alert && alert.lengthUnit) || '');
+    const lenFull = lenNum ? (lenUnit ? (lenNum + ' ' + lenUnit) : lenNum) : '';
+
+    if (lenFull && ((alert && alert.inside) || !distFull)) {
+        return { mode: 'length', text: lenFull, num: lenNum, unit: lenUnit };
+    }
+    if (distFull) {
+        return { mode: 'approach', text: distFull, num: distNum, unit: rawUnit };
+    }
+    if (alert && alert.inside) {
+        return { mode: 'now', text: tr(lang, 'hud.now', 'NOW'), cardText: tr(lang, 'hud.inZone', 'IN ZONE'), num: '', unit: '' };
+    }
+    return { mode: 'none', text: '', cardText: tr(lang, 'hud.ahead', 'AHEAD'), num: '', unit: '' };
+}
+
 function measureHudAlertPill(cv, alert, maxW, langArg) {
     if (!alert) return 0;
     const lang = normalizeActiveLang(langArg);
     const lim = isNum(maxW) ? maxW : 248;
     const label = shortAlertLabel(alert, lang);
-    const distStr = prepareHudText(alert.dist || '');
-    const unitStr = prepareHudText(alert.unit || '');
-    const distFull = distStr ? (unitStr ? (distStr + ' ' + unitStr) : distStr) : (alert.inside ? tr(lang, 'hud.now', 'NOW') : '');
+    const dd = resolveAlertDistanceDisplay(alert, lang);
+    const distFull = dd.text;
+    const isLen = dd.mode === 'length';
     const iconSlot = 32;
     const szLbl = 17;
     const szDist = 17;
-    const distW = distFull ? cv.textWidth(distFull, szDist, ROPTS) : 0;
+    const lenIconW = isLen ? (15 + 4) : 0;
+    const distW = distFull ? (lenIconW + cv.textWidth(distFull, szDist, ROPTS)) : 0;
     const midGap = (label && distFull) ? 8 : 0;
     const maxLblW = Math.max(36, lim - iconSlot - 14 - distW - midGap);
     const lblFit = fitAscii(cv, label, szLbl, maxLblW, ROPTS);
@@ -1421,15 +1513,18 @@ function drawHudAlertPill(cv, alert, x, y, opts) {
     const white = [244, 247, 252, 255];
 
     const label = shortAlertLabel(alert, lang);
-    const distStr = prepareHudText(alert.dist || '');
-    const unitStr = prepareHudText(alert.unit || '');
-    const distFull = distStr ? (unitStr ? (distStr + ' ' + unitStr) : distStr) : (alert.inside ? tr(lang, 'hud.now', 'NOW') : '');
+    const dd = resolveAlertDistanceDisplay(alert, lang);
+    const distFull = dd.text;
+    const isLen = dd.mode === 'length';
 
     const h = 32;
     const iconSlot = 32;
     const szLbl = 17;
     const szDist = 17;
-    const distW = distFull ? cv.textWidth(distFull, szDist, ROPTS) : 0;
+    const lenArrowW = 15;
+    const lenArrowGap = 4;
+    const lenIconW = isLen ? (lenArrowW + lenArrowGap) : 0;
+    const distW = distFull ? (lenIconW + cv.textWidth(distFull, szDist, ROPTS)) : 0;
     const midGap = (label && distFull) ? 8 : 0;
     const maxLblW = Math.max(36, maxW - iconSlot - 14 - distW - midGap);
     const lblFit = fitAscii(cv, label, szLbl, maxLblW, ROPTS);
@@ -1450,6 +1545,10 @@ function drawHudAlertPill(cv, alert, x, y, opts) {
         tx += wDrawn + midGap;
     }
     if (distFull) {
+        if (isLen) {
+            drawLengthArrow(cv, Math.round(tx), y + 16, lenArrowW, 9, white);
+            tx += lenArrowW + lenArrowGap;
+        }
         textOutline(cv, distFull, Math.round(tx), y + 22, szDist, white, ROPTS);
     }
     return pw;
@@ -1721,7 +1820,8 @@ function drawHudTrafficPill(cv, alert, x, y, opts) {
     const jamX = innerX + greenW;
     const jamW = Math.max(24, innerEnd - jamX);
     const prog = alert.inside && isNum(trObj.progressFrac) ? Math.max(0.05, Math.min(0.95, trObj.progressFrac)) : 0;
-    const markerX = alert.inside ? (jamX + Math.round(jamW * prog)) : (innerX + 2);
+    const rawMarkerX = alert.inside ? (jamX + Math.round(jamW * prog)) : (innerX + 1);
+    const markerX = Math.max(innerX + 1, Math.min(innerEnd - 6, rawMarkerX));
 
     let totalWeight = 0;
     for (let i = 0; i < segs.length; i++) totalWeight += segs[i].weight;
@@ -1743,11 +1843,22 @@ function drawHudTrafficPill(cv, alert, x, y, opts) {
         }
     }
 
-    // Crisp live car-position marker (dot at start of green when approaching, or sliding along jam inside)
+    // Crisp live car-position navigation arrow (➤) riding along the ribbon
     const cy = barY + barH / 2;
-    cv.circle(markerX, cy, 5.4, OUTLINE);
-    cv.circle(markerX, cy, 4.0, [248, 250, 252, 255]);
-    cv.circle(markerX, cy, 1.8, hasAdvanceDist ? TRAFFIC_SEG_COLORS.green : ACCENT_BLUE);
+    const drawCarArrow = (mx, my) => {
+        const tipX = mx + 5.2;
+        const wingX = mx - 4.0;
+        const notchX = mx - 1.8;
+        const wingY = 5.2;
+        // Dark contrast halo
+        cv.triangle([[tipX + 1.4, my], [wingX - 1.3, my - wingY - 1.5], [notchX - 1.2, my]], OUTLINE);
+        cv.triangle([[tipX + 1.4, my], [notchX - 1.2, my], [wingX - 1.3, my + wingY + 1.5]], OUTLINE);
+        // Crisp white directional dart
+        const arrowWhite = [248, 250, 252, 255];
+        cv.triangle([[tipX, my], [wingX, my - wingY], [notchX, my]], arrowWhite);
+        cv.triangle([[tipX, my], [notchX, my], [wingX, my + wingY]], arrowWhite);
+    };
+    drawCarArrow(markerX, cy);
 
     // Combined bottom row (y + 48): "1.8 mi • 7 min" approaching, "1.1 mi • 5 min left" inside
     const bot = measureTrafficBottomParts(cv, alert, info, barW, lang);
@@ -1795,8 +1906,10 @@ function drawHudAlertCard(cv, alert, opts) {
 
     const title = localizedAlertTitle(alert, lang);
     const sub = prepareHudText(alert.subtitle || '');
-    const distStr = prepareHudText(alert.dist || '');
-    const unitStr = prepareHudText(alert.unit || '');
+    const dd = resolveAlertDistanceDisplay(alert, lang);
+    const distStr = dd.num;
+    const unitStr = dd.unit;
+    const isLen = dd.mode === 'length';
     const hasDist = Boolean(distStr);
 
     // Borderless hero vector warning sign (pulses smoothly during initial flash, zero outer box)
@@ -1818,27 +1931,35 @@ function drawHudAlertCard(cv, alert, opts) {
         textOutline(cv, sFit, midX, 170, sSz, white, COPTS);
     }
 
-    // Large distance countdown (or IN ZONE / AHEAD)
+    // Large distance countdown (or ↔ remaining length / IN ZONE / AHEAD)
     const distY = sub ? 216 : 206;
     if (hasDist) {
         let dSz = 42, uSz = 22;
+        let arrowW = isLen ? 28 : 0;
+        let arrowGap = isLen ? 8 : 0;
         let uW = unitStr ? cv.textWidth(unitStr, uSz, UOPTS) : 0;
-        let dFit = fitAscii(cv, distStr, dSz, maxW - (uW ? 7 + uW : 0), DOPTS);
+        let dFit = fitAscii(cv, distStr, dSz, maxW - arrowW - arrowGap - (uW ? 7 + uW : 0), DOPTS);
         let dW = cv.textWidth(dFit, dSz, DOPTS);
-        if (dW + (uW ? 7 + uW : 0) > maxW) {
+        if (arrowW + arrowGap + dW + (uW ? 7 + uW : 0) > maxW) {
             dSz = 34; uSz = 19;
+            arrowW = isLen ? 24 : 0;
+            arrowGap = isLen ? 6 : 0;
             uW = unitStr ? cv.textWidth(unitStr, uSz, UOPTS) : 0;
-            dFit = fitAscii(cv, distStr, dSz, maxW - (uW ? 6 + uW : 0), DOPTS);
+            dFit = fitAscii(cv, distStr, dSz, maxW - arrowW - arrowGap - (uW ? 6 + uW : 0), DOPTS);
             dW = cv.textWidth(dFit, dSz, DOPTS);
         }
-        const totalW = dW + (uW ? 7 + uW : 0);
-        const dx = Math.max(6, Math.round((cv.w - totalW) / 2));
+        const totalW = arrowW + arrowGap + dW + (uW ? 7 + uW : 0);
+        let dx = Math.max(6, Math.round((cv.w - totalW) / 2));
+        if (isLen) {
+            drawLengthArrow(cv, dx, distY - Math.round(dSz * 0.36), arrowW, Math.round(dSz * 0.42), white);
+            dx += arrowW + arrowGap;
+        }
         const drawnW = textOutline(cv, dFit, dx, distY, dSz, white, DOPTS);
         if (unitStr) textOutline(cv, unitStr, dx + drawnW + 7, distY - 2, uSz, SOFT_BLUE, UOPTS);
-    } else if (alert.inside) {
-        textOutline(cv, tr(lang, 'hud.inZone', 'IN ZONE'), midX, distY - 4, 24, col, COPTS);
+    } else if (dd.mode === 'now') {
+        textOutline(cv, dd.cardText || tr(lang, 'hud.inZone', 'IN ZONE'), midX, distY - 4, 24, col, COPTS);
     } else {
-        textOutline(cv, tr(lang, 'hud.ahead', 'AHEAD'), midX, distY - 4, 24, SOFT_BLUE, COPTS);
+        textOutline(cv, dd.cardText || tr(lang, 'hud.ahead', 'AHEAD'), midX, distY - 4, 24, SOFT_BLUE, COPTS);
     }
     return true;
 }
@@ -1860,9 +1981,9 @@ function drawHudAlertBanner(cv, alert, opts) {
 
     const title = localizedAlertTitle(alert, lang);
     const sub = prepareHudText(alert.subtitle || '');
-    const distStr = prepareHudText(alert.dist || '');
-    const unitStr = prepareHudText(alert.unit || '');
-    const distFull = distStr ? (unitStr ? (distStr + ' ' + unitStr) : distStr) : (alert.inside ? tr(lang, 'hud.inZone', 'IN ZONE') : '');
+    const dd = resolveAlertDistanceDisplay(alert, lang);
+    const isLen = dd.mode === 'length';
+    const distFull = dd.mode === 'now' ? (dd.cardText || tr(lang, 'hud.inZone', 'IN ZONE')) : dd.text;
 
     // Compact warning icon on the left
     const iconX = 24;
@@ -1871,7 +1992,9 @@ function drawHudAlertBanner(cv, alert, opts) {
     // Keep alert title + distance grouped cleanly together on the top row (never floating above the turn distance)
     const tx = 48;
     const distGap = distFull ? 16 : 0;
-    const distW = distFull ? cv.textWidth(distFull, 23, ROPTS) : 0;
+    const lenArrowW = isLen ? 18 : 0;
+    const lenArrowGap = isLen ? 5 : 0;
+    const distW = distFull ? (lenArrowW + lenArrowGap + cv.textWidth(distFull, 23, ROPTS)) : 0;
     const availW = Math.max(80, cv.w - tx - 8 - distW - distGap);
     const fullLine = sub ? (title + '  ' + sub) : title;
     let sz = 23;
@@ -1887,7 +2010,12 @@ function drawHudAlertBanner(cv, alert, opts) {
     }
     const titleW = textOutline(cv, txt, tx, 28, sz, col, ROPTS);
     if (distFull) {
-        textOutline(cv, distFull, Math.round(tx + titleW + distGap), 28, 23, white, ROPTS);
+        let rx = Math.round(tx + titleW + distGap);
+        if (isLen) {
+            drawLengthArrow(cv, rx, 20, lenArrowW, 11, white);
+            rx += lenArrowW + lenArrowGap;
+        }
+        textOutline(cv, distFull, rx, 28, 23, white, ROPTS);
     }
     return true;
 }
@@ -1906,7 +2034,7 @@ function hudAlertKey(alert) {
             isNum(tr.progressFrac) ? Math.round(tr.progressFrac * 20) : 0,
         ].join('/')
         : '';
-    return [alert.icon || '', alert.title || '', alert.subtitle || '', alert.dist || '', alert.unit || '', alert.severity || '', alert.inside ? '1' : '0', alert.presentation || '', trKey].join('|');
+    return [alert.icon || '', alert.title || '', alert.subtitle || '', alert.dist || '', alert.unit || '', alert.lengthDist || '', alert.lengthUnit || '', alert.severity || '', alert.inside ? '1' : '0', alert.presentation || '', trKey].join('|');
 }
 
 module.exports = {
@@ -1916,6 +2044,8 @@ module.exports = {
     ROAD_H,
     drawHudRoadBanner,
     drawHudAlertIcon,
+    drawLengthArrow,
+    resolveAlertDistanceDisplay,
     drawHudAlertPill,
     drawHudTrafficPill,
     measureHudTrafficPillHeight,

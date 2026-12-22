@@ -601,11 +601,13 @@ var JpegImage = (function jpegImage() {
 
             // Each block is a Int32Array of length 64 (4 x 64 = 256 bytes)
             requestMemoryAllocation(blocksToAllocate * 256);
+            // One zeroed coefficient plane per component instead of thousands of per-MCU allocations.
+            var plane = new ArrayBuffer(blocksToAllocate * 256);
 
             for (var i = 0; i < blocksPerColumnForMcu; i++) {
               var row = [];
               for (var j = 0; j < blocksPerLineForMcu; j++)
-                row.push(new Int32Array(64));
+                row.push(new Int32Array(plane, (i * blocksPerLineForMcu + j) * 256, 64));
               blocks.push(row);
             }
             component.blocksPerLine = blocksPerLine;
@@ -870,6 +872,7 @@ var JpegImage = (function jpegImage() {
           scaleX: component.h / frame.maxH,
           scaleY: component.v / frame.maxV
         });
+        component.blocks = null;
       }
     },
     getData: function getData(width, height) {
@@ -1106,8 +1109,8 @@ function decode(jpegData, userOpts = {}) {
     maxMemoryUsageInMB: 512, // Don't decode if memory footprint is more than 512MB
   };
 
-  var opts = {...defaultOpts, ...userOpts};
-  var arr = new Uint8Array(jpegData);
+  var opts = Object.assign({}, defaultOpts, userOpts);
+  var arr = jpegData instanceof Uint8Array ? jpegData : new Uint8Array(jpegData);
   var decoder = new JpegImage();
   decoder.opts = opts;
   // If this constructor ever supports async decoding this will need to be done differently.
@@ -1116,12 +1119,16 @@ function decode(jpegData, userOpts = {}) {
   decoder.parse(arr);
 
   var channels = (opts.formatAsRGBA) ? 4 : 3;
-  var bytesNeeded = decoder.width * decoder.height * channels;
+  // When thumbEdge is provided, convert only the thumbnail working resolution to RGB(A).
+  var scale = opts.thumbEdge > 0 ? Math.min(1, opts.thumbEdge / Math.min(decoder.width, decoder.height)) : 1;
+  var width = Math.max(1, Math.round(decoder.width * scale));
+  var height = Math.max(1, Math.round(decoder.height * scale));
+  var bytesNeeded = width * height * channels;
   try {
     JpegImage.requestMemoryAllocation(bytesNeeded);
     var image = {
-      width: decoder.width,
-      height: decoder.height,
+      width: width,
+      height: height,
       exifBuffer: decoder.exifBuffer,
       data: opts.useTArray ?
         new Uint8Array(bytesNeeded) :

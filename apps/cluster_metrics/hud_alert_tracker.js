@@ -41,9 +41,9 @@ const CALL_GRACE_MS = 2000;
 const CALL_MAX_RING_MS = 90000;
 const SLOT_321_GRACE_MS = 1500;
 
-const HORIZON_ALERT_M = 800;
+const HORIZON_ALERT_M = 1000;
 const HORIZON_TRAFFIC_M = 1500;
-const HORIZON_FORESIGHT_M = 600;
+const HORIZON_FORESIGHT_M = 1000;
 
 const isObj = (v) => Boolean(v && typeof v === 'object' && !Array.isArray(v));
 const isNum = (v) => typeof v === 'number' && isFinite(v);
@@ -446,7 +446,7 @@ function classifyAlertPresentation(icon, severity, title) {
 function inferIconFromText(text) {
     const s = safeStr(text).toLowerCase();
     if (!s) return 'traffic';
-    if (/uneven|bump|pothole|rough road|bad road|surface|dip|hump/.test(s)) return 'bump';
+    if (/uneven|bump|pothole|rough\s*(?:road|surface|pavement)?|bad\s*road|surface|dip|hump/.test(s)) return 'bump';
     if (/slippery|ice|icy|snow|slush|aquaplan|wet road|black ice|frost/.test(s)) return 'slippery';
     if (/accident|crash|collision|breakdown|broken.?down|stopped vehicle|stalled/.test(s)) return 'accident';
     if (/roadwork|construction|lane clos|road clos|blocked|detour|maintenance/.test(s)) return 'roadwork';
@@ -531,11 +531,29 @@ const FORESIGHT_NATIVE_ROUTINE = {
 
 const FORESIGHT_RENDER_MAP = {
     SPEED_BUMB: { icon: 'bump', title: 'SPEED BUMP', severity: 'amber', priority: 84, presentation: 'pill_only' },
+    SPEED_BUMP: { icon: 'bump', title: 'SPEED BUMP', severity: 'amber', priority: 84, presentation: 'pill_only' },
+    UNEVEN_ROAD: { icon: 'bump', title: 'UNEVEN SURFACE', severity: 'amber', priority: 84, presentation: 'pill_only' },
+    ROUGH_ROAD: { icon: 'bump', title: 'ROUGH ROAD', severity: 'amber', priority: 84, presentation: 'pill_only' },
+    BAD_ROAD: { icon: 'bump', title: 'ROUGH ROAD', severity: 'amber', priority: 84, presentation: 'pill_only' },
+    BUMP: { icon: 'bump', title: 'UNEVEN SURFACE', severity: 'amber', priority: 84, presentation: 'pill_only' },
+    DIP: { icon: 'bump', title: 'UNEVEN SURFACE', severity: 'amber', priority: 84, presentation: 'pill_only' },
+    SLIPPERY_ROAD: { icon: 'slippery', title: 'SLIPPERY ROAD', severity: 'amber', priority: 84, presentation: 'pill_only' },
+    ICY_ROAD: { icon: 'slippery', title: 'ICY ROAD', severity: 'amber', priority: 86, presentation: 'pill_only' },
+    ROAD_FLOODS: { icon: 'slippery', title: 'FLOODED ROAD', severity: 'amber', priority: 84, presentation: 'pill_only' },
+    ROADWORKS: { icon: 'roadwork', title: 'ROADWORKS', severity: 'amber', priority: 80, presentation: 'pill_only' },
+    FALLING_ROCKS: { icon: 'hazard', title: 'FALLING ROCKS', severity: 'amber', priority: 84, presentation: 'pill_only' },
+    ANIMALS: { icon: 'hazard', title: 'ANIMALS AHEAD', severity: 'amber', priority: 84, presentation: 'pill_only' },
+    FOG_AREA: { icon: 'hazard', title: 'FOG AHEAD', severity: 'amber', priority: 80, presentation: 'pill_only' },
     ANDREASKREUZ: { icon: 'rail', title: 'RAIL CROSSING', severity: 'amber', priority: 85, presentation: 'flash_then_pill' },
+    LEVEL_CROSSING: { icon: 'rail', title: 'RAIL CROSSING', severity: 'amber', priority: 85, presentation: 'flash_then_pill' },
     ZEBRASTREIFEN: { icon: 'pedestrian', title: 'CROSSWALK', severity: 'amber', priority: 82, presentation: 'flash_then_pill' },
+    CROSSWALK: { icon: 'pedestrian', title: 'CROSSWALK', severity: 'amber', priority: 82, presentation: 'flash_then_pill' },
     MAUTSTELLE: { icon: 'toll', title: 'TOLL BOOTH', severity: 'amber', priority: 75, presentation: 'pill_only' },
+    TOLLSTATION: { icon: 'toll', title: 'TOLL BOOTH', severity: 'amber', priority: 75, presentation: 'pill_only' },
     STOPPSCHILD: { icon: 'stop', title: 'STOP AHEAD', severity: 'red', priority: 88, presentation: 'flash_then_pill' },
+    STOP: { icon: 'stop', title: 'STOP AHEAD', severity: 'red', priority: 88, presentation: 'flash_then_pill' },
     VORFAHRT_GEWAEHREN: { icon: 'yield', title: 'YIELD AHEAD', severity: 'amber', priority: 80, presentation: 'pill_only' },
+    RIGHT_OF_WAY: { icon: 'yield', title: 'YIELD AHEAD', severity: 'amber', priority: 80, presentation: 'pill_only' },
 };
 
 function normalizeForesightEvent(raw) {
@@ -599,6 +617,10 @@ function decodeWbkWarning(v) {
 const CALL_NAMES = { DISCONNECTED: 0, INCOMING: 1, ACTIVE: 2, DIALING: 3, HELD: 4 };
 function decodeCallState(v) {
     if (v === undefined || v === null) return null;
+    if (v === false) return 0;
+    if (Array.isArray(v)) {
+        return v.length === 0 ? 0 : decodeCallState(v[0]);
+    }
     if (isObj(v)) {
         const inner = v.aggregatedCallState !== undefined ? v.aggregatedCallState
             : (v.callState !== undefined ? v.callState
@@ -606,23 +628,33 @@ function decodeCallState(v) {
                     : (v.state !== undefined ? v.state : undefined)));
         if (inner !== undefined && inner !== v) return decodeCallState(inner);
         const keys = Object.keys(v);
+        if (keys.length === 0) return 0;
         if (keys.length === 1 && v[keys[0]] !== v) return decodeCallState(v[keys[0]]);
         return null;
     }
     if (typeof v === 'number' && isFinite(v)) {
         const n = Math.round(v);
-        return (n >= 0 && n <= 4) ? n : null;
+        if (n === 0 || n >= 5) return 0;
+        return (n >= 1 && n <= 4) ? n : null;
     }
     if (typeof v === 'string') {
         const s = v.toUpperCase().trim();
         if (!s) return null;
         if (CALL_NAMES[s] !== undefined) return CALL_NAMES[s];
-        if (/^[0-4]$/.test(s)) return Number(s);
-        if (s.indexOf('DISCONNECT') !== -1 || s === 'IDLE' || s === 'NONE' || s === 'NO_CALL') return 0;
+        if (/^\d+$/.test(s)) {
+            const n = Number(s);
+            if (n === 0 || n >= 5) return 0;
+            return (n >= 1 && n <= 4) ? n : null;
+        }
+        // Check negative/idle forms BEFORE 'ACTIVE' / 'CONNECT' so NO_ACTIVE_CALL / INACTIVE / NOT_CONNECTED never stick
+        if (/(NO_?CALL|NO_?ACTIVE|INACTIVE|NOT_?ACTIVE|NOT_?CONNECT|DISCONNECT|IDLE|NONE|ENDED|TERMINAT|RELEASED|FINISHED|CLEARED|HANGUP|HUNG_?UP|^OFF$|_OFF$|EMPTY|UNKNOWN|INVALID|UNAVAIL)/.test(s)) {
+            return 0;
+        }
         if (s.indexOf('INCOMING') !== -1 || s.indexOf('RING') !== -1 || s.indexOf('ALERT') !== -1) return 1;
-        if (s.indexOf('ACTIVE') !== -1 || s.indexOf('CONNECT') !== -1 || s.indexOf('TALK') !== -1) return 2;
         if (s.indexOf('DIAL') !== -1 || s.indexOf('OUTGOING') !== -1 || s.indexOf('CALLING') !== -1) return 3;
         if (s.indexOf('HOLD') !== -1 || s.indexOf('HELD') !== -1) return 4;
+        if (s.indexOf('ACTIVE') !== -1 || s.indexOf('CONNECT') !== -1 || s.indexOf('TALK') !== -1 ||
+            s.indexOf('ESTABLISH') !== -1 || s.indexOf('CONVERSATION') !== -1) return 2;
     }
     return null;
 }
@@ -665,15 +697,26 @@ function decodeTrafficPopupArgs(args, sourceName) {
     const decDist = msg ? decodeNaviDistance(msg.distanceToEvent) : { metres: null, dist: null, unit: null };
     const decLen = msg ? decodeNaviDistance(msg.eventLength) : { metres: null, dist: null, unit: null };
     const rawDist = decDist.metres;
+    const inside = rawDist !== null && rawDist <= 30;
     let delaySec = msg ? decodeNaviDelaySec(msg.eventDelay) : 0;
     const avgSpdObj = msg && isObj(msg.averageSpeed) && msg.averageSpeed.valid !== false ? msg.averageSpeed : null;
+    const avgSpdRawUnit = avgSpdObj ? unwrapEnumVal(avgSpdObj.unit) : null;
+    const avgSpdUnitStr = avgSpdRawUnit !== null && avgSpdRawUnit !== undefined ? String(avgSpdRawUnit).toUpperCase().trim() : '';
+    const avgSpdIsMph = avgSpdRawUnit === 2 || avgSpdRawUnit === 3 ||
+        avgSpdUnitStr === '2' || avgSpdUnitStr === '3' ||
+        avgSpdUnitStr.indexOf('MPH') >= 0 || avgSpdUnitStr.indexOf('MI_P_H') >= 0 || avgSpdUnitStr.indexOf('MILE') >= 0;
     const avgSpdKmh = avgSpdObj && isNum(avgSpdObj.value) && avgSpdObj.value > 0 && avgSpdObj.value < 300
-        ? (String(unwrapEnumVal(avgSpdObj.unit) || '').toUpperCase().indexOf('MPH') >= 0 ? avgSpdObj.value * 1.60934 : avgSpdObj.value)
+        ? (avgSpdIsMph ? avgSpdObj.value * 1.609344 : avgSpdObj.value)
         : null;
-    // If BMW omitted eventDelay but sent jam length + averageSpeed, compute estimated time through traffic
-    if (!delaySec && decLen.metres && decLen.metres >= 150 && avgSpdKmh && avgSpdKmh >= 2) {
-        const est = Math.round(((decLen.metres / 1000) / avgSpdKmh) * 3600);
-        if (est >= 30 && est <= MAX_PLAUSIBLE_DELAY_SEC) delaySec = est;
+    const timeInTrafficSec = (decLen.metres && decLen.metres >= 150 && avgSpdKmh && avgSpdKmh >= 2)
+        ? Math.round(((decLen.metres / 1000) / avgSpdKmh) * 3600)
+        : 0;
+    const validTimeInTraffic = (timeInTrafficSec >= 30 && timeInTrafficSec <= MAX_PLAUSIBLE_DELAY_SEC) ? timeInTrafficSec : 0;
+    // When BMW navigation reports precise eventLength + averageSpeed:
+    //   - Inside traffic: use remaining time through the jam (eventLength / averageSpeed)
+    //   - Approaching: use eventLength / averageSpeed whenever eventDelay is omitted
+    if (validTimeInTraffic && (inside || !delaySec)) {
+        delaySec = validTimeInTraffic;
     }
 
     const title = eventName || cause;
@@ -695,7 +738,6 @@ function decodeTrafficPopupArgs(args, sourceName) {
     if (delayTxt) {
         subtitle = subtitle ? (delayTxt + '  ' + subtitle) : delayTxt;
     }
-    const inside = rawDist !== null && rawDist <= 30;
     const traffic = icon === 'traffic' ? {
         lengthM: decLen.metres,
         lengthDist: decLen.dist,
@@ -721,6 +763,9 @@ function decodeTrafficPopupArgs(args, sourceName) {
             dist: decDist.dist,
             unit: decDist.unit,
             metres: rawDist,
+            lengthM: decLen.metres,
+            lengthDist: decLen.dist,
+            lengthUnit: decLen.unit,
             severity,
             presentation,
             inside,
@@ -730,7 +775,15 @@ function decodeTrafficPopupArgs(args, sourceName) {
     };
 }
 
-// ConnectedForesight.backendDataRoadCondition (numeric Eventtype — unseen, yield + log)
+// ConnectedForesight.backendDataRoadCondition (cloud road-condition foresight -> recreate as HUD pill + log raw code)
+function decodeRoadConditionDistanceM(val, unit) {
+    if (!isNum(val) || val < 0 || val === 1023 || val >= 65535) return null;
+    const u = isNum(unit) ? unit : -1;
+    if (u === 2 || u === 5) return Math.round(val * 0.9144); // yards -> m
+    if (u === 6) return Math.round(val * 0.3048); // feet -> m
+    return Math.round(val);
+}
+
 function decodeConnectedRoadCondition(args) {
     let o = null;
     if (args.length === 1 && isObj(args[0])) {
@@ -753,33 +806,179 @@ function decodeConnectedRoadCondition(args) {
     const dist = o.backendDataRoadConditionDistance;
     const prob = o.backendDataRoadConditionOccurProbability;
     const inactiveType = et === null || et === undefined || et === 0 || et === 15 || et === 255;
-    const invalidDist = dist === 1023 || dist === 65535;
+    const invalidDist = dist === null || dist === undefined || dist === 1023 || dist === 65535;
+    const rawLen = o.backendDataRoadConditionLength;
+    const validLen = isNum(rawLen) && rawLen > 0 && rawLen !== 1023 && rawLen < 65535;
     const zeroProb = prob === 0;
-    const active = !inactiveType && !invalidDist && !zeroProb;
+    const active = !inactiveType && !zeroProb && (!invalidDist || validLen);
+    const metres = active ? decodeRoadConditionDistanceM(dist, o.backendDataRoadConditionUnit) : null;
+    const lengthM = active ? decodeRoadConditionDistanceM(rawLen, o.backendDataRoadConditionUnit) : null;
     return {
         active,
         eventType: et,
         distance: dist,
         unit: o.backendDataRoadConditionUnit,
         length: o.backendDataRoadConditionLength,
+        metres,
+        lengthM,
         prob,
         raw: o,
     };
 }
 
-// ADAS.navGraphSpeedHazardEvent (HAZARD_EVENT_ID1..8 — unseen, yield + log)
+const ADAS_OFFSET_METRES = {
+    0: 18, WERT_0_BIS_36: 18,
+    1: 54, WERT_36_BIS_72: 54,
+    2: 90, WERT_72_BIS_109: 90,
+    3: 127, WERT_109_BIS_145: 127,
+    4: 163, WERT_145_BIS_182: 163,
+    5: 200, WERT_182_BIS_218: 200,
+    6: 250, WERT_AB_218: 250,
+};
+
+// ADAS.navGraphSpeedHazardEvent (HAZARD_EVENT_ID1..8 -> recreate as HUD pill with decoded distance band + log raw ID)
 function decodeAdasHazard(v) {
-    if (!isObj(v)) return { active: false, id: 'NONE', raw: v };
+    if (!isObj(v)) return { active: false, id: 'NONE', metres: null, raw: v };
     const rawId = v.iDHazardEvent1;
-    if (rawId === null || rawId === undefined || rawId === 0 || rawId === 15 || rawId === 255) {
-        return { active: false, id: 'NONE', raw: v };
+    if (rawId === null || rawId === undefined || rawId === 0 || rawId === 13 || rawId === 15 || rawId === 255) {
+        return { active: false, id: 'NONE', metres: null, raw: v };
     }
     const idStr = String(rawId).toUpperCase().trim();
     if (!idStr || idStr === 'CURRENTLY_NO_HAZARD_EVENT_AVAILABLE' || idStr === 'SIGNAL_UNBEFUELLT' || idStr === 'INVALID') {
-        return { active: false, id: idStr || 'NONE', raw: v };
+        return { active: false, id: idStr || 'NONE', metres: null, raw: v };
     }
-    return { active: true, id: idStr, raw: v };
+    const offRaw = v.offsetHazardEvent1;
+    let metres = null;
+    if (offRaw !== null && offRaw !== undefined) {
+        const key = typeof offRaw === 'number' ? offRaw : String(offRaw).toUpperCase().trim();
+        if (ADAS_OFFSET_METRES[key] !== undefined) metres = ADAS_OFFSET_METRES[key];
+    }
+    return { active: true, id: idStr, metres, raw: v };
 }
+
+// ITSTraffic.popupMessage (TrafficITSDataTypes.PopupType: TRAFFIC=1, SAFETY=2, EMERGENCY=3)
+function decodeItsPopup(args) {
+    let show = false;
+    let msg = null;
+    let raw = args;
+    if (args.length === 1 && isObj(args[0])) {
+        raw = args[0];
+        show = args[0].showPopup === true || args[0].showPopup === 1;
+        msg = isObj(args[0].message) ? args[0].message : args[0];
+    } else {
+        show = args[0] === true || args[0] === 1;
+        msg = isObj(args[1]) ? args[1] : null;
+    }
+    if (!show) return { active: false, raw };
+    const pt = msg && msg.popupType !== undefined ? msg.popupType : null;
+    const ptStr = pt === null || pt === undefined ? '' : String(pt).toUpperCase().trim();
+    if (pt === 1 || ptStr === '1' || ptStr === 'TRAFFIC') {
+        return { active: true, kind: 'traffic', icon: 'traffic', title: 'TRAFFIC', severity: 'amber', presentation: 'pill_only', priority: 76, raw };
+    }
+    if (pt === 3 || ptStr === '3' || ptStr === 'EMERGENCY') {
+        return { active: true, kind: 'emergency', icon: 'hazard', title: 'ROAD HAZARD', severity: 'red', presentation: 'flash_then_pill', priority: 96, raw };
+    }
+    return { active: true, kind: 'safety', icon: 'hazard', title: 'ROAD HAZARD', severity: 'amber', presentation: 'pill_only', priority: 84, raw };
+}
+
+/**
+ * Decode road-hazard / local warning TrafficEvent items from BMW TrafficWidget:
+ *   - trafficWidgetPanel.trafficSituationAroundPosition.trafficEvents[] (fires even when cruising without a route)
+ *   - trafficLineForActiveGuidedRoute.items[].trafficEvent / activeGuidedRoute.trafficLine.items[].trafficEvent
+ * Only warning/hazard events (not routine congestion) are emitted here so traffic jams keep their
+ * proportional segment ribbon pipeline intact while uneven road / slippery / roadwork / accident warnings
+ * are immediately redrawn on Cluster+ HUD with live distance countdown.
+ */
+function decodeTrafficWidgetHazards(v) {
+    if (!isObj(v)) return [];
+    const rawEvents = [];
+    const collectLineEvents = (line) => {
+        if (!isObj(line) || !Array.isArray(line.items)) return;
+        const rawCcp = isNum(line.ccpDistanceToHorizont) ? line.ccpDistanceToHorizont
+            : (isNum(line.ccpDistanceToHorizon) ? line.ccpDistanceToHorizon : null);
+        const totalLen = isNum(line.length) && line.length > 0 ? line.length : null;
+        for (let i = 0; i < line.items.length; i++) {
+            const it = line.items[i];
+            const te = isObj(it) && isObj(it.trafficEvent) ? it.trafficEvent : null;
+            if (te) rawEvents.push({ ev: te, ccp: rawCcp, totalLen });
+        }
+    };
+    if (isObj(v.trafficSituationAroundPosition) && Array.isArray(v.trafficSituationAroundPosition.trafficEvents)) {
+        const list = v.trafficSituationAroundPosition.trafficEvents;
+        for (let i = 0; i < list.length; i++) {
+            if (isObj(list[i])) rawEvents.push({ ev: list[i], ccp: null, totalLen: null });
+        }
+    }
+    if (isObj(v.activeGuidedRoute) && isObj(v.activeGuidedRoute.trafficLine)) {
+        collectLineEvents(v.activeGuidedRoute.trafficLine);
+    }
+    if (isObj(v.trafficLine)) collectLineEvents(v.trafficLine);
+    if (Array.isArray(v.items)) collectLineEvents(v);
+
+    const out = [];
+    for (let i = 0; i < rawEvents.length; i++) {
+        const te = rawEvents[i].ev;
+        const cause = safeStr(te.eventTextCause || te.eventName || '');
+        if (!cause) continue;
+        const icon = inferIconFromText(cause);
+        const isWarn = te.isWarning === true || te.isWarning === 1;
+        // Skip routine traffic congestion unless explicitly flagged as a warning hazard
+        if (icon === 'traffic' && !isWarn) continue;
+        const finalIcon = (icon === 'traffic' && isWarn) ? 'hazard' : icon;
+        const decDist = decodeNaviDistance(te.formattedDistance);
+        let metres = decDist.metres;
+        const dth = isNum(te.distanceToHorizont) ? te.distanceToHorizont
+            : (isNum(te.distanceToHorizon) ? te.distanceToHorizon : null);
+        if (metres === null && dth !== null && dth >= 0) {
+            const ccp = rawEvents[i].ccp;
+            const totalLen = rawEvents[i].totalLen;
+            if (ccp !== null) {
+                const scale = (Math.abs(ccp) <= 1.05 && Math.abs(dth) <= 1.05 && totalLen && totalLen > 10) ? totalLen : 1;
+                metres = Math.round(Math.abs(ccp - dth) * scale);
+            } else if (dth <= 100000) {
+                metres = Math.round(dth);
+            }
+        }
+        if (metres !== null && metres > HORIZON_ALERT_M) continue;
+        const decLen = decodeNaviDistance(te.formattedLength || te.eventLength || te.length);
+        const severity = inferSeverityFromText(cause, finalIcon);
+        const presentation = classifyAlertPresentation(finalIcon, severity, cause);
+        const inside = te.isInsideEvent === true || (metres !== null && metres <= 30);
+        const idKey = (te.messageID !== undefined && te.messageID !== null && String(te.messageID) !== '0')
+            ? String(te.messageID)
+            : (finalIcon + ':' + cause.toLowerCase());
+        out.push({
+            id: 'tw_hazard:' + idKey,
+            source: 'traffic_widget_hazard',
+            icon: finalIcon,
+            title: cause,
+            subtitle: '',
+            dist: decDist.dist,
+            unit: decDist.unit,
+            metres,
+            lengthM: decLen.metres,
+            lengthDist: decLen.dist,
+            lengthUnit: decLen.unit,
+            severity,
+            presentation,
+            inside,
+            priority: severity === 'red' ? 94 : 84,
+        });
+    }
+    return out;
+}
+
+// Popup/foresight sources whose active alert directly explains a concurrent stock HUD slot 0x321 popup
+const POPUP_FORESIGHT_SOURCES = {
+    traffic_popup2: true,
+    traffic_popup: true,
+    traffic_widget_hazard: true,
+    display_foresight: true,
+    connected_road_condition: true,
+    its_traffic: true,
+    adas_hazard: true,
+    rendered_notify: true,
+};
 
 // KombiIF.statusActiveCCMessage (passive observation only — never yields permanently)
 function decodeActiveCheckControl(v) {
@@ -819,8 +1018,12 @@ class HudAlertTracker {
         this._call = { state: null, ringAt: -Infinity, endedAt: -Infinity };
 
         // Recreated popup & foresight alert states
-        this._trafficPopup = null; // { alert, untilMs }
-        this._foresight = null;    // { alert, untilMs }
+        this._trafficPopup = null;  // { alert, untilMs }
+        this._trafficWidgetHazard = null; // { alert, untilMs }
+        this._foresight = null;     // { alert, untilMs }
+        this._roadCondition = null; // { alert, untilMs }
+        this._itsAlert = null;      // { alert, untilMs }
+        this._adasHazard = null;    // { alert, untilMs }
         this._trafficSpans = Object.create(null); // alertId -> max observed lengthM for live Waze-style progress
 
         // Unseen/opaque yield slots (each auto-expires so a missed clear can never stick!)
@@ -1002,30 +1205,29 @@ class HudAlertTracker {
             this._clearYield('display_foresight');
             return;
         }
-        if (df.kind === 'unknown') {
-            this._foresight = null;
-            this._setYield('display_foresight', 'unseen_foresight_' + df.name.toLowerCase(), UNSEEN_YIELD_TTL_MS, now, v, true);
-            return;
-        }
-        // Known recreatable road-hazard foresight event
+        // Road-hazard foresight event (known enum OR undocumented foresight code — never collision/takeover, which is handled above)
         this._clearYield('display_foresight');
         if (df.distM !== null && df.distM > HORIZON_FORESIGHT_M) {
             this._foresight = null;
             return;
         }
+        const isUnknownFs = df.kind === 'unknown';
+        const spec = isUnknownFs
+            ? { icon: 'hazard', title: 'ROAD HAZARD', severity: 'amber', priority: 82, presentation: 'pill_only' }
+            : df.spec;
         const alert = {
             id: 'foresight:' + df.name,
             source: 'display_foresight',
-            icon: df.spec.icon,
-            title: df.spec.title,
+            icon: spec.icon,
+            title: spec.title,
             subtitle: '',
             dist: null,
             unit: null,
             metres: df.distM,
-            severity: (df.distM !== null && df.distM <= 150) ? 'red' : df.spec.severity,
-            presentation: df.spec.presentation || classifyAlertPresentation(df.spec.icon, df.spec.severity, df.spec.title),
+            severity: (!isUnknownFs && df.distM !== null && df.distM <= 150) ? 'red' : spec.severity,
+            presentation: spec.presentation || classifyAlertPresentation(spec.icon, spec.severity, spec.title),
             inside: df.distM !== null && df.distM <= 25,
-            priority: df.spec.priority,
+            priority: spec.priority,
         };
         const prevId = this._foresight && this._foresight.alert ? this._foresight.alert.id : '';
         this._foresight = { alert, untilMs: now + FORESIGHT_TTL_MS };
@@ -1033,8 +1235,8 @@ class HudAlertTracker {
             this._recordFileLog({
                 action: 'render',
                 source: 'display_foresight',
-                reason: 'foresight_' + df.name.toLowerCase(),
-                unseen: false,
+                reason: (isUnknownFs ? 'unseen_foresight_' : 'foresight_') + df.name.toLowerCase(),
+                unseen: isUnknownFs,
                 sig: alert.id,
                 alert: { title: alert.title, icon: alert.icon, metres: alert.metres },
                 raw: v,
@@ -1070,41 +1272,116 @@ class HudAlertTracker {
 
     feedItsPopup(args, nowMs) {
         const now = isNum(nowMs) ? nowMs : Date.now();
-        let show = false;
-        let raw = args;
-        if (args.length === 1 && isObj(args[0])) {
-            raw = args[0];
-            show = args[0].showPopup === true || args[0].showPopup === 1;
-        } else {
-            show = args[0] === true || args[0] === 1;
-        }
-        if (!show) {
+        const dec = decodeItsPopup(args);
+        if (!dec.active) {
+            this._itsAlert = null;
             this._clearYield('its_traffic');
             return;
         }
-        this._setYield('its_traffic', 'unseen_its_traffic_popup', UNSEEN_YIELD_TTL_MS, now, raw, true);
+        this._clearYield('its_traffic');
+        const alert = {
+            id: 'its_traffic:' + dec.kind,
+            source: 'its_traffic',
+            icon: dec.icon,
+            title: dec.title,
+            subtitle: '',
+            dist: null,
+            unit: null,
+            metres: null,
+            severity: dec.severity,
+            presentation: dec.presentation,
+            inside: false,
+            priority: dec.priority,
+        };
+        this._itsAlert = { alert, untilMs: now + POPUP_TTL_MS };
+        this._recordFileLog({
+            action: 'render',
+            source: 'its_traffic',
+            reason: 'its_popup_' + dec.kind,
+            unseen: false,
+            sig: alert.id,
+            alert: { title: alert.title, icon: alert.icon },
+            raw: dec.raw,
+        }, now);
     }
 
     feedConnectedRoadCondition(args, nowMs) {
         const now = isNum(nowMs) ? nowMs : Date.now();
         const rc = decodeConnectedRoadCondition(args);
         if (!rc.active) {
+            this._roadCondition = null;
             this._clearYield('connected_road_condition');
             return;
         }
-        const reason = 'unseen_road_condition_' + String(rc.eventType);
-        this._setYield('connected_road_condition', reason, UNSEEN_YIELD_TTL_MS, now, rc.raw, true);
+        this._clearYield('connected_road_condition');
+        const alert = {
+            id: 'road_cond:' + String(rc.eventType),
+            source: 'connected_road_condition',
+            icon: 'hazard',
+            title: 'ROAD HAZARD',
+            subtitle: '',
+            dist: null,
+            unit: null,
+            metres: rc.metres,
+            lengthM: rc.lengthM,
+            lengthDist: null,
+            lengthUnit: null,
+            severity: 'amber',
+            presentation: 'pill_only',
+            inside: (rc.metres !== null && rc.metres <= 25) || (rc.metres === null && rc.lengthM !== null && rc.lengthM > 0),
+            priority: 82,
+        };
+        const prevId = this._roadCondition && this._roadCondition.alert ? this._roadCondition.alert.id : '';
+        this._roadCondition = { alert, untilMs: now + POPUP_TTL_MS };
+        if (prevId !== alert.id) {
+            this._recordFileLog({
+                action: 'render',
+                source: 'connected_road_condition',
+                reason: 'road_condition_' + String(rc.eventType),
+                unseen: true,
+                sig: alert.id,
+                alert: { title: alert.title, icon: alert.icon, metres: alert.metres },
+                raw: rc.raw,
+            }, now);
+        }
     }
 
     feedAdasHazard(v, nowMs) {
         const now = isNum(nowMs) ? nowMs : Date.now();
         const hz = decodeAdasHazard(v);
         if (!hz.active) {
+            this._adasHazard = null;
             this._clearYield('adas_hazard');
             return;
         }
-        const reason = 'unseen_adas_hazard_' + hz.id.toLowerCase();
-        this._setYield('adas_hazard', reason, UNSEEN_YIELD_TTL_MS, now, hz.raw, true);
+        this._clearYield('adas_hazard');
+        const alert = {
+            id: 'adas_hazard:' + hz.id,
+            source: 'adas_hazard',
+            icon: 'hazard',
+            title: 'ROAD HAZARD',
+            subtitle: '',
+            dist: null,
+            unit: null,
+            metres: hz.metres,
+            severity: 'amber',
+            presentation: 'pill_only',
+            inside: hz.metres !== null && hz.metres <= 25,
+            priority: 82,
+        };
+        const prevId = this._adasHazard && this._adasHazard.alert ? this._adasHazard.alert.id : '';
+        this._adasHazard = { alert, untilMs: now + FORESIGHT_TTL_MS };
+        if (prevId !== alert.id) {
+            this._recordFileLog({
+                action: 'render',
+                source: 'adas_hazard',
+                reason: 'adas_hazard_' + hz.id.toLowerCase(),
+                unseen: true,
+                sig: alert.id,
+                alert: { title: alert.title, icon: alert.icon, metres: alert.metres },
+                raw: hz.raw,
+            }, now);
+        }
     }
 
     feedTrafficLine(v, nowMs) {
@@ -1116,6 +1393,43 @@ class HudAlertTracker {
         } else {
             this._trafficLine = null;
             this._trafficLineAt = -Infinity;
+        }
+        this.feedTrafficWidgetPanel(v, now);
+    }
+
+    feedTrafficWidgetPanel(v, nowMs) {
+        const now = isNum(nowMs) ? nowMs : Date.now();
+        const hazards = decodeTrafficWidgetHazards(v);
+        if (!hazards.length) {
+            // Only clear if the panel payload explicitly had a trafficEvents list or items array with zero hazards
+            if (isObj(v) && (
+                (isObj(v.trafficSituationAroundPosition) && Array.isArray(v.trafficSituationAroundPosition.trafficEvents)) ||
+                Array.isArray(v.items) ||
+                (isObj(v.activeGuidedRoute) && isObj(v.activeGuidedRoute.trafficLine))
+            )) {
+                this._trafficWidgetHazard = null;
+            }
+            return;
+        }
+        hazards.sort((a, b) => {
+            if (b.priority !== a.priority) return b.priority - a.priority;
+            const ma = isNum(a.metres) ? a.metres : 99999;
+            const mb = isNum(b.metres) ? b.metres : 99999;
+            return ma - mb;
+        });
+        const best = hazards[0];
+        const prevId = this._trafficWidgetHazard && this._trafficWidgetHazard.alert ? this._trafficWidgetHazard.alert.id : '';
+        this._trafficWidgetHazard = { alert: best, untilMs: now + POPUP_TTL_MS };
+        if (prevId !== best.id) {
+            this._recordFileLog({
+                action: 'render',
+                source: 'traffic_widget_hazard',
+                reason: 'tw_hazard_' + best.icon,
+                unseen: false,
+                sig: best.id,
+                alert: { title: best.title, icon: best.icon, metres: best.metres },
+                raw: v,
+            }, now);
         }
     }
 
@@ -1237,8 +1551,20 @@ class HudAlertTracker {
         if (this._trafficPopup && now <= this._trafficPopup.untilMs && this._trafficPopup.alert) {
             candidates.push(this._trafficPopup.alert);
         }
+        if (this._trafficWidgetHazard && now <= this._trafficWidgetHazard.untilMs && this._trafficWidgetHazard.alert) {
+            candidates.push(this._trafficWidgetHazard.alert);
+        }
         if (this._foresight && now <= this._foresight.untilMs && this._foresight.alert) {
             candidates.push(this._foresight.alert);
+        }
+        if (this._roadCondition && now <= this._roadCondition.untilMs && this._roadCondition.alert) {
+            candidates.push(this._roadCondition.alert);
+        }
+        if (this._itsAlert && now <= this._itsAlert.untilMs && this._itsAlert.alert) {
+            candidates.push(this._itsAlert.alert);
+        }
+        if (this._adasHazard && now <= this._adasHazard.untilMs && this._adasHazard.alert) {
+            candidates.push(this._adasHazard.alert);
         }
         if (isObj(hudNav)) {
             if (hudNav.renderedNotify && hudNav.renderedNotify.active && hudNav.renderedNotify.alert) {
@@ -1273,6 +1599,11 @@ class HudAlertTracker {
             const fd = formatDistanceFromMetres(best.metres, units);
             best.dist = fd.dist;
             best.unit = fd.unit;
+        }
+        if ((!best.lengthDist || !best.lengthUnit) && isNum(best.lengthM) && best.lengthM > 0) {
+            const flAll = formatDistanceFromMetres(best.lengthM, units);
+            best.lengthDist = flAll.dist;
+            best.lengthUnit = flAll.unit;
         }
         if (best.icon === 'traffic') {
             const tr = Object.assign({}, best.traffic || {});
@@ -1368,7 +1699,9 @@ class HudAlertTracker {
     snapshot(nowMs, opts) {
         const now = isNum(nowMs) ? nowMs : Date.now();
         const o = opts || {};
-        const mode = o.mode === 'yield_only' || o.mode === 'off' ? o.mode : 'show_and_yield';
+        const mode = o.mode === 'yield_only'
+            ? 'yield_only'
+            : ((o.mode === 'always_show' || o.mode === 'off') ? 'always_show' : 'show_and_yield');
         const hudNav = o.hudNav || null;
         const units = o.units || null;
 
@@ -1376,7 +1709,11 @@ class HudAlertTracker {
 
         // Expire stale timers
         if (this._trafficPopup && now > this._trafficPopup.untilMs) this._trafficPopup = null;
+        if (this._trafficWidgetHazard && now > this._trafficWidgetHazard.untilMs) this._trafficWidgetHazard = null;
         if (this._foresight && now > this._foresight.untilMs) this._foresight = null;
+        if (this._roadCondition && now > this._roadCondition.untilMs) this._roadCondition = null;
+        if (this._itsAlert && now > this._itsAlert.untilMs) this._itsAlert = null;
+        if (this._adasHazard && now > this._adasHazard.untilMs) this._adasHazard = null;
         if (this._wbk.active && now - this._wbk.lastAt > WBK_STALE_MS) {
             this._wbk.active = false;
             this._wbk.clearedAt = now;
@@ -1398,24 +1735,49 @@ class HudAlertTracker {
             return this._out(true, true, 'safety_takeover', null, mode);
         }
 
-        if (mode === 'off') {
-            return this._out(false, false, '', null, mode);
-        }
-
-        // 2. Incoming phone call yield
+        // 2. Incoming phone call yield (ALWAYS yields so driver can answer/decline on BMW HUD)
         const callRinging = (this._call.state === 1 && now - this._call.ringAt <= CALL_MAX_RING_MS) ||
             (this._call.endedAt > 0 && now - this._call.endedAt < CALL_GRACE_MS);
         if (callRinging) {
             return this._out(true, false, 'incoming_call', null, mode);
         }
 
-        // 3. DCSM slot 0x321 stock HMI pop-up yield
+        // 2a. BMW steering-wheel scroll list yield (0x322 / 0x371 / 0x372: media, radio, phone lists)
+        // Always yields so the driver can browse stock lists cleanly even in 'always_show' mode.
+        if (hudNav && hudNav.hudListSlot) {
+            return this._out(true, false, 'hud_list_' + hudNav.hudListSlot, null, mode);
+        }
+
+        // Compute best recreated road/foresight/navigation alert before checking stock 0x321 popup slot
+        const bestAlert = this._pickBestAlert(hudNav, units, now);
+
+        // 2a. 'always_show' mode: keep Cluster+ HUD visible & redraw any detected road/hazard/traffic alerts
+        // directly on Cluster+ HUD without yielding for stock BMW popups/detours/0x321.
+        if (mode === 'always_show') {
+            return this._out(false, false, '', bestAlert, mode);
+        }
+
+        // 2b. Recreated road-hazard / foresight / traffic popup alerts take precedence over stock 0x321
+        // so BMW's concurrent 0x321 road-hazard popup (e.g. Rough road / Uneven surface / ConnectedForesight)
+        // never yields away our own HUD pill in 'show_and_yield' mode.
+        const explains321 = Boolean(bestAlert && (
+            POPUP_FORESIGHT_SOURCES[bestAlert.source] ||
+            ((bestAlert.source === 'guidance_event_list' || bestAlert.source === 'guidance_traffic') && bestAlert.icon !== 'traffic')
+        ));
+        if (explains321) {
+            if (mode === 'yield_only') {
+                return this._out(true, false, 'yield_alert_' + bestAlert.icon, null, mode);
+            }
+            return this._out(false, false, '', bestAlert, mode);
+        }
+
+        // 3. DCSM slot 0x321 stock HMI pop-up yield (unrelated stock HUD popups like Media list / Voice / ACC)
         const s321 = this._slot321.active || (this._slot321.endedAt > 0 && now - this._slot321.endedAt < SLOT_321_GRACE_MS);
         if (s321) {
             return this._out(true, false, 'hud_popup_0x321', null, mode);
         }
 
-        // 4. Unseen / opaque BMW alerts (ConnectedForesight, ADAS hazard, ITS popup, unknown foresight/traffic)
+        // 4. Explicit yield slots (e.g. interactive DETOUR dialog on TrafficInformation2)
         const activeYieldKeys = Object.keys(this._yields);
         if (activeYieldKeys.length > 0) {
             const firstY = this._yields[activeYieldKeys[0]];
@@ -1436,8 +1798,7 @@ class HudAlertTracker {
             }
         }
 
-        // 7. Recreated navigation/road alert (or yield to BMW in 'yield_only' mode)
-        const bestAlert = this._pickBestAlert(hudNav, units, now);
+        // 7. Recreated route-level navigation/traffic alert (or yield to BMW in 'yield_only' mode)
         if (bestAlert) {
             if (mode === 'yield_only') {
                 return this._out(true, false, 'yield_alert_' + bestAlert.icon, null, mode);
@@ -1471,6 +1832,7 @@ class HudAlertTracker {
     start(ctx, log, opts) {
         this._stopped = false;
         const skipCallState = Boolean(opts && opts.skipCallState);
+        const skipTsdc = Boolean(opts && opts.skipTsdc);
         if (log && !this.log) this.log = log;
         if (!ctx || !ctx.signals) return;
 
@@ -1524,15 +1886,23 @@ class HudAlertTracker {
             });
         }
 
-        // 3. DisplayForesight road hazard events (speed bumps, rail, crosswalk, stop, yield, toll)
+        // 3. DisplayForesight + TrafficSignDisplayControl road hazard events (speed bumps, uneven road, rail, crosswalk, stop, yield, toll)
         addWatch('foresight', 'de.bmw.dass.DisplayForesight', '1', {
             displayForesight: (v) => this.feedDisplayForesight(v, Date.now()),
         });
+        if (!skipTsdc) {
+            addWatch('tsdcForesight', 'de.bmw.dass.driverassistanceapplications.TrafficSignDisplayControl', '1', {
+                displayForesight: (v) => this.feedDisplayForesight(v, Date.now()),
+            });
+        }
 
-        // 4. ConnectedForesight road condition broadcasts (unseen numeric Eventtype -> yield + log)
+        // 4. ConnectedForesight road condition broadcasts (recreate as HUD pill + log raw code for exact eventType mapping)
         addBroadcast('roadCond', 'de.bmw.infotainment.navigation.foresight.connected.ConnectedForesight', '1', 'backendDataRoadCondition', (args) => {
             this.feedConnectedRoadCondition(args, Date.now());
         });
+
+        // (Note: navigation.ADAS.navGraphSpeedHazardEvent is setter-only on G30 with no getter/notifier,
+        //  so feedAdasHazard() remains available for passive/mock feeds without subscribing on G30.)
 
         // 6. Traffic / Local Hazard warning pop-ups (recreate text cards, yield + log unknown/detours)
         addBroadcast('ti2', 'de.bmw.infotainment.navigation.traffic2.TrafficInformation2', 'Main_Instance', 'warningPopup', (args) => {
@@ -1545,13 +1915,14 @@ class HudAlertTracker {
             this.feedItsPopup(args, Date.now());
         });
 
-        // 7. TrafficWidget per-section route flow spans (enriches active traffic pill with real proportional ribbon + delay)
+        // 7. TrafficWidget per-section route flow spans AND cruising local hazard warning events
         addWatch('tw', 'de.bmw.infotainment.navigation.trafficwidget.TrafficWidget', 'Main_Instance', {
             trafficLineForActiveGuidedRoute: (v) => this.feedTrafficLine(v, Date.now()),
             trafficWidgetPanel: (v) => {
                 if (isObj(v) && isObj(v.activeGuidedRoute) && isObj(v.activeGuidedRoute.trafficLine)) {
                     this.feedTrafficLine(v.activeGuidedRoute.trafficLine, Date.now());
                 }
+                this.feedTrafficWidgetPanel(v, Date.now());
             },
         });
     }
@@ -1591,11 +1962,13 @@ module.exports = {
     classifyTrafficSeverity,
     buildTrafficSegments,
     decodeTrafficLine,
+    decodeTrafficWidgetHazards,
     matchTrafficLineSegments,
     matchTrafficLineDetails,
     classifyAlertPresentation,
     decodeConnectedRoadCondition,
     decodeAdasHazard,
+    decodeItsPopup,
     decodeActiveCheckControl,
     formatDistanceFromMetres,
     inferIconFromText,

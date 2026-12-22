@@ -13,8 +13,7 @@
       "args": ["--omit-sdk", "{id}"],
       "output": "dist/{id}@{version}.tgz",
       "shared": [
-        "scripts/permissions.json",
-        "scripts/oapgen",
+        "vendor/mgu-kit",
         "LICENSE"
       ]
     }
