@@ -28,8 +28,11 @@ function parseTask(stat) {
     };
 }
 
-function sample(prev, now, root) {
+const DEFAULT_CR_COUNTERS_PATH = '/run/cluster-render/counters.txt';
+
+function sample(prev, now, root, countersPath) {
     const dir = root || '/proc';
+    const cPath = countersPath || process.env.CLUSTER_RENDER_COUNTERS_PATH || DEFAULT_CR_COUNTERS_PATH;
     const ts = typeof now === 'number' && isFinite(now) ? now : Date.now();
     const stat = read(dir + '/stat');
     const cpu = /^cpu\s+([^\n]+)/.exec(stat);
@@ -110,6 +113,25 @@ function sample(prev, now, root) {
             }
         }
     }
+    const crText = read(cPath);
+    const crMatch = /upload:\s*bytes=(\d+)\s+frames=(\d+)\s+holds=(\d+)/.exec(crText);
+    if (crMatch) {
+        const bytes = Number(crMatch[1]);
+        const frames = Number(crMatch[2]);
+        const holds = Number(crMatch[3]);
+        if (isFinite(bytes) && isFinite(frames) && isFinite(holds)) {
+            next.crCounters = { bytes, frames, holds };
+            const prevCr = prev && prev.crCounters;
+            const dtSec = prev && ts > prev.now ? (ts - prev.now) / 1000 : 0;
+            if (prevCr && dtSec > 0 && bytes >= prevCr.bytes && frames >= prevCr.frames && holds >= prevCr.holds) {
+                data.crUpload = {
+                    kbPerSec: Math.round(((bytes - prevCr.bytes) / 1024 / dtSec) * 10) / 10,
+                    framesPerSec: Math.round(((frames - prevCr.frames) / dtSec) * 10) / 10,
+                    holdsDelta: holds - prevCr.holds,
+                };
+            }
+        }
+    }
     return { next, data };
 }
 
@@ -160,6 +182,10 @@ function formatDiagPerf(perfData, mem) {
         }
         if (Array.isArray(perfData.loadAvg) && perfData.loadAvg.length > 0) {
             parts.push('Load ' + perfData.loadAvg[0].toFixed(2));
+        }
+        if (perfData.crUpload && typeof perfData.crUpload.kbPerSec === 'number') {
+            const holdsStr = perfData.crUpload.holdsDelta > 0 ? (' (holds +' + perfData.crUpload.holdsDelta + ')') : '';
+            parts.push('UL ' + perfData.crUpload.kbPerSec.toFixed(1) + ' KB/s' + holdsStr);
         }
     } else if (typeof m.heapMB === 'number') {
         parts.push('Heap ' + m.heapMB + ' MB');

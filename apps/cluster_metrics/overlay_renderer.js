@@ -1122,6 +1122,10 @@ class OverlayRenderer {
         this._gearDigitCacheStats = { hits: 0, misses: 0 };
         this._posGuideCount = 0;
         this._drainHookedSock = null;
+        this.budget = { capKb: 0, maxKb: 0, reason: '' };
+        this.quarantine = '';
+        this._lastRwPaintMs = 0;
+        this._lastRwPagePainted = '';
         this.lastSummary = {};
     }
 
@@ -1377,6 +1381,7 @@ class OverlayRenderer {
         cr.on('ready', () => {
             this.ready = true;
             this.connected = true;
+            this.quarantine = '';
             this.targets = cr.targets || '';
             this.slotStatus = inspectClusterSlotConfig(this.confDir);
             this._lastSlotConfAt = Date.now();
@@ -1394,7 +1399,30 @@ class OverlayRenderer {
         cr.on('disconnected', () => {
             this.ready = false;
             this.connected = false;
+            this.quarantine = '';
+            this.budget = { capKb: 0, maxKb: 0, reason: '' };
             this._drainHookedSock = null;
+        });
+        cr.on('budget', (capKb, maxKb, reason) => {
+            const nextCap = Number(capKb) || 0;
+            const nextMax = Number(maxKb) || 0;
+            const nextReason = String(reason || '');
+            const prevCap = this.budget.capKb;
+            this.budget = { capKb: nextCap, maxKb: nextMax, reason: nextReason };
+            if (nextCap !== prevCap) {
+                this.log.info('cluster-render budget cap=' + nextCap + '/' + nextMax + ' KB/s' + (nextReason ? (' (' + nextReason + ')') : ''));
+            }
+        });
+        cr.on('quarantine', (reason) => {
+            this.quarantine = String(reason || '');
+            if (this.quarantine) {
+                this.log.warn('cluster-render quarantine: ' + this.quarantine);
+            }
+        });
+        cr.on('layer', (ref, state, reason) => {
+            if (state === 'error') {
+                this.log.warn('cluster-render layer error ref=' + ref + ': ' + (reason || 'unknown'));
+            }
         });
         cr.on('refused', (op, ref, reason) => {
             const msg = op + ' ref=' + ref + ': ' + reason;
@@ -1410,6 +1438,16 @@ class OverlayRenderer {
      */
     render(model, settingsObj, nowMs) {
         const now = typeof nowMs === 'number' && isFinite(nowMs) ? nowMs : Date.now();
+        if (this.quarantine) {
+            this.lastSummary = {
+                quarantined: true,
+                quarantineReason: this.quarantine,
+                panelAllowed: false,
+                showHud: false,
+                showMapOverlay: false,
+            };
+            return;
+        }
         const s = settingsObj || {};
         if (!this._lastSlotConfAt || (now - this._lastSlotConfAt) >= SLOT_CONF_POLL_MS || now < this._lastSlotConfAt) {
             this.slotStatus = inspectClusterSlotConfig(this.confDir);
@@ -2157,7 +2195,25 @@ class OverlayRenderer {
                 const wg = getWingGeometry();
                 let rwPainted = false;
                 let rwDirtyBand = null;
-                if (rightWidgetPage === 'backdrop_cal') {
+                const congested = Boolean(this.budget && this.budget.capKb > 0 && this.budget.capKb <= 3000);
+                const isTelemetryRwPage = (
+                    rightWidgetPage === 'consumption' ||
+                    rightWidgetPage === 'efficiency' ||
+                    rightWidgetPage === 'performance' ||
+                    rightWidgetPage === 'trip'
+                );
+                const deferRwForBudget = Boolean(
+                    congested &&
+                    isTelemetryRwPage &&
+                    rightWidgetPage === this._lastRwPagePainted &&
+                    lRw.visible &&
+                    lRw.prevBuf &&
+                    (now - this._lastRwPaintMs) >= 0 &&
+                    (now - this._lastRwPaintMs) < 500
+                );
+                if (deferRwForBudget) {
+                    // Defer continuous telemetry widget redraws to 2 Hz while KOMBI upload budget is constrained.
+                } else if (rightWidgetPage === 'backdrop_cal') {
                     const calCoverRev = (media && media.cover) ? (media.coverRev || 1) : 0;
                     const rwKey = 'CAL|' + [
                         lang,
@@ -2442,6 +2498,10 @@ class OverlayRenderer {
                         lRw.paintKey = rwKey;
                         rwPainted = true;
                     }
+                }
+                if (rwPainted) {
+                    this._lastRwPaintMs = now;
+                    this._lastRwPagePainted = rightWidgetPage;
                 }
                 this._finishLayer('right_widget', lRw, rwPainted, false, rwDirtyBand);
             } else {

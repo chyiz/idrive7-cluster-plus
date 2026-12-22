@@ -12415,6 +12415,126 @@ function inBox(x, y, box) {
         assert.strictEqual(vals.widgetStartupMode, 'first');
     });
 
+    await test('ClusterRender 0.10.0 capability flags, quarantine guard, budget pacing & counters.txt upload rate', async () => {
+        const { ClusterRender } = require(path.join(APP_DIR, 'lib', 'upstream', 'cluster_render_client'));
+        const { OverlayRenderer } = require(path.join(APP_DIR, 'overlay_renderer'));
+        const perfSampler = require(path.join(APP_DIR, 'perf_sampler'));
+
+        // 1. Hello capability flags + quarantine _pump guard
+        const cr = new ClusterRender('cluster_metrics', '/tmp/nonexistent-010.sock');
+        const writes = [];
+        cr.sock = { write(buf) { writes.push(Buffer.from(buf)); return true; }, destroy() {} };
+        cr.connected = true;
+        cr._event({
+            ev: 'hello', backend: 'id7', targets: 'map:1088x480,panel:1920x720,hud:800x480', proto: 1,
+            preload: 1, curves: 1, text: 1, canvas: 1, cutout: 1, host_layers: 1,
+        });
+        assert.strictEqual(cr.preload, true);
+        assert.strictEqual(cr.curves, true);
+        assert.strictEqual(cr.texts, true);
+        assert.strictEqual(cr.canvases, true);
+        assert.strictEqual(cr.cuts, true);
+        assert.strictEqual(cr.hostLayers, true);
+
+        const ref = cr.image({ target: 'panel', x: 0, y: 0, w: 8, h: 4, iw: 8, ih: 4, visible: true, z: 1 });
+        let qEv = '';
+        cr.on('quarantine', (r) => { qEv = r; });
+        cr._event({ ev: 'quarantine', reason: 'loss guard active' });
+        assert.strictEqual(qEv, 'loss guard active');
+        const writesBefore = writes.length;
+        cr.pixels(ref, null, Buffer.alloc(8 * 4 * 4, 0xaa));
+        assert.strictEqual(writes.length, writesBefore, 'quarantined client must not write frames in _pump()');
+
+        // 2. OverlayRenderer quarantine skip + budget congestion pacing on right_widget
+        let mockCr = null;
+        let rwUploads = 0;
+        const origPixelCalls = {};
+        class FakeCR extends EventEmitter {
+            constructor() {
+                super();
+                this.layers = new Map();
+                this.nextRef = 1;
+                this.ready = true;
+                this.targets = 'panel:1920x720';
+                mockCr = this;
+            }
+            connect() { this.emit('ready'); }
+            close() {}
+            image(o) {
+                const r = this.nextRef++;
+                this.layers.set(r, { opts: o, whole: false, dirty: [] });
+                origPixelCalls[r] = 0;
+                return r;
+            }
+            set() {}
+            pixels(r) {
+                origPixelCalls[r] = (origPixelCalls[r] || 0) + 1;
+                if (ov.layers.right_widget && ov.layers.right_widget.ref === r) rwUploads++;
+            }
+        }
+        const ov = new OverlayRenderer({ ClusterRender: FakeCR, allowPanel: true });
+        ov.connect();
+        const mkModel = (rpm, bcStep) => ({
+            units: unitsMod.US_PRESET,
+            lang: 'en',
+            profile: { vehicleType: 'phev', engineOn: true, mode: 'ice_drive', isEv: false, isCold: false, brakeHeatPct: 20 },
+            efficiency: { evKmPerKwh: null, fuelLPer100km: 8.5, isDfco: false },
+            telemetry: {
+                speedKmh: 70, rpm, hvKw: 0, soc: 65, stage: 'D', program: 'D', gear: 4,
+                gearbox: { clutchState: 'locked', shaftRpm: rpm, inputTorqueNm: 200 },
+                media: { active: true, playing: true, title: 'Song', artist: 'Artist', bcStep },
+            },
+        });
+        const cfg = { enabled: true, rightWidgetMode: 'PME', widgetOrder: ['performance', 'media', 'efficiency'], hudMode: 'off', clusterMode: 'panel_only' };
+        ov.render(mkModel(2000, 0), cfg, 10000);
+        const initialRwUploads = rwUploads;
+        assert.strictEqual(initialRwUploads, 1);
+
+        // Constrained budget (<= 3000 KB/s): 250ms tick defers performance redraw, 500ms tick allows it
+        mockCr.emit('budget', 2500, 5500, 'slow reply');
+        assert.strictEqual(ov.budget.capKb, 2500);
+        ov.render(mkModel(2400, 0), cfg, 10250);
+        assert.strictEqual(rwUploads, initialRwUploads, 'congested budget must defer telemetry right_widget repaint at +250ms');
+        ov.render(mkModel(2800, 0), cfg, 10500);
+        assert.strictEqual(rwUploads, initialRwUploads + 1, 'congested budget must allow telemetry right_widget repaint at +500ms');
+
+        // BC page switch must NEVER be deferred even within 500ms
+        ov.render(mkModel(3100, 1), cfg, 10600);
+        assert.strictEqual(rwUploads, initialRwUploads + 2, 'BC page switch must paint immediately despite constrained budget');
+
+        // Quarantine event halts all rendering immediately
+        mockCr.emit('quarantine', 'cluster restart guard');
+        ov.render(mkModel(3500, 1), cfg, 11000);
+        assert.strictEqual(ov.lastSummary.quarantined, true);
+        assert.strictEqual(rwUploads, initialRwUploads + 2, 'quarantined renderer must skip painting and uploading');
+
+        // 3. perf_sampler parses /run/cluster-render/counters.txt into formatDiagPerf()
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cr-perf-'));
+        try {
+            const procDir = path.join(tmpDir, 'proc');
+            fs.mkdirSync(path.join(procDir, 'self'), { recursive: true });
+            fs.writeFileSync(path.join(procDir, 'stat'), 'cpu 100 0 100 800 0 0 0 0\ncpu0 50 0 50 400 0 0 0 0\ncpu1 50 0 50 400 0 0 0 0\n');
+            fs.writeFileSync(path.join(procDir, 'meminfo'), 'MemAvailable: 512000 kB\n');
+            fs.writeFileSync(path.join(procDir, 'loadavg'), '0.50 0.40 0.30 1/100 123\n');
+            fs.writeFileSync(path.join(procDir, 'self', 'stat'), '1 (node) S 0 0 0 0 0 0 0 0 0 0 10 5 0 0 0 0 0 0 100\n');
+            const cFile = path.join(tmpDir, 'counters.txt');
+            fs.writeFileSync(cFile, 'upload: bytes=102400 frames=10 holds=1\n');
+            const s1 = perfSampler.sample(null, 1000, procDir, cFile);
+            fs.writeFileSync(path.join(procDir, 'stat'), 'cpu 140 0 120 940 0 0 0 0\ncpu0 70 0 60 470 0 0 0 0\ncpu1 70 0 60 470 0 0 0 0\n');
+            fs.writeFileSync(path.join(procDir, 'self', 'stat'), '1 (node) S 0 0 0 0 0 0 0 0 0 0 14 7 0 0 0 0 0 0 100\n');
+            fs.writeFileSync(cFile, 'upload: bytes=307200 frames=20 holds=3\n');
+            const s2 = perfSampler.sample(s1.next, 3000, procDir, cFile);
+            assert(s2 && s2.data && s2.data.crUpload, 'expected crUpload rate from counters.txt');
+            assert.strictEqual(s2.data.crUpload.kbPerSec, 100);
+            assert.strictEqual(s2.data.crUpload.framesPerSec, 5);
+            assert.strictEqual(s2.data.crUpload.holdsDelta, 2);
+            const diagLine = perfSampler.formatDiagPerf(s2.data, { rssMB: 42 });
+            assert(diagLine.includes('UL 100.0 KB/s (holds +2)'), 'formatDiagPerf must include UL KB/s and holds delta, got: ' + diagLine);
+        } finally {
+            fs.rmSync(tmpDir, { recursive: true, force: true });
+        }
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {

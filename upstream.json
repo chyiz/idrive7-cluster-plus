@@ -10,18 +10,23 @@
       "repo": "jpeg-js/jpeg-js",
       "branch": "master",
       "lastReviewedCommit": "v0.4.4"
+    },
+    "idrive-apps": {
+      "repo": "robertnisipeanu/idrive-apps",
+      "branch": "main",
+      "lastReviewedCommit": "373a40f47a091f2464833cbb32519ea19b19bd39"
     }
   },
   "vendored": [
     {
-      "source": "idrive7-apps",
-      "upstreamPath": "apps/redline/cluster_render_client.js",
+      "source": "idrive-apps",
+      "upstreamPath": "native/cluster-render/js/cluster_render_client.js",
       "localPath": "apps/cluster_metrics/lib/upstream/cluster_render_client.js",
-      "commit": "aea1a9a1365811e80caa5298071a274818948999",
-      "upstreamSha256": "ae2fa272377ac4b3647a40339b2a1f48576ab7e1648cbde855a13bcc0d9ada1c",
-      "sha256": "5067c8858cac4f3d37e04c0c634736344b50609088e03101f6599fe99e04c2b9",
+      "commit": "373a40f47a091f2464833cbb32519ea19b19bd39",
+      "upstreamSha256": "6f309c8df93dd926f5d060f0bdbf6f5b90cdf87e4deff3d5338a4e52396b82dd",
+      "sha256": "66b0110f0f92f7620c5e759d07fa2befc47fdd52fad9576d6a0446d4deb3b617",
       "license": "MPL-2.0",
-      "localNotes": "Single-buffer frameMessage wire allocation (no per-row slice/concat) + imageStats counters"
+      "localNotes": "Single-buffer frameMessage wire allocation (no per-row slice/concat), imageStats counters & quarantine _pump guard"
     },
     {
       "source": "idrive7-apps",

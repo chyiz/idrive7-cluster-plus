@@ -1555,6 +1555,10 @@ mgu.run({
                     ? 'Vector Sans'
                     : ('Ubuntu' + (fSt.error ? ' (' + fSt.error + ')' : '')));
             const refusedNote = renderer.refused.length ? (' | Refused: ' + renderer.refused[renderer.refused.length - 1]) : '';
+            const quarantineNote = renderer.quarantine ? (' | Quarantined: ' + renderer.quarantine) : '';
+            const capNote = (renderer.budget && renderer.budget.capKb > 0 && renderer.budget.maxKb > 0 && renderer.budget.capKb < renderer.budget.maxKb)
+                ? (' | Cap ' + renderer.budget.capKb + '/' + renderer.budget.maxKb + ' KB/s')
+                : '';
             const iStats = renderer.cr && renderer.cr.imageStats ? renderer.cr.imageStats : null;
             const iStatsNote = iStats && (iStats.full || iStats.partial)
                 ? (' | Frames ' + iStats.full + 'f/' + iStats.partial + 'p' + (iStats.stalls ? (' stalls=' + iStats.stalls) : ''))
@@ -1562,7 +1566,7 @@ mgu.run({
             rows.DIAG_RENDER = {
                 title: tr(lang, 'ui.diag.renderTitle', 'Cluster+ {0}Renderer ({1} - Font: {2})', verTag ? (verTag + ' ') : '', connState, fontTag),
                 detail: clusterModeNote + ' | ' + hudNote + ' | Layers: ' + renderer.layerCount() + '/64 (' +
-                    (renderer.pixelBytesTotal() / 1048576).toFixed(2) + ' MiB)' + iStatsNote + refusedNote,
+                    (renderer.pixelBytesTotal() / 1048576).toFixed(2) + ' MiB)' + capNote + iStatsNote + quarantineNote + refusedNote,
             };
 
             const hn = t.hudNav || {};
