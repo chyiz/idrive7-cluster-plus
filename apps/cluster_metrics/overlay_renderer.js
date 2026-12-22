@@ -366,6 +366,136 @@ function changes(was, now, w, h, yStart, yEnd) {
     return { x: left, y: top, w: right - left + 1, h: bot - top + 1 };
 }
 
+/**
+ * Multi-rect 2D dirty region finder (up to maxRects, default 8) using row-major
+ * Uint32 scans and 16-px column buckets with reusable scratch arrays.
+ * Guarantees 100% coverage of every changed pixel inside [yStart, yEnd).
+ */
+function diffRects(was, now, w, h, yStart, yEnd, maxRects, owner) {
+    const loY = (typeof yStart === 'number' && yStart > 0) ? Math.min(h, Math.floor(yStart)) : 0;
+    const hiY = (typeof yEnd === 'number' && yEnd > 0) ? Math.min(h, Math.ceil(yEnd)) : h;
+    if (hiY <= loY) return [];
+    if (!was || was.length !== now.length) return [{ x: 0, y: loY, w, h: hiY - loY }];
+    const cap = (typeof maxRects === 'number' && maxRects >= 1) ? Math.min(16, Math.floor(maxRects)) : 8;
+    const uWas = new Uint32Array(was.buffer, was.byteOffset, was.byteLength >>> 2);
+    const uNow = new Uint32Array(now.buffer, now.byteOffset, now.byteLength >>> 2);
+
+    const nCols = (w + 15) >> 4;
+    let sc = owner && owner._diffScratch;
+    if (!sc || sc.colMinY.length < nCols) {
+        sc = {
+            colMinY: new Int32Array(nCols),
+            colMaxY: new Int32Array(nCols),
+            colMinX: new Int32Array(nCols),
+            colMaxX: new Int32Array(nCols),
+        };
+        if (owner) owner._diffScratch = sc;
+    }
+    const colMinY = sc.colMinY;
+    const colMaxY = sc.colMaxY;
+    const colMinX = sc.colMinX;
+    const colMaxX = sc.colMaxX;
+    const bandH = Math.max(12, Math.ceil((hiY - loY) / 12));
+    const rects = [];
+
+    for (let by = loY; by < hiY; by += bandH) {
+        const by1 = Math.min(hiY, by + bandH);
+        let bandDirty = false;
+        for (let c = 0; c < nCols; c++) {
+            colMinY[c] = by1;
+            colMaxY[c] = -1;
+            colMinX[c] = w;
+            colMaxX[c] = -1;
+        }
+        for (let y = by; y < by1; y++) {
+            const off = y * w;
+            for (let x = 0; x < w; x++) {
+                if (uNow[off + x] !== uWas[off + x]) {
+                    bandDirty = true;
+                    const c = x >> 4;
+                    if (y < colMinY[c]) colMinY[c] = y;
+                    if (y > colMaxY[c]) colMaxY[c] = y;
+                    if (x < colMinX[c]) colMinX[c] = x;
+                    if (x > colMaxX[c]) colMaxX[c] = x;
+                }
+            }
+        }
+        if (!bandDirty) continue;
+        let inRun = false;
+        let rx0 = 0;
+        let rx1 = 0;
+        let ry0 = by1;
+        let ry1 = -1;
+        let emptyCols = 0;
+        for (let c = 0; c < nCols; c++) {
+            if (colMaxY[c] >= 0) {
+                if (!inRun) {
+                    inRun = true;
+                    rx0 = colMinX[c];
+                    rx1 = colMaxX[c];
+                    ry0 = colMinY[c];
+                    ry1 = colMaxY[c];
+                } else {
+                    if (colMaxX[c] > rx1) rx1 = colMaxX[c];
+                    if (colMinY[c] < ry0) ry0 = colMinY[c];
+                    if (colMaxY[c] > ry1) ry1 = colMaxY[c];
+                }
+                emptyCols = 0;
+            } else if (inRun) {
+                emptyCols++;
+                if (emptyCols >= 2) {
+                    rects.push({ x0: rx0, y0: ry0, x1: rx1, y1: ry1 });
+                    inRun = false;
+                    emptyCols = 0;
+                }
+            }
+        }
+        if (inRun) rects.push({ x0: rx0, y0: ry0, x1: rx1, y1: ry1 });
+    }
+    if (!rects.length) return [];
+
+    // Greedily merge the pair with smallest area overhead until <= cap and no pair saves bytes
+    while (rects.length > 1) {
+        let bestI = -1;
+        let bestJ = -1;
+        let bestCost = Infinity;
+        for (let i = 0; i < rects.length; i++) {
+            const a = rects[i];
+            const aa = (a.x1 - a.x0 + 1) * (a.y1 - a.y0 + 1);
+            for (let j = i + 1; j < rects.length; j++) {
+                const b = rects[j];
+                const ba = (b.x1 - b.x0 + 1) * (b.y1 - b.y0 + 1);
+                const mx0 = a.x0 < b.x0 ? a.x0 : b.x0;
+                const my0 = a.y0 < b.y0 ? a.y0 : b.y0;
+                const mx1 = a.x1 > b.x1 ? a.x1 : b.x1;
+                const my1 = a.y1 > b.y1 ? a.y1 : b.y1;
+                const cost = (mx1 - mx0 + 1) * (my1 - my0 + 1) - aa - ba;
+                if (cost < bestCost) {
+                    bestCost = cost;
+                    bestI = i;
+                    bestJ = j;
+                }
+            }
+        }
+        if (rects.length <= cap && bestCost > 48) break;
+        const a = rects[bestI];
+        const b = rects[bestJ];
+        rects[bestI] = {
+            x0: a.x0 < b.x0 ? a.x0 : b.x0,
+            y0: a.y0 < b.y0 ? a.y0 : b.y0,
+            x1: a.x1 > b.x1 ? a.x1 : b.x1,
+            y1: a.y1 > b.y1 ? a.y1 : b.y1,
+        };
+        rects.splice(bestJ, 1);
+    }
+    const out = new Array(rects.length);
+    for (let i = 0; i < rects.length; i++) {
+        const r = rects[i];
+        out[i] = { x: r.x0, y: r.y0, w: r.x1 - r.x0 + 1, h: r.y1 - r.y0 + 1 };
+    }
+    return out;
+}
+
 function packRect(buf, iw, r, owner) {
     const size = r.w * r.h * 4;
     // pixels() copies synchronously into l.image; zero-copy full-width slices & bounded 64 KiB scratch.
@@ -382,6 +512,35 @@ function packRect(buf, iw, r, owner) {
     for (let y = 0; y < r.h; y++) {
         const srcOff = ((r.y + y) * iw + r.x) * 4;
         buf.copy(out, y * r.w * 4, srcOff, srcOff + r.w * 4);
+    }
+    return out;
+}
+
+function packRects(buf, iw, rects, owner) {
+    if (rects.length === 1 && rects[0].w === iw) {
+        const r0 = rects[0];
+        return buf.slice(r0.y * iw * 4, (r0.y + r0.h) * iw * 4);
+    }
+    let totalBytes = 0;
+    for (let i = 0; i < rects.length; i++) totalBytes += rects[i].w * rects[i].h * 4;
+    let out;
+    if (owner && totalBytes <= 65536) {
+        if (!owner._rectScratch || owner._rectScratch.length < totalBytes) {
+            owner._rectScratch = Buffer.allocUnsafe(Math.min(65536, Math.ceil(totalBytes / 4096) * 4096));
+        }
+        out = owner._rectScratch.slice(0, totalBytes);
+    } else {
+        out = Buffer.allocUnsafe(totalBytes);
+    }
+    let dstOff = 0;
+    for (let i = 0; i < rects.length; i++) {
+        const r = rects[i];
+        const rowLen = r.w * 4;
+        for (let y = 0; y < r.h; y++) {
+            const srcOff = ((r.y + y) * iw + r.x) * 4;
+            buf.copy(out, dstOff, srcOff, srcOff + rowLen);
+            dstOff += rowLen;
+        }
     }
     return out;
 }
@@ -1354,23 +1513,32 @@ class OverlayRenderer {
         }
         const y0 = hasBand ? dirtyBand.y0 : 0;
         const y1 = hasBand ? dirtyBand.y1 : l.rect.h;
-        const rect = changes(l.prevBuf, nowBuf, l.rect.w, l.rect.h, y0, y1);
-        if (!rect) return;
-        const areaFrac = (rect.w * rect.h) / (l.rect.w * l.rect.h);
-        if (areaFrac > 0.72) {
+        const rects = diffRects(l.prevBuf, nowBuf, l.rect.w, l.rect.h, y0, y1, 8, this);
+        if (!rects.length) return;
+        let dirtyBytes = 0;
+        for (let i = 0; i < rects.length; i++) dirtyBytes += rects[i].w * rects[i].h * 4;
+        if (dirtyBytes > nowBuf.length * 0.72) {
             this.cr.pixels(l.ref, null, nowBuf);
             this.bytesSent += nowBuf.length;
+            if (hasBand) {
+                const b0 = Math.max(0, Math.floor(dirtyBand.y0)) * rowBytes;
+                const b1 = Math.min(l.rect.h, Math.ceil(dirtyBand.y1)) * rowBytes;
+                nowBuf.copy(l.prevBuf, b0, b0, b1);
+            } else {
+                nowBuf.copy(l.prevBuf);
+            }
         } else {
-            const packed = packRect(nowBuf, l.rect.w, rect, this);
-            this.cr.pixels(l.ref, [rect], packed);
+            const packed = packRects(nowBuf, l.rect.w, rects, this);
+            this.cr.pixels(l.ref, rects, packed);
             this.bytesSent += packed.length;
-        }
-        if (hasBand) {
-            const b0 = Math.max(0, Math.floor(dirtyBand.y0)) * rowBytes;
-            const b1 = Math.min(l.rect.h, Math.ceil(dirtyBand.y1)) * rowBytes;
-            nowBuf.copy(l.prevBuf, b0, b0, b1);
-        } else {
-            nowBuf.copy(l.prevBuf);
+            for (let i = 0; i < rects.length; i++) {
+                const r = rects[i];
+                const rLen = r.w * 4;
+                for (let y = 0; y < r.h; y++) {
+                    const off = ((r.y + y) * l.rect.w + r.x) * 4;
+                    nowBuf.copy(l.prevBuf, off, off, off + rLen);
+                }
+            }
         }
     }
 
@@ -5830,6 +5998,8 @@ module.exports = {
     ALERT_CYCLE_MS,
     inspectClusterSlotConfig,
     changes,
+    diffRects,
+    packRects,
     resolveTempGaugeMode,
     resolveCornerLeftMode,
     resolveCornerRightMode,

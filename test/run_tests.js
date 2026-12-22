@@ -12535,6 +12535,100 @@ function inBox(x, y, box) {
         }
     });
 
+    await test('Multi-rect 2D dirty diffing preserves pixel parity, caps rect count & cuts widget upload bytes', async () => {
+        const { OverlayRenderer, diffRects, packRects } = require(path.join(APP_DIR, 'overlay_renderer'));
+        const { ClusterRender } = require(path.join(APP_DIR, 'lib', 'upstream', 'cluster_render_client'));
+
+        // 1. Disjoint corner/side changes split into separate rects and reconstruct bit-identically
+        const w = 160;
+        const h = 120;
+        const a = Buffer.alloc(w * h * 4, 0);
+        const b = Buffer.from(a);
+        const fill = (buf, x0, y0, rw, rh, val) => {
+            for (let y = y0; y < y0 + rh; y++) {
+                for (let x = x0; x < x0 + rw; x++) {
+                    const o = (y * w + x) * 4;
+                    buf[o] = val; buf[o + 1] = val; buf[o + 2] = val; buf[o + 3] = 255;
+                }
+            }
+        };
+        // Create 12 well-separated islands across the buffer to test maxRects cap = 8
+        for (let i = 0; i < 4; i++) {
+            for (let j = 0; j < 3; j++) {
+                fill(b, 4 + i * 40, 4 + j * 40, 6, 6, 200);
+            }
+        }
+        const rs = diffRects(a, b, w, h, 0, h, 8, {});
+        assert(rs.length > 1 && rs.length <= 8, 'expected 2..8 rects, got ' + rs.length);
+        const recon = Buffer.from(a);
+        rs.forEach((r) => {
+            for (let y = r.y; y < r.y + r.h; y++) {
+                const off = (y * w + r.x) * 4;
+                b.copy(recon, off, off, off + r.w * 4);
+            }
+        });
+        assert(recon.equals(b), 'applying diffRects must reconstruct exact destination buffer');
+
+        // 2. Wire packet parity for multi-rect ClusterRender.pixels()
+        const cr = new ClusterRender('test_multi', '/tmp/nonexistent-multi.sock');
+        const writes = [];
+        cr.sock = { write(buf) { writes.push(Buffer.from(buf)); return true; } };
+        cr.ready = true;
+        const ref = cr.image({ target: 'panel', x: 0, y: 0, w, h, iw: w, ih: h, visible: true, z: 1 });
+        cr.pixels(ref, null, a);
+        const packed = packRects(b, w, rs, {});
+        cr.pixels(ref, rs, packed);
+        const pkt = writes[writes.length - 1];
+        assert.strictEqual(pkt[4], 0x46, 'FRAME_T');
+        assert.strictEqual(pkt.readUInt16LE(5 + 12), rs.length, 'multi-rect wire header count must match');
+        assert(pkt.slice(5 + 14 + rs.length * 8).equals(packed), 'multi-rect wire pixel bytes must match packRects output');
+
+        // 3. Real widget bandwidth check: Media 1Hz progress < 8 KB, Performance 4Hz tick < 160 KB, prevBuf stays exact
+        const bytesByLayer = {};
+        class CapCR extends EventEmitter {
+            constructor() {
+                super();
+                this.layers = new Map();
+                this.nextRef = 1;
+                this.ready = true;
+                this.targets = 'panel:1920x720';
+            }
+            connect() { this.emit('ready'); }
+            close() {}
+            image(o) { const id = this.nextRef++; this.layers.set(id, { opts: o, whole: false, dirty: [] }); return id; }
+            set() {}
+            pixels(id, rects, buf) { bytesByLayer[id] = (bytesByLayer[id] || 0) + buf.length; }
+        }
+        const ov = new OverlayRenderer({ ClusterRender: CapCR, allowPanel: true });
+        ov.connect();
+        const mk = (page, i) => ({
+            units: unitsMod.US_PRESET,
+            lang: 'en',
+            profile: { vehicleType: 'phev', engineOn: page === 'performance', mode: page === 'performance' ? 'ice_drive' : 'ev_drive', isEv: page !== 'performance', isCold: false, brakeHeatPct: 20 + (i % 5) },
+            efficiency: { evKmPerKwh: 4.2, fuelLPer100km: 7.5 + (i % 10) * 0.2, isDfco: false },
+            telemetry: {
+                speedKmh: 65 + (i % 15), rpm: 1800 + (i % 20) * 75, hvKw: 12, soc: 68, stage: 'D', program: 'D', gear: 4,
+                boostBar: 0.4 + (i % 10) * 0.08, gLat: -0.3 + (i % 10) * 0.06, gLong: -0.2 + (i % 10) * 0.05, peakG: 0.45,
+                pedalPct: 15 + (i % 20) * 3, gearbox: { clutchState: 'locked', shaftRpm: 1800 + (i % 20) * 75, inputTorqueNm: 180 + (i % 20) * 10 },
+                media: { active: true, playing: true, title: 'Midnight City', artist: 'M83', totalSec: 243, elapsedSec: 40 + i, remainSec: 203 - i, frac: (40 + i) / 243, bcStep: 0 },
+            },
+        });
+        const mediaCfg = { enabled: true, rightWidgetMode: 'MP', widgetOrder: ['media', 'performance'], hudMode: 'off', clusterMode: 'panel_only' };
+        ov.render(mk('media', 0), mediaCfg, 10000);
+        const rwId = ov.layers.right_widget.ref;
+        bytesByLayer[rwId] = 0;
+        ov.render(mk('media', 1), mediaCfg, 11000);
+        assert(bytesByLayer[rwId] > 0 && bytesByLayer[rwId] < 8192, 'Media 1Hz progress update must be < 8 KB, got ' + bytesByLayer[rwId]);
+        assert(ov.layers.right_widget.prevBuf.equals(Buffer.from(ov.layers.right_widget.cv.d.buffer, ov.layers.right_widget.cv.d.byteOffset, ov.layers.right_widget.cv.d.length)), 'dirty-only prevBuf sync must match cv.d');
+
+        const perfCfg = { enabled: true, rightWidgetMode: 'P', widgetOrder: ['performance'], hudMode: 'off', clusterMode: 'panel_only' };
+        ov.render(mk('performance', 0), perfCfg, 12000);
+        bytesByLayer[rwId] = 0;
+        ov.render(mk('performance', 1), perfCfg, 12250);
+        assert(bytesByLayer[rwId] > 0 && bytesByLayer[rwId] < 160 * 1024, 'Performance 4Hz tick must be < 160 KB, got ' + bytesByLayer[rwId]);
+        assert(ov.layers.right_widget.prevBuf.equals(Buffer.from(ov.layers.right_widget.cv.d.buffer, ov.layers.right_widget.cv.d.byteOffset, ov.layers.right_widget.cv.d.length)), 'dirty-only prevBuf sync must stay bit-exact on Performance');
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {
