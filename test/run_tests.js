@@ -4167,9 +4167,9 @@ function inBox(x, y, box) {
         assert.strictEqual(resolveRightWidgetPage(customSet, { active: true, bcStep: 1 }, false, 0, {}), 'health');
         assert.strictEqual(resolveRightWidgetPage(customSet, { active: true, bcStep: 2 }, false, 0, {}), 'media');
 
-        // Inactive media at #1 falls back to the user's #2 widget ('efficiency')
-        const noMediaFallbackSet = Object.assign({}, customSet, { widgetOrder: 'media,efficiency,performance,health' });
-        assert.strictEqual(resolveRightWidgetPage(noMediaFallbackSet, { active: false, bcStep: 0 }, false, 0, {}), 'efficiency');
+        // Inactive media at #1 stays on 'media' instead of secretly jumping to #2 ('efficiency')
+        const noMediaStaySet = Object.assign({}, customSet, { widgetOrder: 'media,efficiency,performance,health' });
+        assert.strictEqual(resolveRightWidgetPage(noMediaStaySet, { active: false, bcStep: 0 }, false, 0, {}), 'media');
 
         // 3. End-to-end WIDGET_ORDER RHMI screen in hu_mock.js (4 clean positions!)
         const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-worder-'));
@@ -12221,6 +12221,198 @@ function inBox(x, y, box) {
         assert.strictEqual(ov.lastSummary.sportAccShift, false);
         assert.strictEqual(ov.layers.below_speed.rect.x, BELOW_SPEED_BASE.x);
         assert.strictEqual(ov.layers.below_speed.rect.y, BELOW_SPEED_BASE.y);
+    });
+
+    /* Startup right widget preference (last_used default vs always first) + persistence across restarts */
+    await test('Startup right widget remembers last used BC widget by default, supports always-first mode & avoids inactive-media jump', async () => {
+        const {
+            resolveInitialWidgetIndex, isPersistableRightWidget, resolveRightWidgetPage,
+        } = require(path.join(APP_DIR, 'media_tracker'));
+        const { OverlayRenderer } = require(path.join(APP_DIR, 'overlay_renderer'));
+        const { CidUi } = require(path.join(APP_DIR, 'cid_ui'));
+        const appSpec = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'app.json'), 'utf8'));
+
+        // 1. Schema defaults: widgetStartupMode defaults to 'last_used' and lastRightWidget is hidden persistence
+        const modeSet = appSpec.settings.find((x) => x.key === 'widgetStartupMode');
+        const lastSet = appSpec.settings.find((x) => x.key === 'lastRightWidget');
+        assert(modeSet && modeSet.default === 'last_used', 'widgetStartupMode must default to last_used');
+        assert.deepStrictEqual(modeSet.options.map((o) => o[0]), ['last_used', 'first']);
+        assert(lastSet && lastSet.hidden === true && lastSet.default === '', 'lastRightWidget must be hidden string setting');
+
+        // 2. Pure helpers: resolveInitialWidgetIndex & isPersistableRightWidget
+        const cycle = ['media', 'efficiency', 'performance', 'health', 'off'];
+        assert.strictEqual(isPersistableRightWidget('performance'), true);
+        assert.strictEqual(isPersistableRightWidget('off'), true);
+        assert.strictEqual(isPersistableRightWidget('charging'), false);
+        assert.strictEqual(isPersistableRightWidget('alert:tpms'), false);
+        assert.strictEqual(isPersistableRightWidget('backdrop_cal'), false);
+
+        assert.strictEqual(resolveInitialWidgetIndex({ widgetStartupMode: 'last_used', lastRightWidget: 'performance' }, cycle), 2);
+        assert.strictEqual(resolveInitialWidgetIndex({ widgetStartupMode: 'last_used', lastRightWidget: 'off' }, cycle), 4);
+        assert.strictEqual(resolveInitialWidgetIndex({ widgetStartupMode: 'last_used', lastRightWidget: 'media' }, cycle), 0);
+        assert.strictEqual(resolveInitialWidgetIndex({ widgetStartupMode: 'last_used', lastRightWidget: 'charging' }, cycle), 0);
+        assert.strictEqual(resolveInitialWidgetIndex({ widgetStartupMode: 'last_used', lastRightWidget: 'performance' }, ['media', 'efficiency', 'off']), 0);
+        assert.strictEqual(resolveInitialWidgetIndex({ widgetStartupMode: 'first', lastRightWidget: 'performance' }, cycle), 0);
+        assert.strictEqual(resolveRightWidgetPage({ widgetMedia: true, widgetEfficiency: true }, { active: false, bcStep: 0 }, false, 0, {}), 'media');
+
+        // 3. OverlayRenderer startup latching, zero double-jump on BC click, unplug restore & profile reset
+        const mkModel = (bcStep, mediaActive, chargingActive) => ({
+            units: unitsMod.US_PRESET,
+            profile: { vehicleType: 'phev', engineOn: false, mode: 'ev_drive', isEv: true, isCold: false, coldCeilingRpm: null, alert: null },
+            efficiency: { evKmPerKwh: 4.2, fuelLPer100km: null, isDfco: false },
+            telemetry: {
+                speedKmh: 0, rpm: 0, hvKw: 0, soc: 70, soc12: 88, stage: 'P', program: 'D', gear: 0,
+                media: { active: mediaActive, playing: mediaActive, title: mediaActive ? 'Track' : '', bcStep },
+                charging: chargingActive ? { active: true, chargeKw: 3.6, soc: 70 } : null,
+            },
+            lang: 'en',
+        });
+
+        // 3a. Cold boot with last_used='performance' & inactive media starts on 'performance', BC steps cleanly with zero double-jump
+        const rLast = new OverlayRenderer({ allowPanel: true });
+        const sLast = {
+            enabled: true, clusterSlotMode: 'panel_only',
+            widgetMedia: true, widgetEfficiency: true, widgetPerformance: true, widgetHealth: true,
+            widgetStartupMode: 'last_used', lastRightWidget: 'performance',
+        };
+        rLast.render(mkModel(0, false, false), sLast, 1000);
+        assert.strictEqual(rLast.lastSummary.rightWidgetPage, 'performance', 'Cold start must restore saved performance widget');
+        // BC click 1 -> 'health' (and even after sLast.lastRightWidget is updated to 'health', next render stays 'health'!)
+        rLast.render(mkModel(1, false, false), sLast, 1250);
+        assert.strictEqual(rLast.lastSummary.rightWidgetPage, 'health');
+        sLast.lastRightWidget = 'health';
+        rLast.render(mkModel(1, false, false), sLast, 1500);
+        assert.strictEqual(rLast.lastSummary.rightWidgetPage, 'health', 'Persisting lastRightWidget must not cause double-jump');
+        // BC click 2 -> 'off', BC click 3 -> 'media' (stays 'media' even when media.active=false!)
+        rLast.render(mkModel(2, false, false), sLast, 1750);
+        assert.strictEqual(rLast.lastSummary.rightWidgetPage, 'off');
+        rLast.render(mkModel(3, false, false), sLast, 2000);
+        assert.strictEqual(rLast.lastSummary.rightWidgetPage, 'media', 'Inactive media must not jump to efficiency');
+
+        // 3b. Charging -> unplugging restores saved lastRightWidget ('health') under last_used
+        rLast.render(mkModel(3, false, true), sLast, 2250);
+        assert.strictEqual(rLast.lastSummary.rightWidgetPage, 'charging');
+        rLast.render(mkModel(4, false, false), sLast, 2500);
+        assert.strictEqual(rLast.lastSummary.rightWidgetPage, 'health', 'Unplugging must restore saved lastRightWidget');
+
+        // 3c. Driver profile reset switches immediately to new profile's widget (or first widget in 'first' mode)
+        sLast.widgetStartupMode = 'first';
+        rLast.resetStartupWidget(true);
+        rLast.render(mkModel(4, false, false), sLast, 2750);
+        assert.strictEqual(rLast.lastSummary.rightWidgetPage, 'media', 'first mode must start on 1st widget even with inactive media');
+
+        // 4. End-to-end hu_mock.js persistence across restarts (real BC stalk 0x40 pulses -> settings.json -> reboot)
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-bc-persist-'));
+        const dataDir = path.join(tmpDir, 'data');
+        fs.mkdirSync(dataDir);
+        const builtRoot = path.join(ROOT, 'dist', 'cluster_metrics');
+        const origIpc = process.env.CLUSTER_INFO_DIR;
+        const origRenderSock = process.env.CLUSTER_METRICS_SOCKET;
+        const origMguSock = process.env.MGU_RENDER_SOCK;
+        const origBench = process.env.CLUSTER_METRICS_BENCH;
+        process.env.CLUSTER_INFO_DIR = path.join(tmpDir, 'no-ipc');
+        process.env.CLUSTER_METRICS_SOCKET = path.join(tmpDir, 'no-cr.sock');
+        process.env.MGU_RENDER_SOCK = path.join(tmpDir, 'no-cid.sock');
+        process.env.CLUSTER_METRICS_BENCH = '1';
+        const wait = (ms) => new Promise((res) => setTimeout(res, ms));
+        const pulseBc = async (hu) => {
+            hu.feed('de.bmw.body.Light', 'IndicatorSteeringColumn', { operationColumnStalks: 0x40 });
+            await wait(25);
+            hu.feed('de.bmw.body.Light', 'IndicatorSteeringColumn', { operationColumnStalks: 0 });
+            await wait(300);
+        };
+        const bootHu = async (sets) => {
+            Object.keys(require.cache).forEach((k) => {
+                if (k.indexOf(builtRoot) === 0) delete require.cache[k];
+            });
+            const hu = headUnit(builtRoot, {
+                live: true, dataDir, sets,
+                log: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} },
+            });
+            hu.start();
+            await wait(140);
+            // Open DIAG so DIAG_MEDIA reports live rightWidgetPage
+            hu.ui.comp('BTN_DIAG').emit('action', {});
+            await wait(80);
+            return hu;
+        };
+        const diagPage = (hu) => {
+            const c = hu.ui.comp('DIAG_MEDIA');
+            const title = c ? String(c.resolveCell('0:Text1stRow') || '') : '';
+            const m = /Page:\s*([A-Z_:]+)/.exec(title);
+            return m ? m[1].toLowerCase() : '';
+        };
+        const stopHu = (hu) => {
+            if (hu && hu.ctx && typeof hu.ctx.stop === 'function') hu.ctx.stop();
+        };
+        try {
+            // Session 1: boot on default 1st widget ('media'), press BC stalk twice -> 'performance', verify saved to settings.json
+            const hu1 = await bootHu({ demo: 'off', clusterSlotMode: 'panel_only', hudMode: 'off' });
+            try {
+                // Establish stalk rest baseline (0)
+                hu1.feed('de.bmw.body.Light', 'IndicatorSteeringColumn', { operationColumnStalks: 0 });
+                await wait(40);
+                assert.strictEqual(diagPage(hu1), 'media', 'Initial cold start with no saved widget must open on media');
+                await pulseBc(hu1);
+                assert.strictEqual(diagPage(hu1), 'efficiency');
+                assert.strictEqual(hu1.settings.get('lastRightWidget'), 'efficiency');
+                await pulseBc(hu1);
+                assert.strictEqual(diagPage(hu1), 'performance');
+                assert.strictEqual(hu1.settings.get('lastRightWidget'), 'performance');
+                const disk1 = JSON.parse(fs.readFileSync(path.join(dataDir, 'settings.json'), 'utf8'));
+                assert.strictEqual(disk1.lastRightWidget, 'performance', 'lastRightWidget must persist to settings.json');
+            } finally {
+                stopHu(hu1);
+            }
+
+            // Session 2 (restart, default widgetStartupMode='last_used'): resumes directly on 'performance'!
+            const hu2 = await bootHu();
+            try {
+                assert.strictEqual(diagPage(hu2), 'performance',
+                    'Fresh app boot must restore last used BC widget (performance)');
+                hu2.settings.set('widgetStartupMode', 'first', 'user');
+                await wait(30);
+            } finally {
+                stopHu(hu2);
+            }
+
+            // Session 3 (restart with widgetStartupMode='first'): starts on 1st widget ('media'), ignoring saved 'performance'
+            const hu3 = await bootHu();
+            try {
+                assert.strictEqual(diagPage(hu3), 'media',
+                    'widgetStartupMode=first must always start on first widget');
+            } finally {
+                stopHu(hu3);
+            }
+        } finally {
+            if (origIpc === undefined) delete process.env.CLUSTER_INFO_DIR; else process.env.CLUSTER_INFO_DIR = origIpc;
+            if (origRenderSock === undefined) delete process.env.CLUSTER_METRICS_SOCKET; else process.env.CLUSTER_METRICS_SOCKET = origRenderSock;
+            if (origMguSock === undefined) delete process.env.MGU_RENDER_SOCK; else process.env.MGU_RENDER_SOCK = origMguSock;
+            if (origBench === undefined) delete process.env.CLUSTER_METRICS_BENCH; else process.env.CLUSTER_METRICS_BENCH = origBench;
+            fs.rmSync(tmpDir, { recursive: true, force: true });
+        }
+
+        // 5. CID UI renders Startup right widget segmented control under Cluster -> Right Widgets across EN/ES/ZH-CN/RU
+        const vals = {};
+        appSpec.settings.forEach((x) => { vals[x.key] = x.default; });
+        const settingsMock = { values: vals, get: (k) => vals[k], set: (k, v) => { vals[k] = v; }, item: (k) => appSpec.settings.find((x) => x.key === k) };
+        let curLang = 'en';
+        const cid = new CidUi({
+            settings: settingsMock, spec: appSpec,
+            getLang: () => curLang,
+            getModel: () => ({ telemetry: { driveMode: 'comfort' }, units: { system: 'us', tempUnit: 'F', pressUnit: 'psi' }, profile: { vehicleType: 'phev', alerts: [] } }),
+        });
+        cid.openView('cluster');
+        cid.setClusterSub('widgets');
+        ['en', 'es', 'zh-CN', 'ru'].forEach((l) => {
+            curLang = l;
+            cid.renderToSurface(cid._rec);
+        });
+        // Clicking the 'first' segment toggles widgetStartupMode -> 'first'
+        const firstHit = cid.hits.find((h) => h.x > 1050 && h.y > 460 && h.y < 600 && typeof h.action === 'function');
+        assert(firstHit, 'Startup right widget First widget segment must have hit target');
+        firstHit.action();
+        assert.strictEqual(vals.widgetStartupMode, 'first');
     });
 
     console.log('\nAll ' + passed + ' tests passed.');

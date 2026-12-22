@@ -2352,7 +2352,17 @@ class CidUi {
                 () => this._toggleSetting('mediaShowAlbum'),
                 accent, clip
             );
-            maxBottom = yL + this.detailScroll;
+            const yR = this._drawSegmentRow(
+                c, col2X, y, colW,
+                trRhmi(lang, 'Startup right widget'),
+                'widgetStartupMode',
+                [
+                    ['last_used', tr(lang, 'cid.short.lastUsed', 'Last used')],
+                    ['first', tr(lang, 'cid.short.firstWidget', 'First widget')],
+                ],
+                accent, clip
+            );
+            maxBottom = Math.max(yL, yR) + this.detailScroll;
         } else if (this.clusterSub === 'readouts') {
             let y1 = bodyY - this.detailScroll;
             const bs1On = s.belowSpeedLine1 !== 'off' && s.belowSpeedLine1 !== false;

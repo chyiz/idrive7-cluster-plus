@@ -262,7 +262,10 @@
     "Map left vertical offset": "Вертикальное смещение слева",
     "Map right horizontal offset": "Горизонтальное смещение справа",
     "Map right vertical offset": "Вертикальное смещение справа",
-    "Export Logs": "Экспорт журналов"
+    "Export Logs": "Экспорт журналов",
+    "Startup right widget": "Правый виджет при запуске",
+    "Last used widget": "Последний выбранный",
+    "Always start with first widget": "Всегда начинать с первого"
   },
   "runtime": {
     "langName.en": "Английский",
@@ -758,6 +761,8 @@
     "cid.short.nextToD": "Рядом с D",
     "cid.short.barForce": "Шкала + усилие",
     "cid.short.compact": "Компактно",
+    "cid.short.lastUsed": "Последний",
+    "cid.short.firstWidget": "Первый",
     "cid.act.resetZero": "Сброс 0 px",
     "cid.act.backCluster": "Назад к приборке",
     "cid.act.centerPos": "По центру (0, 0)",

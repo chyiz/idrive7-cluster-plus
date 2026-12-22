@@ -262,7 +262,10 @@
     "Map left vertical offset": "左侧垂直偏移",
     "Map right horizontal offset": "右侧水平偏移",
     "Map right vertical offset": "右侧垂直偏移",
-    "Export Logs": "导出日志"
+    "Export Logs": "导出日志",
+    "Startup right widget": "启动时右侧卡片",
+    "Last used widget": "上次使用的卡片",
+    "Always start with first widget": "始终显示首个卡片"
   },
   "runtime": {
     "langName.en": "英语",
@@ -758,6 +761,8 @@
     "cid.short.nextToD": "D 挡旁",
     "cid.short.barForce": "进度 + 力度",
     "cid.short.compact": "精简",
+    "cid.short.lastUsed": "上次使用",
+    "cid.short.firstWidget": "首个卡片",
     "cid.act.resetZero": "归零 (0 px)",
     "cid.act.backCluster": "返回仪表设置",
     "cid.act.centerPos": "居中复位 (0, 0)",

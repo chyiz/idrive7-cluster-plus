@@ -427,6 +427,7 @@
           "BTN_WIDGET_ORDER",
           "Right widget order"
         ],
+        "widgetStartupMode",
         [
           "header",
           "HDR_CL_SPEED",
@@ -1172,6 +1173,28 @@
       "label": "Right widget: Vehicle health & tires",
       "type": "bool",
       "default": true
+    },
+    {
+      "key": "widgetStartupMode",
+      "label": "Startup right widget",
+      "type": "choice",
+      "default": "last_used",
+      "options": [
+        [
+          "last_used",
+          "Last used widget"
+        ],
+        [
+          "first",
+          "Always start with first widget"
+        ]
+      ]
+    },
+    {
+      "key": "lastRightWidget",
+      "type": "string",
+      "hidden": true,
+      "default": ""
     },
     {
       "key": "hudNavMode",

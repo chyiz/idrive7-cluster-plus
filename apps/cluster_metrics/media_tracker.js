@@ -2447,6 +2447,32 @@ function buildRightWidgetCycle(settingsObj, isCharging, alertPages) {
     return enabled;
 }
 
+const PERSISTABLE_WIDGET_PAGES = {
+    media: true,
+    efficiency: true,
+    performance: true,
+    health: true,
+    off: true,
+};
+
+function isPersistableRightWidget(page) {
+    return typeof page === 'string' && Boolean(PERSISTABLE_WIDGET_PAGES[page]);
+}
+
+function resolveInitialWidgetIndex(settingsObj, cycle) {
+    const s = settingsObj || {};
+    const mode = s.widgetStartupMode || 'last_used';
+    if (mode === 'last_used' && Array.isArray(cycle) && cycle.length > 0) {
+        const raw = typeof s.lastRightWidget === 'string' ? s.lastRightWidget.trim().toLowerCase() : '';
+        const saved = isPersistableRightWidget(raw) ? raw : (LEGACY_WIDGET_ALIASES[raw] || '');
+        if (isPersistableRightWidget(saved)) {
+            const idx = cycle.indexOf(saved);
+            if (idx >= 0) return idx;
+        }
+    }
+    return 0;
+}
+
 function resolveRightWidgetPage(settingsObj, media, isCharging, bcBase, alertPages) {
     const s = settingsObj || {};
     const ap = alertPages || {};
@@ -2470,11 +2496,7 @@ function resolveRightWidgetPage(settingsObj, media, isCharging, bcBase, alertPag
     const base = (typeof bcBase === 'number' && isFinite(bcBase)) ? bcBase : 0;
     const relStep = stepRaw - base;
     const idx = ((relStep % cycle.length) + cycle.length) % cycle.length;
-    const picked = cycle[idx];
-    if (!isCharging && !hasAlertPage && idx === 0 && picked === 'media' && !(media && media.active) && enabled.length >= 2) {
-        return enabled[1];
-    }
-    return picked;
+    return cycle[idx];
 }
 
 module.exports = {
@@ -2491,6 +2513,8 @@ module.exports = {
     moveWidgetInOrder,
     isWidgetEnabled,
     buildRightWidgetCycle,
+    isPersistableRightWidget,
+    resolveInitialWidgetIndex,
     resolveRightWidgetPage,
     cleanMediaText,
     fnv1aHex,

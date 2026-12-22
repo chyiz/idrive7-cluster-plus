@@ -47,7 +47,7 @@ const {
     paintWingMaskPreview,
 } = require('./image_decode');
 const { getCarTopSchematic } = require('./car_schematic');
-const { COVER_SIDE, paginateTitle, buildRightWidgetCycle, resolveRightWidgetPage } = require('./media_tracker');
+const { COVER_SIDE, paginateTitle, buildRightWidgetCycle, resolveInitialWidgetIndex, resolveRightWidgetPage } = require('./media_tracker');
 const { computeIceBatteryCharge } = require('./signals');
 const { resolveTempThresholds } = require('./vehicle_profile');
 const { metres: navMetres } = require('./nav_tracker');
@@ -1105,6 +1105,8 @@ class OverlayRenderer {
         this.lastRightDotsKey = '';
         this._wasCharging = false;
         this._bcBase = 0;
+        this._bcInitDone = false;
+        this._forceRebaseOnInit = false;
         this._lastBcStepSeen = null;
         this._pageDotsStartMs = -Infinity;
         this._activeAlertKey = '';
@@ -1121,6 +1123,11 @@ class OverlayRenderer {
         this._posGuideCount = 0;
         this._drainHookedSock = null;
         this.lastSummary = {};
+    }
+
+    resetStartupWidget(forceRebase) {
+        this._bcInitDone = false;
+        this._forceRebaseOnInit = Boolean(forceRebase);
     }
 
     canUsePanel() {
@@ -1581,9 +1588,22 @@ class OverlayRenderer {
         if (isCharging && !this._wasCharging) {
             this._bcBase = curBcStep;
         } else if (!isCharging && this._wasCharging) {
-            this._bcBase = 0;
+            this._bcInitDone = false;
+            this._forceRebaseOnInit = true;
         }
         this._wasCharging = isCharging;
+        if (!isCharging && !this._bcInitDone) {
+            const normalEnabled = buildRightWidgetCycle(s, false, {});
+            if (normalEnabled.length > 0) {
+                const normalCycle = normalEnabled.concat(['off']);
+                const startIdx = resolveInitialWidgetIndex(s, normalCycle);
+                if (startIdx > 0 || this._forceRebaseOnInit) {
+                    this._bcBase = curBcStep - startIdx;
+                }
+            }
+            this._bcInitDone = true;
+            this._forceRebaseOnInit = false;
+        }
 
         const alertsByPage = {};
         const alertList = [];

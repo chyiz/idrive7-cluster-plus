@@ -262,7 +262,10 @@
     "Map left vertical offset": "Desplazamiento vertical izquierdo",
     "Map right horizontal offset": "Desplazamiento horizontal derecho",
     "Map right vertical offset": "Desplazamiento vertical derecho",
-    "Export Logs": "Exportar registros"
+    "Export Logs": "Exportar registros",
+    "Startup right widget": "Widget derecho al iniciar",
+    "Last used widget": "Último widget usado",
+    "Always start with first widget": "Empezar siempre con el primer widget"
   },
   "runtime": {
     "langName.en": "English",
@@ -758,6 +761,8 @@
     "cid.short.nextToD": "Junto a D",
     "cid.short.barForce": "Barra + Fuerza",
     "cid.short.compact": "Compacto",
+    "cid.short.lastUsed": "Último usado",
+    "cid.short.firstWidget": "Primer widget",
     "cid.act.resetZero": "Restablecer 0 px",
     "cid.act.backCluster": "Volver al cuadro",
     "cid.act.centerPos": "Centrar posición (0, 0)",

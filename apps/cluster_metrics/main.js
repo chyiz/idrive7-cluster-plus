@@ -26,7 +26,7 @@ const {
     saveWingGeometryFile,
 } = require('./image_decode');
 const { formatTemp, formatSpeed, resolveUnits } = require('./units');
-const { DEFAULT_WIDGET_ORDER, WIDGET_META, normalizeWidgetOrder, moveWidgetInOrder, isWidgetEnabled } = require('./media_tracker');
+const { DEFAULT_WIDGET_ORDER, WIDGET_META, normalizeWidgetOrder, moveWidgetInOrder, isWidgetEnabled, isPersistableRightWidget } = require('./media_tracker');
 const { resolveLanguage, normalizeActiveLang, tr, trRhmi, formatDiagLanguage } = require('./i18n');
 const { resolveDisplayModes, migrateLegacyDisplayModes } = require('./lib/modes');
 const {
@@ -482,6 +482,7 @@ function createBackgroundRuntime(bg) {
     });
     let firstPaintLogged = false;
     let firstReadyLogged = false;
+    let lastPersistedBcStep = null;
     const renderer = new OverlayRenderer({
         log,
         dataDir,
@@ -501,6 +502,9 @@ function createBackgroundRuntime(bg) {
         dataDir,
         log,
         onApplied: () => {
+            if (typeof renderer.resetStartupWidget === 'function') {
+                renderer.resetStartupWidget(true);
+            }
             lastDemandHudAvailable = Boolean(
                 settings.get('forceHud') === true ||
                 profileEval.detectedHasHud !== false
@@ -656,6 +660,18 @@ function createBackgroundRuntime(bg) {
             const now = typeof nowMs === 'number' ? nowMs : Date.now();
             const model = state.computeModel(now);
             renderer.render(model, settings.values, now);
+            const sumAfter = renderer.lastSummary || {};
+            const curBcStep = (model.telemetry && model.telemetry.media && typeof model.telemetry.media.bcStep === 'number')
+                ? model.telemetry.media.bcStep : 0;
+            if (lastPersistedBcStep === null) {
+                lastPersistedBcStep = curBcStep;
+            } else if (curBcStep !== lastPersistedBcStep) {
+                lastPersistedBcStep = curBcStep;
+                const pageNow = sumAfter.rightWidgetPage;
+                if (sumAfter.panelAllowed && isPersistableRightWidget(pageNow) && settings.get('lastRightWidget') !== pageNow) {
+                    settings.set('lastRightWidget', pageNow, 'bc');
+                }
+            }
             if (!firstPaintLogged && renderer.ready && renderer.bytesSent > 0) {
                 firstPaintLogged = true;
                 if (log && typeof log.info === 'function') {
@@ -714,6 +730,7 @@ function createBackgroundRuntime(bg) {
 
     settings.onChange((key, value) => {
         driverProfiles.onSettingChanged(key, value);
+        if (key === 'lastRightWidget') return;
         const guideTarget = key ? POSITION_GUIDE_BY_SETTING[key] : '';
         if (guideTarget) state.setPositionGuide(guideTarget, Date.now());
         lastDemandHudAvailable = Boolean(
@@ -2074,7 +2091,8 @@ mgu.run({
         }
 
         if (cidUi) {
-            settings.onChange(() => {
+            settings.onChange((key) => {
+                if (key === 'lastRightWidget') return;
                 cidUi.onSettingsChanged();
             });
             cidUi.start();
