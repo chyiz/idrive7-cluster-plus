@@ -76,6 +76,44 @@ const DOTS_FADE_FS = [
     '    gl_FragColor = vec4(c.rgb, c.a * u_alpha);',
     '}',
 ].join('\n');
+const BRAKE_RAIL_LBL_W = 174;
+const BRAKE_RAIL_LBL_H = 20;
+const BRAKE_RAIL_FS = [
+    '#version 100',
+    'precision mediump float;',
+    'uniform vec4 u_bar;',
+    'uniform vec2 u_thresh;',
+    'varying vec2 v_uv;',
+    'void main() {',
+    '    vec2 p = floor(v_uv * vec2(296.0, 31.0));',
+    '    if (p.y < 21.0 || p.y >= 28.0 || p.x < 2.0 || p.x >= u_bar.x - 2.0) {',
+    '        gl_FragColor = vec4(0.0);',
+    '        return;',
+    '    }',
+    '    float barX1 = u_bar.x - 2.0;',
+    '    float segW = (u_bar.x - 4.0) / u_bar.y;',
+    '    float idx = floor((barX1 - p.x) / segW);',
+    '    if (idx < 0.0 || idx >= u_bar.y) {',
+    '        gl_FragColor = vec4(0.0);',
+    '        return;',
+    '    }',
+    '    float sx1 = floor(barX1 - idx * segW + 0.5) - 1.0;',
+    '    float sx0 = floor(barX1 - (idx + 1.0) * segW + 0.5) + 2.0;',
+    '    if (p.x < sx0 || p.x >= max(sx0 + 2.0, sx1)) {',
+    '        gl_FragColor = vec4(0.0);',
+    '        return;',
+    '    }',
+    '    if (u_bar.z > 0.5 && idx < u_bar.z - 0.5) {',
+    '        if (idx >= u_thresh.x - 0.5) gl_FragColor = vec4(0.9373, 0.2667, 0.2667, 1.0);',
+    '        else if (idx >= u_thresh.y - 0.5) gl_FragColor = vec4(0.9765, 0.4510, 0.0863, 1.0);',
+    '        else gl_FragColor = vec4(1.0, 0.7020, 0.2784, 1.0);',
+    '    } else if (u_bar.w > 0.5 && (u_bar.y - 1.0 - idx) < u_bar.w - 0.5) {',
+    '        gl_FragColor = vec4(0.2196, 0.7804, 1.0, 1.0);',
+    '    } else {',
+    '        gl_FragColor = vec4(0.2275, 0.2431, 0.2745, 0.4902);',
+    '    }',
+    '}',
+].join('\n');
 const BOLT_ROWS = [
     [4, 3], [3, 4], [3, 3], [2, 4], [1, 4],
     [0, 8], [0, 8],
@@ -191,7 +229,7 @@ const MAP_LEFT_RECT = { x: 186, y: 380, w: 182, h: 68 };
 const MAP_RIGHT_RECT = { x: 680, y: 374, w: 228, h: 74 };
 
 const CLUSTER_LAYER_NAMES = ['below_speed', 'gear_d', 'brake_rail', 'corner_left', 'corner_right'];
-const PANEL_ALL_LAYERS = ['below_speed', 'gear_d', 'cabin_temp', 'brake_rail', 'corner_left', 'corner_right', 'hv_soc_gauge', 'temp_gauge', 'right_widget', 'right_dots'];
+const PANEL_ALL_LAYERS = ['below_speed', 'gear_d', 'cabin_temp', 'brake_rail', 'brake_rail_lbl', 'corner_left', 'corner_right', 'hv_soc_gauge', 'temp_gauge', 'right_widget', 'right_dots'];
 const MAP_LAYER_NAMES = ['map_speed', 'map_left', 'map_right'];
 
 const COL = {
@@ -1401,6 +1439,55 @@ class OverlayRenderer {
         return entry;
     }
 
+    _canUseBrakeGpu() {
+        return Boolean(
+            this.cr &&
+            typeof this.cr.effect === 'function' &&
+            typeof this.cr.uniform === 'function'
+        );
+    }
+
+    _ensureBrakeGpuLayer(rect) {
+        const existing = this.layers.brake_rail;
+        if (existing && existing.isEffect) {
+            if (existing.rect.x !== rect.x || existing.rect.y !== rect.y) {
+                existing.rect.x = rect.x;
+                existing.rect.y = rect.y;
+                if (this.cr) this.cr.set(existing.ref, { x: rect.x, y: rect.y });
+            }
+            return existing;
+        }
+        if (!this.cr) return null;
+        const ref = this.cr.effect({
+            target: 'panel',
+            klass: 'overlay',
+            z: 13,
+            x: rect.x,
+            y: rect.y,
+            w: rect.w,
+            h: rect.h,
+            visible: false,
+            contend: true,
+            fs: BRAKE_RAIL_FS,
+        });
+        if (!ref) return null;
+        const entry = {
+            ref,
+            assetRef: 0,
+            isEffect: true,
+            target: 'panel',
+            rect: { x: rect.x, y: rect.y, w: rect.w, h: rect.h },
+            cv: null,
+            prevBuf: null,
+            paintKey: '',
+            hiddenSinceMs: 0,
+            visible: false,
+            contend: true,
+        };
+        this.layers.brake_rail = entry;
+        return entry;
+    }
+
     layerCount() {
         return Object.keys(this.layers).length;
     }
@@ -2353,27 +2440,73 @@ class OverlayRenderer {
                         w: BRAKE_RAIL_BASE.w,
                         h: BRAKE_RAIL_BASE.h,
                     };
-                const lBr = this._ensureOrLocal('brake_rail', Object.assign({ target: 'panel', visible: false, z: 13 }, brRect));
                 const brShowNum = brakeMode === 'bar_num' && (brakeLit === 0 || !brakeHold);
-                const brKey = [
-                    useCompactBrakeRail ? 'I' : 'E',
-                    brakeLit, t.absActive ? 1 : 0, brShowNum ? 1 : 0,
-                    brakeLit > 0 && brShowNum ? (Math.round(t.brakeBar || 0) + ':' + fg.toFixed(2)) : '',
-                    iceChargeLit,
-                    iceChargeLit > 0 && brShowNum ? iceChargeKw.toFixed(1) : '',
-                ].join('|');
-                const brPainted = this._layerNeedsPaint(lBr, brKey);
-                if (brPainted) {
-                    this._paintBrakeRail(
-                        lBr.cv, fg, brakeLit, Boolean(t.absActive),
-                        brShowNum, t.brakeBar, iceChargeKw, iceChargeLit,
-                        useCompactBrakeRail ? BRAKE_RAIL_ICE_BASE.activeW : BRAKE_RAIL_BASE.w
-                    );
-                    lBr.paintKey = brKey;
+                const brSpanW = useCompactBrakeRail ? BRAKE_RAIL_ICE_BASE.activeW : BRAKE_RAIL_BASE.w;
+                if (this._canUseBrakeGpu()) {
+                    const compact = brSpanW < 220;
+                    const segN = compact ? 12 : 20;
+                    const effLit = (compact && brakeLit > 0)
+                        ? (brakeLit === 1 && fg <= 0.02 ? 1 : clamp(Math.round((fg / 0.55) * segN), 1, segN))
+                        : brakeLit;
+                    const chgLit = (!compact && effLit === 0 && typeof iceChargeLit === 'number' && iceChargeLit > 0) ? iceChargeLit : 0;
+                    const redAt = compact ? 8 : 13;
+                    const orgAt = compact ? 4 : 6;
+                    const lBr = this._ensureBrakeGpuLayer(brRect);
+                    const barKey = [brSpanW, segN, effLit, chgLit, redAt, orgAt].join('|');
+                    if (lBr && lBr.paintKey !== barKey) {
+                        this.cr.uniform(lBr.ref, 'u_bar', [brSpanW, segN, effLit, chgLit]);
+                        this.cr.uniform(lBr.ref, 'u_thresh', [redAt, orgAt]);
+                        lBr.paintKey = barKey;
+                    }
+                    this._setVisible('brake_rail', true, now);
+                    if (brShowNum && (effLit > 0 || chgLit > 0)) {
+                        const lBrLbl = this._ensureLayer('brake_rail_lbl', {
+                            target: 'panel',
+                            visible: false,
+                            z: 14,
+                            x: brRect.x,
+                            y: brRect.y,
+                            w: BRAKE_RAIL_LBL_W,
+                            h: BRAKE_RAIL_LBL_H,
+                        });
+                        const lblKey = [
+                            effLit > 0 ? 'B' : 'C',
+                            t.absActive ? 1 : 0,
+                            effLit > 0 ? (Math.round(t.brakeBar || 0) + ':' + fg.toFixed(2)) : iceChargeKw.toFixed(1),
+                        ].join('|');
+                        const lblPainted = this._layerNeedsPaint(lBrLbl, lblKey);
+                        if (lblPainted) {
+                            this._paintBrakeRailLabel(lBrLbl.cv, fg, effLit, Boolean(t.absActive), t.brakeBar, iceChargeKw, chgLit);
+                            lBrLbl.paintKey = lblKey;
+                        }
+                        this._finishLayer('brake_rail_lbl', lBrLbl, lblPainted);
+                    } else {
+                        this._setVisible('brake_rail_lbl', false, now);
+                    }
+                } else {
+                    const lBr = this._ensureOrLocal('brake_rail', Object.assign({ target: 'panel', visible: false, z: 13 }, brRect));
+                    const brKey = [
+                        useCompactBrakeRail ? 'I' : 'E',
+                        brakeLit, t.absActive ? 1 : 0, brShowNum ? 1 : 0,
+                        brakeLit > 0 && brShowNum ? (Math.round(t.brakeBar || 0) + ':' + fg.toFixed(2)) : '',
+                        iceChargeLit,
+                        iceChargeLit > 0 && brShowNum ? iceChargeKw.toFixed(1) : '',
+                    ].join('|');
+                    const brPainted = this._layerNeedsPaint(lBr, brKey);
+                    if (brPainted) {
+                        this._paintBrakeRail(
+                            lBr.cv, fg, brakeLit, Boolean(t.absActive),
+                            brShowNum, t.brakeBar, iceChargeKw, iceChargeLit,
+                            brSpanW
+                        );
+                        lBr.paintKey = brKey;
+                    }
+                    this._finishLayer('brake_rail', lBr, brPainted);
+                    this._setVisible('brake_rail_lbl', false, now);
                 }
-                this._finishLayer('brake_rail', lBr, brPainted);
             } else {
                 this._setVisible('brake_rail', false, now);
+                this._setVisible('brake_rail_lbl', false, now);
             }
 
             // 1d. Zone 4: Bottom-Left Vitals (PHEV: Oil+Coolant, ICE: Oil+GBX/Oil, BEV: 12V %; 8..124, 643..709)
@@ -3468,6 +3601,20 @@ class OverlayRenderer {
             const col = (fg >= 0.36 || absActive) ? COL.red : COL.amber;
             drawTextOutline(cv, lbl, 3, 15, 15, col, { font: 'bold', align: 'left' });
         } else if (chgLit > 0 && showNum && typeof iceChargeKw === 'number' && isFinite(iceChargeKw)) {
+            drawLightningBolt(cv, 3, 2, COL.cyan);
+            drawTextOutline(cv, 'CHG +' + iceChargeKw.toFixed(1) + ' kW', 14, 15, 15, COL.cyan, { font: 'bold', align: 'left' });
+        }
+    }
+
+    _paintBrakeRailLabel(cv, fg, effLit, absActive, brakeBar, iceChargeKw, chgLit) {
+        cv.clear(COL.clear);
+        if (effLit > 0) {
+            const hasBar = typeof brakeBar === 'number' && isFinite(brakeBar) && brakeBar >= 1.5;
+            const valStr = hasBar ? (Math.round(brakeBar) + ' bar') : (fg.toFixed(2) + 'g');
+            const lbl = (absActive ? 'ABS ' : '') + valStr;
+            const col = (fg >= 0.36 || absActive) ? COL.red : COL.amber;
+            drawTextOutline(cv, lbl, 3, 15, 15, col, { font: 'bold', align: 'left' });
+        } else if (chgLit > 0 && typeof iceChargeKw === 'number' && isFinite(iceChargeKw)) {
             drawLightningBolt(cv, 3, 2, COL.cyan);
             drawTextOutline(cv, 'CHG +' + iceChargeKw.toFixed(1) + ' kW', 14, 15, 15, COL.cyan, { font: 'bold', align: 'left' });
         }

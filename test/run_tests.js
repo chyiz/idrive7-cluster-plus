@@ -12844,6 +12844,122 @@ function inBox(x, y, box) {
         ovLeg.close();
     });
 
+    await test('GPU shader brake_rail emits zero frames for bar updates and activates brake_rail_lbl on demand', async () => {
+        const { OverlayRenderer } = require(path.join(APP_DIR, 'overlay_renderer'));
+        const { ClusterRender } = require(path.join(APP_DIR, 'lib', 'upstream', 'cluster_render_client'));
+
+        const ops = [];
+        const frames = [];
+        class InMemCR extends ClusterRender {
+            _open() {
+                if (this.closed || this.sock) return;
+                const clientEnd = new EventEmitter();
+                clientEnd.write = (buf) => {
+                    let off = 0;
+                    while (buf.length - off >= 5) {
+                        const len = buf.readUInt32LE(off);
+                        const type = buf[off + 4];
+                        const body = buf.slice(off + 5, off + 4 + len);
+                        off += 4 + len;
+                        if (type === 0x4a) {
+                            const msg = JSON.parse(body.toString('utf8'));
+                            ops.push(msg);
+                            if (msg.op === 'hello') {
+                                const ev = Buffer.from(JSON.stringify({
+                                    ev: 'hello', backend: 'id7', targets: 'panel:1920x720', proto: 1,
+                                }), 'utf8');
+                                const pkt = Buffer.alloc(5 + ev.length);
+                                pkt.writeUInt32LE(ev.length + 1, 0);
+                                pkt[4] = 0x4a;
+                                ev.copy(pkt, 5);
+                                setImmediate(() => clientEnd.emit('data', pkt));
+                            }
+                        } else if (type === 0x46) {
+                            frames.push({ ref: body.readUInt32LE(0), bytes: body.length });
+                        }
+                    }
+                    return true;
+                };
+                clientEnd.destroy = () => setImmediate(() => clientEnd.emit('close'));
+                this.sock = clientEnd;
+                this.blocked = false;
+                this.connected = false;
+                this.inbuf = Buffer.alloc(0);
+                clientEnd.on('data', (d) => { if (this.sock === clientEnd) this._data(d); });
+                clientEnd.on('close', () => { if (this.sock === clientEnd) { this.sock = null; this.ready = false; this.connected = false; } });
+                this.connected = true;
+                this._send({ op: 'hello', app: this.app, proto: 1 });
+            }
+        }
+
+        const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+        const ov = new OverlayRenderer({ ClusterRender: InMemCR, allowPanel: true });
+        ov.connect();
+        await wait(30);
+
+        const mkModel = (extra) => ({
+            units: unitsMod.US_PRESET,
+            lang: 'en',
+            profile: Object.assign({ vehicleType: 'phev', engineOn: false, mode: 'ev_drive', isEv: true, isCold: false }, extra && extra.profile),
+            efficiency: { evKmPerKwh: 5.0, fuelLPer100km: null, isDfco: false },
+            telemetry: Object.assign({
+                speedKmh: 70, rpm: 0, hvKw: 12, soc: 65, stage: 'D', program: 'D', gear: 5,
+                brakeBar: 0, frictionG: 0,
+            }, extra && extra.telemetry),
+        });
+
+        // 1. bar_only mode: idle -> light brake -> heavy brake -> ICE charging = 0 pixel frames on brake_rail
+        const barCfg = { enabled: true, hudMode: 'off', clusterSlotMode: 'panel_only', brakeIndicator: 'bar_only', iceChargeBar: true };
+        ov.render(mkModel(), barCfg, 10000);
+        const brLayer = ov.layers.brake_rail;
+        assert.strictEqual(brLayer.isEffect, true);
+        assert.strictEqual(brLayer.assetRef, 0);
+        assert.strictEqual(ov.layers.brake_rail_lbl, undefined, 'bar mode must not allocate brake_rail_lbl');
+        const brCreateOp = ops.find((m) => m.op === 'layer' && m.ref === brLayer.ref);
+        assert.strictEqual(brCreateOp.kind, 'effect');
+        const pixelsNoLbl = ov.pixelBytesTotal();
+
+        // Check pixelBytesTotal() excludes brake_rail (0 bytes vs 296*31*8 = 73,408)
+        let manualSum = 0;
+        Object.keys(ov.layers).forEach((k) => {
+            if (k !== 'brake_rail') manualSum += ov.layers[k].rect.w * ov.layers[k].rect.h * 8;
+        });
+        assert.strictEqual(pixelsNoLbl, manualSum, 'pixelBytesTotal() must count 0 bytes for shader-only brake_rail');
+
+        ov.render(mkModel({ telemetry: { brakeBar: 18, frictionG: 0.16 } }), barCfg, 10250);
+        ov.render(mkModel({ telemetry: { brakeBar: 45, frictionG: 0.42 } }), barCfg, 10500);
+        ov.render(mkModel({
+            profile: { engineOn: true, mode: 'ice_drive', isEv: false },
+            telemetry: { rpm: 1800, hvKw: -6.0, brakeBar: 0, frictionG: 0 },
+        }), barCfg, 10750);
+        assert.strictEqual(frames.filter((f) => f.ref === brLayer.ref).length, 0, 'brake_rail effect must emit 0 frame uploads');
+        const uBarOps = ops.filter((m) => m.op === 'uniform' && m.ref === brLayer.ref && m.name === 'u_bar');
+        assert(uBarOps.length >= 4, 'expected u_bar uniform updates across idle/light/heavy/charge, got ' + uBarOps.length);
+        assert.strictEqual(ov.layers.brake_rail_lbl, undefined, 'bar mode must keep brake_rail_lbl unallocated');
+
+        // 2. bar_num mode: idle allocates no label; braking activates 174x20 label; stopping hides it
+        const numCfg = { enabled: true, hudMode: 'off', clusterSlotMode: 'panel_only', brakeIndicator: 'bar_num', iceChargeBar: true };
+        ov.render(mkModel({ telemetry: { brakeBar: 0, frictionG: 0 } }), numCfg, 11000);
+        assert.strictEqual(ov.layers.brake_rail_lbl, undefined, 'idle bar_num must not allocate brake_rail_lbl');
+
+        ov.render(mkModel({ telemetry: { brakeBar: 32, frictionG: 0.30 } }), numCfg, 11250);
+        assert(ov.layers.brake_rail_lbl, 'active braking in bar_num must create brake_rail_lbl');
+        assert.strictEqual(ov.layers.brake_rail_lbl.rect.w, 174);
+        assert.strictEqual(ov.layers.brake_rail_lbl.rect.h, 20);
+        assert.strictEqual(ov.layers.brake_rail_lbl.visible, true);
+
+        ov.render(mkModel({ telemetry: { brakeBar: 0, frictionG: 0 } }), numCfg, 11500);
+        assert.strictEqual(ov.layers.brake_rail_lbl.visible, false, 'stopping brake must immediately hide brake_rail_lbl');
+
+        // 3. ICE charging activates brake_rail_lbl
+        ov.render(mkModel({
+            profile: { engineOn: true, mode: 'ice_drive', isEv: false },
+            telemetry: { rpm: 1800, hvKw: -6.0, brakeBar: 0, frictionG: 0 },
+        }), numCfg, 11750);
+        assert.strictEqual(ov.layers.brake_rail_lbl.visible, true, 'ICE charging in bar_num must show brake_rail_lbl');
+        ov.close();
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {
