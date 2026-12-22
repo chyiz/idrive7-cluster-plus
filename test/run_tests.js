@@ -12629,6 +12629,118 @@ function inBox(x, y, box) {
         assert(ov.layers.right_widget.prevBuf.equals(Buffer.from(ov.layers.right_widget.cv.d.buffer, ov.layers.right_widget.cv.d.byteOffset, ov.layers.right_widget.cv.d.length)), 'dirty-only prevBuf sync must stay bit-exact on Performance');
     });
 
+    await test('Preload anchors keep hud and panel scenes loaded across temporary yields and release on sleep/off', async () => {
+        const { OverlayRenderer } = require(path.join(APP_DIR, 'overlay_renderer'));
+        const { ClusterRender } = require(path.join(APP_DIR, 'lib', 'upstream', 'cluster_render_client'));
+
+        function makeInMemCR(helloFlags) {
+            const ops = [];
+            class InMemCR extends ClusterRender {
+                _open() {
+                    if (this.closed || this.sock) return;
+                    const clientEnd = new EventEmitter();
+                    clientEnd.write = (buf) => {
+                        let off = 0;
+                        while (buf.length - off >= 5) {
+                            const len = buf.readUInt32LE(off);
+                            const type = buf[off + 4];
+                            const body = buf.slice(off + 5, off + 4 + len);
+                            off += 4 + len;
+                            if (type === 0x4a) {
+                                const msg = JSON.parse(body.toString('utf8'));
+                                ops.push(msg);
+                                if (msg.op === 'hello') {
+                                    const ev = Buffer.from(JSON.stringify(Object.assign({
+                                        ev: 'hello', backend: 'id7',
+                                        targets: 'hud:800x480,panel:1920x720,map:1088x480',
+                                        proto: 1,
+                                    }, helloFlags)), 'utf8');
+                                    const pkt = Buffer.alloc(5 + ev.length);
+                                    pkt.writeUInt32LE(ev.length + 1, 0);
+                                    pkt[4] = 0x4a;
+                                    ev.copy(pkt, 5);
+                                    setImmediate(() => clientEnd.emit('data', pkt));
+                                }
+                            }
+                        }
+                        return true;
+                    };
+                    clientEnd.destroy = () => setImmediate(() => clientEnd.emit('close'));
+                    this.sock = clientEnd;
+                    this.blocked = false;
+                    this.connected = false;
+                    this.inbuf = Buffer.alloc(0);
+                    clientEnd.on('data', (d) => { if (this.sock === clientEnd) this._data(d); });
+                    clientEnd.on('close', () => { if (this.sock === clientEnd) { this.sock = null; this.ready = false; this.connected = false; } });
+                    this.connected = true;
+                    this._send({ op: 'hello', app: this.app, proto: 1 });
+                }
+            }
+            return { InMemCR, ops };
+        }
+
+        const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+        const mkModel = (overrides) => ({
+            units: unitsMod.US_PRESET,
+            lang: 'en',
+            profile: { vehicleType: 'phev', engineOn: false, mode: 'ev_drive', isEv: true, isCold: false },
+            efficiency: { evKmPerKwh: 5.0, fuelLPer100km: null, isDfco: false },
+            telemetry: Object.assign({
+                speedKmh: 70, rpm: 0, hvKw: 12, soc: 65, stage: 'D', program: 'D', gear: 5,
+                sleepActive: false, callActive: false,
+                hudNav: { miniMapActive: false, routeActive: false, hasLanes: false },
+            }, overrides || {}),
+        });
+
+        // 1. Service with preload: 1
+        const modern = makeInMemCR({ preload: 1 });
+        const ov = new OverlayRenderer({ ClusterRender: modern.InMemCR, allowPanel: true });
+        ov.connect();
+        await wait(30);
+        assert.strictEqual(ov.cr.preload, true);
+
+        const baseCfg = { enabled: true, hudMode: 'full', clusterMode: 'panel_only', clusterCallYield: true };
+        ov.render(mkModel(), baseCfg, 10000);
+        assert.strictEqual(ov.layers.hud_main.preload, true, 'hud_main must be preloaded when HUD is enabled');
+        assert.strictEqual(ov.layers.below_speed.preload, true, 'below_speed must be panel preload anchor');
+        assert.strictEqual(ov.layers.right_widget.preload, false, 'only one panel anchor should carry preload=true');
+
+        // HUD mini-map yield: hud_main hides but KEEPS preload=true for instant return
+        ov.render(mkModel({ hudNav: { miniMapActive: true, miniMapReason: 'minimap', routeActive: true } }), baseCfg, 10250);
+        assert.strictEqual(ov.layers.hud_main.visible, false);
+        assert.strictEqual(ov.layers.hud_main.preload, true, 'temporary HUD yield must keep preload=true');
+
+        // Phone call yield: panel layers hide but anchor KEEPS preload=true
+        ov.render(mkModel({ callActive: true }), baseCfg, 10500);
+        assert.strictEqual(ov.layers.below_speed.visible, false);
+        assert.strictEqual(ov.layers.below_speed.preload, true, 'temporary call yield must keep panel preload=true');
+
+        // Sleep yield: BOTH hud and panel release preload immediately
+        const realBench = ov.isBench;
+        ov.isBench = false;
+        ov.render(mkModel({ sleepActive: true }), baseCfg, 10750);
+        assert.strictEqual(ov.layers.hud_main.preload, false, 'sleepYield must clear HUD preload');
+        assert.strictEqual(ov.layers.below_speed.preload, false, 'sleepYield must clear panel preload');
+        ov.isBench = realBench;
+
+        // Disabling HUD or switching to map_only clears preload
+        ov.render(mkModel(), { enabled: true, hudMode: 'off', clusterSlotMode: 'map_only' }, 11000);
+        assert.strictEqual(ov.layers.hud_main.preload, false, 'hudMode=off must clear HUD preload');
+        assert.strictEqual(ov.layers.below_speed.preload, false, 'map_only must clear panel preload');
+        ov.close();
+
+        // 2. Legacy service WITHOUT preload capability never receives preload field
+        const legacy = makeInMemCR({});
+        const ovLeg = new OverlayRenderer({ ClusterRender: legacy.InMemCR, allowPanel: true });
+        ovLeg.connect();
+        await wait(30);
+        assert.strictEqual(Boolean(ovLeg.cr.preload), false);
+        ovLeg.render(mkModel(), baseCfg, 10000);
+        ovLeg.render(mkModel({ callActive: true }), baseCfg, 10250);
+        assert(!legacy.ops.some((m) => m.preload !== undefined), 'legacy daemon must never receive preload field');
+        ovLeg.close();
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {

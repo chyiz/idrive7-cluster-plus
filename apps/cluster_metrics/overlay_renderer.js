@@ -1356,11 +1356,20 @@ class OverlayRenderer {
                 patch.contend = desiredContend;
                 dirty = true;
             }
+            if (opts.preload !== undefined && this.cr && this.cr.preload) {
+                const desiredPreload = Boolean(opts.preload);
+                if (Boolean(existing.preload) !== desiredPreload) {
+                    existing.preload = desiredPreload;
+                    patch.preload = desiredPreload;
+                    dirty = true;
+                }
+            }
             if (dirty && this.cr) this.cr.set(existing.ref, patch);
             return existing;
         }
         if (!this.cr) return null;
-        const ref = this.cr.image({
+        const desiredPreload = Boolean(this.cr.preload && opts.preload);
+        const imgOpts = {
             target: opts.target,
             klass: opts.klass || 'overlay',
             z: opts.z || 10,
@@ -1372,7 +1381,9 @@ class OverlayRenderer {
             ih: opts.h,
             visible: opts.visible !== false,
             contend: desiredContend,
-        });
+        };
+        if (desiredPreload) imgOpts.preload = true;
+        const ref = this.cr.image(imgOpts);
         if (!ref) return null;
         const entry = {
             ref,
@@ -1384,6 +1395,7 @@ class OverlayRenderer {
             hiddenSinceMs: 0,
             visible: opts.visible !== false,
             contend: desiredContend,
+            preload: desiredPreload,
         };
         this.layers[name] = entry;
         return entry;
@@ -1401,6 +1413,32 @@ class OverlayRenderer {
         if (l.visible !== vis) {
             l.visible = vis;
             if (this.cr) this.cr.set(l.ref, { visible: vis });
+        }
+    }
+
+    _syncTargetPreload(target, anchorNames, wantPreload) {
+        if (!this.cr || !this.cr.preload) return;
+        let anchorName = '';
+        if (wantPreload) {
+            for (let i = 0; i < anchorNames.length; i++) {
+                const n = anchorNames[i];
+                const l = this.layers[n];
+                if (l && l.target === target) {
+                    anchorName = n;
+                    break;
+                }
+            }
+        }
+        const names = Object.keys(this.layers);
+        for (let i = 0; i < names.length; i++) {
+            const n = names[i];
+            const l = this.layers[n];
+            if (!l || l.target !== target) continue;
+            const desired = Boolean(wantPreload && n === anchorName);
+            if (Boolean(l.preload) !== desired) {
+                l.preload = desired;
+                this.cr.set(l.ref, { preload: desired });
+            }
         }
     }
 
@@ -1557,6 +1595,7 @@ class OverlayRenderer {
             for (let i = 0; i < keys.length; i++) {
                 this.layers[keys[i]].prevBuf = null;
                 this.layers[keys[i]].paintKey = '';
+                if (!cr.preload) this.layers[keys[i]].preload = false;
             }
             this._flushPendingVisible();
             this.log.info('cluster-render ready (panelSlot=' + this.slotStatus.panelSlot + ', canPanel=' + this.canUsePanel() + ')');
@@ -2987,6 +3026,14 @@ class OverlayRenderer {
         } else {
             this._clearPositionGuides(now);
         }
+
+        // Keep hud and panel scenes preloaded off-screen across temporary yields (requires cluster-render >= 0.7.0)
+        this._syncTargetPreload('hud', ['hud_main', 'hud_nav', 'hud_road', 'hud_headway'], Boolean(wantHud && !sleepYield));
+        this._syncTargetPreload(
+            'panel',
+            ['below_speed', 'right_widget', 'corner_left', 'corner_right', 'gear_d', 'cabin_temp', 'brake_rail'],
+            Boolean(wantCluster && clusterSlotMode !== 'map_only' && canPanel && !sleepYield)
+        );
 
         // Release pixel buffers of layers that have remained hidden for >= 10s to keep RAM lean
         this._reclaimIdleLayerBuffers(now);
