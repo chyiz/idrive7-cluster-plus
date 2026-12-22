@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository with mgu-kit submodule
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Verify upstream provenance, build, and run full test suite
+        run: |
+          npm run upstream:verify
+          npm run build
+          npm test
+          python3 scripts/mgu_build.py --omit-sdk cluster_metrics
+          node vendor/mgu-kit/tools/check_es2017.js apps/cluster_metrics/*.js apps/cluster_metrics/lib/*.js apps/cluster_metrics/lib/upstream/*.js dist/cluster_metrics/source/javascript/kit/*.js

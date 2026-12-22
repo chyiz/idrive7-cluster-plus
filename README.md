@@ -159,6 +159,7 @@ python3 scripts/upstream.py check
 ## Credits & License
 
 - **Simplified Chinese translation**: [@JackieZ123430](https://github.com/JackieZ123430) ([#3](https://github.com/chyiz/idrive7-cluster-plus/pull/3))
+- **Russian translation**: [@shakhid](https://github.com/shakhid) ([#13](https://github.com/chyiz/idrive7-cluster-plus/pull/13))
 - **Referenced projects & ecosystem**:
   - [cauliflowermossgrape/idrive7-apps](https://github.com/cauliflowermossgrape/idrive7-apps)
   - [robertnisipeanu/idrive-apps](https://github.com/robertnisipeanu/idrive-apps) &amp; [robertnisipeanu/mgu-store](https://github.com/robertnisipeanu/mgu-store)

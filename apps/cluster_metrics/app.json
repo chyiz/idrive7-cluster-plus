@@ -2,8 +2,10 @@
   "id": "cluster_metrics",
   "title": "Cluster+",
   "description": "Stock+ instrument cluster & HUD overlay for BMW iDrive 7: live efficiency & power, active gear, cabin & powertrain temps, HV battery %, hydraulic brake & charging bars, Media/Efficiency/Performance/Health widgets, and HUD navigation",
-  "version": "0.9.22",
+  "version": "0.10.9",
   "autostart": true,
+  "priority": "PRIO_MEDIUM",
+  "backgroundPriority": 150,
   "license": "GPL-3.0-only",
   "vendor": "chyiz",
   "bundleNotices": [
@@ -11,8 +13,9 @@
     "Copyright (c) 2026 chyiz (https://github.com/chyiz)",
     "",
     "Bundled runtime dependencies retain their upstream licenses:",
-    "- lib/upstream/{readonly-diag,dids,diag,condition,redline_hud_nav,redline_nav}.js: MIT License (cauliflowermossgrape/idrive7-apps)",
-    "- lib/upstream/cluster_render_client.js: MPL-2.0, Copyright (C) 2026 Robert Nisipeanu",
+    "- kit/* (chyiz/mgu-kit & cauliflowermossgrape/idrive7-apps) and lib/upstream/{redline_hud_nav,redline_nav}.js: MIT License",
+    "- lib/mgu_localsend_client.js (chyiz/mgu-localsend): MIT License",
+    "- lib/upstream/cluster_render_client.js & mgu-render/1 protocol: MPL-2.0, Copyright (C) 2026 Robert Nisipeanu",
     "- lib/upstream/jpeg_decoder.js (jpeg-js 0.4.4): BSD-3-Clause (Copyright (c) 2014 Eugene Ware)",
     "- latin_auto.pack & cjk_gothic.pack: Noto Sans & Noto Sans CJK (SC/JP/TC/KR), SIL Open Font License 1.1"
   ],
@@ -21,6 +24,7 @@
   "loggingId": "OA7E",
   "iconGlyph": "cluster_metrics",
   "mguHmi": ["ID7"],
+  "kitModules": ["readonly-diag", "dids", "condition"],
   "requires": {
     "cluster-render": "0.4.0"
   },
@@ -52,6 +56,8 @@
     "de.bmw.infotainment.vehicle.Vehicle2": {
       "statusCarSpeed2": "rs",
       "highVoltageStorageInfoToExternal": "s",
+      "statusMaxCapacityHVBattery": "rs",
+      "statusVehiclePartType": "rs",
       "statusVehicleMass": "rs"
     },
     "de.bmw.chassis.VehicleStabilizationManagement": {
@@ -63,8 +69,9 @@
       "AngleAcceleratorPedal": "s"
     },
     "de.bmw.powertrain.Powertrain": {
-      "_optional": "ZF 8HP positive clutch engagement (lockup / shift / decoupled) and rear-axle shaft RPM",
-      "WheelMomentDrive4": "s"
+      "_optional": "ZF 8HP positive clutch engagement (lockup / shift / decoupled), rear-axle shaft RPM, and BMW own gear display state",
+      "WheelMomentDrive4": "s",
+      "dataDisplayGearboxSecure": "s"
     },
     "de.bmw.infotainment.drivingexcitement.FES": {
       "_optional": "drive mode, live turbo boost pressure, crankshaft torque, and combined EV/ICE powertrain torque & e-motor RPM",
@@ -140,9 +147,10 @@
       "projectedGuidanceActive": "rs"
     },
     "de.bmw.infrastructure.VehicleInformation": {
-      "_optional": "current gear 1-8 in D and selector stage (P/R/N/D)",
+      "_optional": "current gear 1-8 in D, selector stage (P/R/N/D), and chassis type",
       "statusGearboxDrive": "s",
-      "DataPowerTrain2": "s"
+      "DataPowerTrain2": "s",
+      "VehicleType": "s"
     },
     "de.bmw.infotainment.misc.MDrive": {
       "_optional": "S/M gearbox program detection",
@@ -168,7 +176,10 @@
       "statusDisplayElectricalPowerDistribution": "rs",
       "statusShowTimeDate": "rs",
       "timeDateUTC": "rs",
-      "statusActiveCCMessage": "rs"
+      "statusActiveCCMessage": "rs",
+      "configurationHUD": "rs",
+      "configurationHUD2": "rs",
+      "statusHUDSelection": "rs"
     },
     "de.bmw.infotainment.resetlogic.ResetLogic3": {
       "_optional": "Car Status trip range selection (start of trip, last charge, last refuel, individual, factory) and fuel/electric consumption averages",
@@ -221,6 +232,17 @@
       "currentItemTime": "rs",
       "playerState": "rs"
     },
+    "de.bmw.infotainment.tuner.fmamdab.tunerfmamdab.TunerFmAmDab": {
+      "_optional": "FM/AM/DAB/HD radio station logos and slideshow artwork (stationIconPicture, albumCoverPicture, pictureSlideShow)",
+      "_instances": "*",
+      "currentStationFmDabAm": "rs",
+      "currentStationFmDab": "rs"
+    },
+    "de.bmw.infotainment.tuner.sdars.tunersdars.TunerSdars": {
+      "_optional": "SiriusXM satellite radio station logos and album artwork (stationIconPicture, albumCoverPicture)",
+      "_instances": "*",
+      "currentStationSdars": "rs"
+    },
     "de.bmw.body.Light": {
       "_optional": "left steering-column stalk BC button click detection",
       "IndicatorSteeringColumn": "s",
@@ -257,6 +279,19 @@
     "de.bmw.dass.DisplayForesight": {
       "_optional": "road hazard foresight events (bumps, crossings, stop/yield signs) and takeover requests",
       "displayForesight": "s"
+    },
+    "de.bmw.dass.driverassistanceapplications.TrafficSignDisplayControl": {
+      "_optional": "driver assistance foresight road hazard events, takeover requests, and longitudinal ACC/cruise status",
+      "displayForesight": "s",
+      "displayDriverAssistanceLongitudinal": "s"
+    },
+    "de.bmw.dass.driverassistanceapplications.DisplayDriverAssistanceLateralCoordinated": {
+      "_optional": "steering-assist icon display state for Sport + ACC layout relocation",
+      "displaySteeringWheel": "s"
+    },
+    "de.bmw.dass.driverassistanceapplications.StatusDisplayXADAndSpeed": {
+      "_optional": "assisted driving gap display state for Sport + ACC layout relocation",
+      "statusDisplayXAD": "s"
     },
     "de.bmw.infotainment.navigation.traffic2.TrafficInformation2": {
       "_optional": "BMW traffic and road hazard warning pop-ups for HUD alerts and auto-yield",
@@ -303,6 +338,14 @@
       "_optional": "call state so the HUD and optional cluster call-yield release cleanly for BMW's call card",
       "aggregatedCallState": "rs"
     },
+    "de.bmw.infotainment.personalization.SessionManager": {
+      "_optional": "active BMW driver profile (key fob) ID for per-driver settings persistence",
+      "_instances": "*",
+      "currentUserAccountReference": "r",
+      "_broadcasts": [
+        "currentUserOnChange"
+      ]
+    },
     "com.harman.infotainment.systemfunctions.tasu.tasu.InternalTasu": {
       "_optional": "read-only UDS telemetry (HV battery kW/SoC, DME fuel rate, 12V battery, IAT)",
       "_instances": "SystemFunctionsInternalTasuInst1",
@@ -319,6 +362,7 @@
       "name": "MAIN",
       "kind": "menu",
       "title": "Cluster+",
+      "appendVersion": true,
       "settings": false,
       "repoLink": false,
       "items": [
@@ -329,159 +373,91 @@
         ],
         [
           "tworow",
-          "TAB_GENERAL",
-          "General"
-        ],
-        [
-          "tworow",
           "TAB_CLUSTER",
-          "Cluster"
+          "Instrument Cluster"
         ],
         [
           "tworow",
           "TAB_HUD",
-          "HUD"
+          "Head-Up Display"
         ],
         [
           "tworow",
           "TAB_ALERTS",
-          "Alerts"
+          "Smart Alerts"
         ],
         [
-          "button",
+          "tworow",
+          "TAB_SYSTEM",
+          "Units, Language & Vehicle"
+        ],
+        [
+          "tworow",
           "BTN_DIAG",
           "Live Telemetry & Diagnostics"
         ]
       ]
     },
     {
-      "name": "GENERAL",
-      "kind": "menu",
-      "title": "General",
-      "repoLink": true,
-      "settings": [
-        "enabled",
-        "displayTarget",
-        "language",
-        "unitSystem",
-        "tempUnit",
-        "evEffUnit",
-        "fuelEffUnit",
-        "pressUnit",
-        "coldOilC",
-        "vehicle",
-        "demo"
-      ]
-    },
-    {
-      "name": "ALERTS",
-      "kind": "menu",
-      "title": "Alerts",
-      "repoLink": false,
-      "settings": [
-        "alertTires",
-        "alertThermals",
-        "alertElectrical",
-        "alertBrakes",
-        "alertColdRpm",
-        "oilWarnC",
-        "coolantWarnC",
-        "gearboxWarnC",
-        [
-          "tworow",
-          "ALERT_PREVIEW_STATUS",
-          "Active Alert Preview"
-        ],
-        [
-          "button",
-          "ALERT_TPMS_LOW",
-          "Preview: Tire Pressure Low (Amber)"
-        ],
-        [
-          "button",
-          "ALERT_TPMS_CRIT",
-          "Preview: Tire Flat Critical (Red)"
-        ],
-        [
-          "button",
-          "ALERT_TPMS_HOT",
-          "Preview: Tire Temp High (Amber)"
-        ],
-        [
-          "button",
-          "ALERT_GBX_WARN",
-          "Preview: Gearbox Oil Hot (Amber)"
-        ],
-        [
-          "button",
-          "ALERT_GBX_CRIT",
-          "Preview: Gearbox Temp Critical (Red)"
-        ],
-        [
-          "button",
-          "ALERT_OIL_HOT",
-          "Preview: Engine Oil Hot (Amber)"
-        ],
-        [
-          "button",
-          "ALERT_HV_HOT",
-          "Preview: HV Battery Hot (Amber)"
-        ],
-        [
-          "button",
-          "ALERT_12V_SOC",
-          "Preview: 12V Battery Low % (Amber)"
-        ],
-        [
-          "button",
-          "ALERT_12V_VOLT",
-          "Preview: 12V Voltage Critical (Red)"
-        ],
-        [
-          "button",
-          "ALERT_BRAKE_HOT",
-          "Preview: Downhill Brakes Hot (Red)"
-        ],
-        [
-          "button",
-          "ALERT_CLEAR",
-          "Clear Active Preview"
-        ]
-      ]
-    },
-    {
       "name": "CLUSTER",
       "kind": "menu",
-      "title": "Cluster",
+      "title": "Instrument Cluster",
       "repoLink": false,
       "settings": [
+        [
+          "header",
+          "HDR_CL_MODE",
+          "Display Mode"
+        ],
         "clusterSlotMode",
         "clusterLayout",
         "clusterCallYield",
+        [
+          "header",
+          "HDR_CL_WIDGETS",
+          "Right Widgets"
+        ],
         "widgetMedia",
         "mediaShowAlbum",
         "widgetEfficiency",
         "widgetPerformance",
         "widgetHealth",
         [
-          "checkbox",
-          "WIDGET_CHARGING",
-          "Right widget: Charging finish time (auto)"
-        ],
-        [
           "tworow",
           "BTN_WIDGET_ORDER",
           "Right widget order"
         ],
+        "widgetStartupMode",
+        [
+          "header",
+          "HDR_CL_SPEED",
+          "Below Speedometer"
+        ],
         "belowSpeedLine1",
         "belowSpeedLine2",
+        [
+          "header",
+          "HDR_CL_GAUGES",
+          "Gauges & Indicators"
+        ],
         "gearDisplay",
         "cabinTempDisplay",
         "hvSocGauge",
+        "tempGaugeOverlay",
         "brakeIndicator",
         "iceChargeBar",
-        "cornerRightDisplay",
+        [
+          "header",
+          "HDR_CL_CORNERS",
+          "Bottom Corners"
+        ],
         "cornerLeftDisplay",
+        "cornerRightDisplay",
+        [
+          "header",
+          "HDR_CL_ALIGN",
+          "Position & Calibration"
+        ],
         "clusterNudgeX",
         "clusterNudgeY",
         [
@@ -489,12 +465,13 @@
           "BTN_BACKDROP_CAL",
           "Backdrop curve calibration"
         ],
-        "gaugeCalGrid"
+        "gearDigitX"
       ]
     },
     {
       "name": "BACKDROP_CAL",
       "kind": "menu",
+      "parent": "CLUSTER",
       "title": "Backdrop Calibration",
       "repoLink": false,
       "items": [
@@ -573,6 +550,7 @@
     {
       "name": "WIDGET_ORDER",
       "kind": "menu",
+      "parent": "CLUSTER",
       "title": "Right Widget Order",
       "repoLink": false,
       "items": [
@@ -621,17 +599,251 @@
     {
       "name": "HUD",
       "kind": "menu",
-      "title": "HUD",
+      "title": "Head-Up Display",
       "repoLink": false,
       "settings": [
+        [
+          "header",
+          "HDR_HUD_MODE",
+          "Display Mode"
+        ],
+        "hudMode",
+        [
+          "header",
+          "HDR_HUD_NAV",
+          "Navigation & Assistance"
+        ],
         "hudNavMode",
         "hudNavAlerts",
         "hudHeadway",
+        [
+          "header",
+          "HDR_HUD_LINES",
+          "HUD Metric Lines"
+        ],
         "hudLine1",
         "hudLine2",
         "hudLine3",
+        [
+          "header",
+          "HDR_HUD_POS",
+          "Position"
+        ],
         "hudNudgeX",
         "hudNudgeY"
+      ]
+    },
+    {
+      "name": "ALERTS",
+      "kind": "menu",
+      "title": "Smart Alerts",
+      "repoLink": false,
+      "settings": [
+        [
+          "header",
+          "HDR_AL_MASTER",
+          "Smart Alerts"
+        ],
+        "alertsEnabled",
+        [
+          "header",
+          "HDR_AL_CATS",
+          "Alert Categories"
+        ],
+        "alertTires",
+        "alertThermals",
+        "alertElectrical",
+        "alertBrakes",
+        "alertColdRpm",
+        [
+          "header",
+          "HDR_AL_THRESH",
+          "Temperature Thresholds"
+        ],
+        "coldOilC",
+        "oilWarnC",
+        "coolantWarnC",
+        "gearboxWarnC",
+        [
+          "header",
+          "HDR_AL_TEST",
+          "Testing"
+        ],
+        [
+          "tworow",
+          "BTN_ALERT_PREVIEWS",
+          "Preview Alerts"
+        ]
+      ]
+    },
+    {
+      "name": "ALERT_PREVIEWS",
+      "kind": "menu",
+      "parent": "ALERTS",
+      "title": "Preview Alerts",
+      "repoLink": false,
+      "items": [
+        [
+          "tworow",
+          "ALERT_PREVIEW_STATUS",
+          "Active Alert Preview"
+        ],
+        [
+          "button",
+          "ALERT_TPMS_LOW",
+          "Preview: Tire Pressure Low (Amber)"
+        ],
+        [
+          "button",
+          "ALERT_TPMS_CRIT",
+          "Preview: Tire Flat Critical (Red)"
+        ],
+        [
+          "button",
+          "ALERT_TPMS_HOT",
+          "Preview: Tire Temp High (Amber)"
+        ],
+        [
+          "button",
+          "ALERT_GBX_WARN",
+          "Preview: Gearbox Oil Hot (Amber)"
+        ],
+        [
+          "button",
+          "ALERT_GBX_CRIT",
+          "Preview: Gearbox Temp Critical (Red)"
+        ],
+        [
+          "button",
+          "ALERT_OIL_HOT",
+          "Preview: Engine Oil Hot (Amber)"
+        ],
+        [
+          "button",
+          "ALERT_HV_HOT",
+          "Preview: HV Battery Hot (Amber)"
+        ],
+        [
+          "button",
+          "ALERT_12V_SOC",
+          "Preview: 12V Battery Low % (Amber)"
+        ],
+        [
+          "button",
+          "ALERT_12V_VOLT",
+          "Preview: 12V Voltage Critical (Red)"
+        ],
+        [
+          "button",
+          "ALERT_BRAKE_HOT",
+          "Preview: Downhill Brakes Hot (Red)"
+        ],
+        [
+          "button",
+          "ALERT_NAV_TRAFFIC",
+          "Preview: Traffic Jam Ahead (HUD)"
+        ],
+        [
+          "button",
+          "ALERT_NAV_UNEVEN",
+          "Preview: Uneven Surface (HUD)"
+        ],
+        [
+          "button",
+          "ALERT_NAV_ROUGH",
+          "Preview: Rough Road (HUD)"
+        ],
+        [
+          "button",
+          "ALERT_NAV_CAMERA",
+          "Preview: Speed Camera (HUD)"
+        ],
+        [
+          "button",
+          "ALERT_NAV_CURVE",
+          "Preview: Sharp Curve Ahead (HUD)"
+        ],
+        [
+          "button",
+          "ALERT_CLEAR",
+          "Clear Active Preview"
+        ]
+      ]
+    },
+    {
+      "name": "SYSTEM",
+      "kind": "menu",
+      "title": "Units & System",
+      "repoLink": true,
+      "settings": [
+        [
+          "header",
+          "HDR_SYS_PROFILE",
+          "Language & Vehicle"
+        ],
+        "language",
+        "vehicle",
+        "forceHud",
+        "driverProfileOwn",
+        [
+          "header",
+          "HDR_SYS_UNITS",
+          "Units"
+        ],
+        "unitSystem",
+        "tempUnit",
+        "evEffUnit",
+        "fuelEffUnit",
+        "pressUnit",
+        [
+          "header",
+          "HDR_SYS_ABOUT",
+          "About"
+        ],
+        [
+          "tworow",
+          "ABOUT_VERSION",
+          "Cluster+ Version"
+        ],
+        [
+          "tworow",
+          "BTN_CREDITS",
+          "Open-Source Credits",
+          "Third-party licenses and attributions"
+        ]
+      ]
+    },
+    {
+      "name": "CREDITS",
+      "kind": "menu",
+      "parent": "SYSTEM",
+      "title": "Open-Source Credits",
+      "repoLink": false,
+      "items": [
+        [
+          "tworow",
+          "CRED_IDRIVE7_APPS",
+          "idrive7-apps (MIT License)",
+          "readonly-diag, dids, diag, condition & HUD nav · cauliflowermossgrape"
+        ],
+        [
+          "tworow",
+          "CRED_MGU_RENDER",
+          "cluster-render & mgu-render (MPL-2.0)",
+          "Cluster/HUD overlay & CID display engine · Robert Nisipeanu / mgu-store"
+        ],
+        [
+          "tworow",
+          "CRED_JPEG_JS",
+          "jpeg-js 0.4.4 (BSD-3-Clause)",
+          "Album artwork JPEG decoder · Copyright (c) 2014 Eugene Ware"
+        ],
+        [
+          "tworow",
+          "CRED_NOTO_FONTS",
+          "Noto Sans & Noto Sans CJK (SIL OFL 1.1)",
+          "Bundled Latin & CJK font packs · Google"
+        ]
       ]
     },
     {
@@ -639,7 +851,12 @@
       "kind": "menu",
       "title": "Live Telemetry & Diagnostics",
       "repoLink": false,
-      "items": [
+      "settings": [
+        [
+          "header",
+          "HDR_DIAG_ACTIONS",
+          "Actions & Demo"
+        ],
         [
           "button",
           "BTN_READ_NOW",
@@ -652,6 +869,17 @@
         ],
         [
           "tworow",
+          "BTN_EXPORT_LOGS",
+          "Export Logs"
+        ],
+        "demo",
+        [
+          "header",
+          "HDR_DIAG_SYS",
+          "System & Display"
+        ],
+        [
+          "tworow",
           "DIAG_LANG",
           "Display Language"
         ],
@@ -659,6 +887,16 @@
           "tworow",
           "DIAG_RENDER",
           "Cluster & HUD Renderer"
+        ],
+        [
+          "tworow",
+          "DIAG_PERF",
+          "Process CPU & Memory"
+        ],
+        [
+          "header",
+          "HDR_DIAG_NAVMED",
+          "Navigation & Media"
         ],
         [
           "tworow",
@@ -681,14 +919,14 @@
           "Right Widget (Media & BC Button)"
         ],
         [
-          "tworow",
-          "DIAG_CHARGING",
-          "Plug-In Charging & Finish Prognosis"
+          "header",
+          "HDR_DIAG_PT",
+          "Powertrain & Charging"
         ],
         [
           "tworow",
-          "DIAG_BRAKE_ECU",
-          "Brake ECU (DSC 0x29 Hydraulic & Regen)"
+          "DIAG_CHARGING",
+          "Plug-In Charging & Finish Prognosis"
         ],
         [
           "tworow",
@@ -706,6 +944,16 @@
           "Engine & Gearbox Temperatures"
         ],
         [
+          "header",
+          "HDR_DIAG_CHASSIS",
+          "Chassis & Sensors"
+        ],
+        [
+          "tworow",
+          "DIAG_BRAKE_ECU",
+          "Brake ECU (DSC 0x29 Hydraulic & Regen)"
+        ],
+        [
           "tworow",
           "DIAG_CHASSIS",
           "Gearbox & Friction Brake"
@@ -716,35 +964,77 @@
           "Read-Only UDS & Aux Telemetry"
         ]
       ]
-    }
-  ],
-  "settings": [
-    {
-      "key": "enabled",
-      "label": "Enable Cluster+",
-      "type": "bool",
-      "default": true
     },
     {
-      "key": "displayTarget",
-      "label": "Display target",
-      "type": "choice",
-      "default": "both",
-      "options": [
+      "name": "CID_EMBED",
+      "kind": "menu",
+      "widget": "LT_State_A4A_WelcomeApp",
+      "parent": false,
+      "title": "Cluster+",
+      "appendVersion": true,
+      "repoLink": false,
+      "items": [
         [
-          "both",
-          "Cluster + HUD"
-        ],
-        [
-          "cluster",
-          "Cluster only"
-        ],
-        [
-          "hud",
-          "HUD only"
+          "text",
+          "CID_EMBED_HOST",
+          "",
+          { "2": 0, "3": 0 }
         ]
       ]
     },
+    {
+      "name": "CID_EMBED_SUB",
+      "kind": "menu",
+      "widget": "LT_State_A4A_WelcomeApp",
+      "parent": "CID_EMBED",
+      "title": "Cluster+",
+      "appendVersion": true,
+      "repoLink": false,
+      "items": [
+        [
+          "text",
+          "CID_EMBED_SUB_HOST",
+          "",
+          { "2": 0, "3": 0 }
+        ]
+      ]
+    },
+    {
+      "name": "CID_LAYER",
+      "kind": "menu",
+      "widget": "LT_State_Wide",
+      "parent": false,
+      "title": "Cluster+",
+      "appendVersion": true,
+      "repoLink": false,
+      "items": [
+        [
+          "text",
+          "CID_LAYER_HOST",
+          "",
+          { "2": 0, "3": 0 }
+        ]
+      ]
+    },
+    {
+      "name": "CID_LAYER_SUB",
+      "kind": "menu",
+      "widget": "LT_State_Wide",
+      "parent": "CID_LAYER",
+      "title": "Cluster+",
+      "appendVersion": true,
+      "repoLink": false,
+      "items": [
+        [
+          "text",
+          "CID_LAYER_SUB_HOST",
+          "",
+          { "2": 0, "3": 0 }
+        ]
+      ]
+    }
+  ],
+  "settings": [
     {
       "key": "language",
       "label": "Language",
@@ -761,11 +1051,15 @@
         ],
         [
           "es",
-          "Spanish"
+          "Español"
         ],
         [
           "zh-CN",
-          "Chinese (Simplified)"
+          "简体中文"
+        ],
+        [
+          "ru",
+          "Русский"
         ]
       ]
     },
@@ -783,8 +1077,46 @@
         [
           "map_only",
           "Center Map Area Only (keeps stock BC widgets)"
+        ],
+        [
+          "off",
+          "Off (stock BMW cluster)"
         ]
       ]
+    },
+    {
+      "key": "hudMode",
+      "label": "Head-Up Display mode",
+      "type": "choice",
+      "default": "on",
+      "options": [
+        [
+          "on",
+          "On"
+        ],
+        [
+          "off",
+          "Off (stock BMW HUD)"
+        ]
+      ]
+    },
+    {
+      "key": "forceHud",
+      "label": "Force Head-Up Display",
+      "type": "bool",
+      "default": false
+    },
+    {
+      "key": "driverProfileOwn",
+      "label": "Separate settings per driver profile",
+      "type": "bool",
+      "default": false
+    },
+    {
+      "key": "alertsEnabled",
+      "label": "Enable smart alerts",
+      "type": "bool",
+      "default": true
     },
     {
       "key": "clusterLayout",
@@ -843,6 +1175,28 @@
       "default": true
     },
     {
+      "key": "widgetStartupMode",
+      "label": "Startup right widget",
+      "type": "choice",
+      "default": "last_used",
+      "options": [
+        [
+          "last_used",
+          "Last used widget"
+        ],
+        [
+          "first",
+          "Always start with first widget"
+        ]
+      ]
+    },
+    {
+      "key": "lastRightWidget",
+      "type": "string",
+      "hidden": true,
+      "default": ""
+    },
+    {
       "key": "hudNavMode",
       "label": "HUD during navigation",
       "type": "choice",
@@ -850,40 +1204,43 @@
       "reset": 2,
       "options": [
         [
-          "own_nav_minimap",
-          "Draw HUD nav + yield for intersection mini-map"
+          "own_nav_keep",
+          "Always use Cluster+ HUD"
         ],
         [
-          "own_nav_keep",
-          "Always draw HUD nav + metrics (never yield)"
+          "own_nav_minimap",
+          "Hide Cluster+ HUD for intersection mini-map"
         ],
         [
           "yield_lanes",
-          "Draw HUD nav + yield during lane / mini-map"
+          "Hide Cluster+ HUD for lane guidance"
         ],
         [
           "yield_route",
-          "Hide HUD metrics during entire active route"
+          "Hide Cluster+ HUD for all active routes"
         ]
       ]
     },
     {
       "key": "hudNavAlerts",
-      "label": "HUD road & hazard alerts",
+      "label": "Road & hazard alerts",
       "type": "choice",
       "default": "show_and_yield",
+      "aliases": {
+        "off": "always_show"
+      },
       "options": [
         [
+          "always_show",
+          "Always show Cluster+ HUD"
+        ],
+        [
           "show_and_yield",
-          "Show road alerts & yield for BMW warnings"
+          "Hide Cluster+ HUD only for immediate alerts"
         ],
         [
           "yield_only",
-          "Yield HUD to BMW for all road alerts"
-        ],
-        [
-          "off",
-          "Off (collision warnings still yield)"
+          "Hide Cluster+ HUD for all road & hazard alerts"
         ]
       ]
     },
@@ -899,7 +1256,7 @@
         ],
         [
           "compact",
-          "Time + distance only"
+          "Time only (1 line)"
         ],
         [
           "off",
@@ -1001,8 +1358,13 @@
       "key": "hudLine3",
       "label": "HUD Line 3 (bottom)",
       "type": "choice",
-      "default": "brake",
+      "default": "auto",
+      "reset": 2,
       "options": [
+        [
+          "auto",
+          "Auto (Brake on EV / Hybrid)"
+        ],
         [
           "brake",
           "Friction brake bar"
@@ -1045,9 +1407,37 @@
     },
     {
       "key": "hvSocGauge",
-      "label": "HV battery % on gauge (PHEV)",
+      "label": "HV battery % on gauge",
       "type": "bool",
       "default": true
+    },
+    {
+      "key": "tempGaugeOverlay",
+      "label": "Temperature on gauge",
+      "type": "choice",
+      "default": "auto",
+      "options": [
+        [
+          "auto",
+          "Auto (by vehicle)"
+        ],
+        [
+          "coolant",
+          "Coolant temp"
+        ],
+        [
+          "oil",
+          "Engine oil temp"
+        ],
+        [
+          "batt",
+          "HV battery temp"
+        ],
+        [
+          "off",
+          "Off"
+        ]
+      ]
     },
     {
       "key": "cornerRightDisplay",
@@ -1058,7 +1448,7 @@
       "options": [
         [
           "auto",
-          "Auto (12V % / 12V V / IAT)"
+          "Auto (by vehicle)"
         ],
         [
           "soc12",
@@ -1067,6 +1457,14 @@
         [
           "batt",
           "HV battery temp"
+        ],
+        [
+          "hv_volts",
+          "HV pack voltage"
+        ],
+        [
+          "oil",
+          "Engine oil temp"
         ],
         [
           "gbx",
@@ -1092,10 +1490,15 @@
     },
     {
       "key": "cornerLeftDisplay",
-      "label": "Bottom-left temperatures",
+      "label": "Bottom-left indicator",
       "type": "choice",
-      "default": "oil_cool",
+      "default": "auto",
+      "reset": 2,
       "options": [
+        [
+          "auto",
+          "Auto (by vehicle)"
+        ],
         [
           "oil_cool",
           "Oil + Coolant"
@@ -1103,6 +1506,14 @@
         [
           "oil_gbx",
           "Oil + Gearbox oil"
+        ],
+        [
+          "oil",
+          "Engine oil only"
+        ],
+        [
+          "soc12",
+          "12V battery %"
         ],
         [
           "off",
@@ -1166,15 +1577,20 @@
       "key": "brakeIndicator",
       "label": "Friction brake indicator",
       "type": "choice",
-      "default": "bar_num",
+      "default": "auto",
+      "reset": 2,
       "options": [
         [
+          "auto",
+          "Auto (by vehicle)"
+        ],
+        [
           "bar_num",
-          "Segments + bar / g"
+          "Bar + Force"
         ],
         [
           "bar_only",
-          "Segments only"
+          "Bar only"
         ],
         [
           "off",
@@ -1342,7 +1758,7 @@
       "options": [
         [
           "auto",
-          "Auto (detect PHEV / ICE)"
+          "Auto (detect automatically)"
         ],
         [
           "phev",
@@ -1350,7 +1766,11 @@
         ],
         [
           "ice",
-          "Petrol / Diesel (ICE)"
+          "Gas / Diesel"
+        ],
+        [
+          "bev",
+          "Pure Electric (iX3)"
         ]
       ]
     },
@@ -1487,9 +1907,291 @@
       ]
     },
     {
-      "key": "gaugeCalGrid",
-      "label": "Gauge border alignment grid",
+      "key": "mapLeftDisplay",
+      "label": "Map left readout",
+      "type": "choice",
+      "hidden": true,
+      "default": "auto",
+      "reset": 2,
+      "options": [
+        [
+          "auto",
+          "Auto (by vehicle)"
+        ],
+        [
+          "oil_cool",
+          "Oil + Coolant"
+        ],
+        [
+          "oil_gbx",
+          "Oil + Gearbox oil"
+        ],
+        [
+          "oil",
+          "Engine oil only"
+        ],
+        [
+          "soc12",
+          "12V battery %"
+        ],
+        [
+          "eff_power",
+          "Efficiency + Power"
+        ],
+        [
+          "hv_temp",
+          "HV Battery % + Temp"
+        ],
+        [
+          "off",
+          "Off"
+        ]
+      ]
+    },
+    {
+      "key": "mapRightDisplay",
+      "label": "Map right readout",
+      "type": "choice",
+      "hidden": true,
+      "default": "auto",
+      "options": [
+        [
+          "auto",
+          "Auto (by vehicle)"
+        ],
+        [
+          "soc12",
+          "12V battery %"
+        ],
+        [
+          "batt",
+          "HV battery temp"
+        ],
+        [
+          "hv_volts",
+          "HV pack voltage"
+        ],
+        [
+          "oil",
+          "Engine oil temp"
+        ],
+        [
+          "gbx",
+          "Gearbox oil temp"
+        ],
+        [
+          "v12",
+          "12V battery voltage"
+        ],
+        [
+          "iat",
+          "Intake air temp"
+        ],
+        [
+          "soc",
+          "HV battery %"
+        ],
+        [
+          "cabin",
+          "Cabin temperature"
+        ],
+        [
+          "off",
+          "Off"
+        ]
+      ]
+    },
+    {
+      "key": "mapRightGear",
+      "label": "Show current gear (D1-D8)",
       "type": "bool",
+      "hidden": true,
+      "default": true
+    },
+    {
+      "key": "mapRightBrake",
+      "label": "Map friction brake bar",
+      "type": "choice",
+      "hidden": true,
+      "default": "auto",
+      "reset": 2,
+      "options": [
+        [
+          "auto",
+          "Auto (by vehicle)"
+        ],
+        [
+          "bar_num",
+          "Bar + Force"
+        ],
+        [
+          "bar_only",
+          "Bar only"
+        ],
+        [
+          "off",
+          "Off"
+        ]
+      ]
+    },
+    {
+      "key": "mapLeftX",
+      "label": "Map left horizontal offset",
+      "type": "number",
+      "hidden": true,
+      "unit": "px",
+      "default": 0,
+      "steps": [
+        -48,
+        -44,
+        -40,
+        -36,
+        -32,
+        -28,
+        -24,
+        -20,
+        -16,
+        -12,
+        -8,
+        -4,
+        0,
+        4,
+        8,
+        12,
+        16,
+        20,
+        24,
+        28,
+        32,
+        36,
+        40,
+        44,
+        48
+      ]
+    },
+    {
+      "key": "mapLeftY",
+      "label": "Map left vertical offset",
+      "type": "number",
+      "hidden": true,
+      "unit": "px",
+      "default": 0,
+      "steps": [
+        -48,
+        -44,
+        -40,
+        -36,
+        -32,
+        -28,
+        -24,
+        -20,
+        -16,
+        -12,
+        -8,
+        -4,
+        0,
+        4,
+        8,
+        12,
+        16,
+        20,
+        24,
+        28,
+        32,
+        36,
+        40,
+        44,
+        48
+      ]
+    },
+    {
+      "key": "mapRightX",
+      "label": "Map right horizontal offset",
+      "type": "number",
+      "hidden": true,
+      "unit": "px",
+      "default": 0,
+      "steps": [
+        -48,
+        -44,
+        -40,
+        -36,
+        -32,
+        -28,
+        -24,
+        -20,
+        -16,
+        -12,
+        -8,
+        -4,
+        0,
+        4,
+        8,
+        12,
+        16,
+        20,
+        24,
+        28,
+        32,
+        36,
+        40,
+        44,
+        48
+      ]
+    },
+    {
+      "key": "mapRightY",
+      "label": "Map right vertical offset",
+      "type": "number",
+      "hidden": true,
+      "unit": "px",
+      "default": 0,
+      "steps": [
+        -48,
+        -44,
+        -40,
+        -36,
+        -32,
+        -28,
+        -24,
+        -20,
+        -16,
+        -12,
+        -8,
+        -4,
+        0,
+        4,
+        8,
+        12,
+        16,
+        20,
+        24,
+        28,
+        32,
+        36,
+        40,
+        44,
+        48
+      ]
+    },
+    {
+      "key": "gearDigitX",
+      "label": "Gear digit position (Next to D)",
+      "type": "number",
+      "unit": "px",
+      "default": 1461,
+      "steps": [
+        1429, 1430, 1431, 1432, 1433, 1434, 1435, 1436, 1437, 1438,
+        1439, 1440, 1441, 1442, 1443, 1444, 1445, 1446, 1447, 1448,
+        1449, 1450, 1451, 1452, 1453, 1454, 1455, 1456, 1457, 1458,
+        1459, 1460, 1461, 1462, 1463
+      ]
+    },
+    {
+      "key": "gearDigitWarnAck",
+      "label": "Gear digit warning acknowledged",
+      "type": "bool",
+      "hidden": true,
       "default": false
     },
     {
@@ -1512,7 +2214,11 @@
         ],
         [
           "ice",
-          "Demo ICE (B48 / B58)"
+          "Demo Gas / Diesel (B48 / B58)"
+        ],
+        [
+          "bev",
+          "Demo Pure Electric (iX3)"
         ],
         [
           "off",

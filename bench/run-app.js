@@ -217,7 +217,7 @@ function publishTelemetrySnapshot() {
             brakeBar: typeof manualState.brakeBar === 'number' ? manualState.brakeBar : null,
         });
         const vehPref = hu.settings.get('vehicle') || 'auto';
-        const isEv = vehPref === 'ice' ? false : rpm < 450;
+        const isEv = vehPref === 'bev' ? true : (vehPref === 'ice' ? false : rpm < 450);
         postToParent({
             t: 'telemetry',
             v: {
@@ -250,11 +250,13 @@ function publishTelemetrySnapshot() {
     } else {
         const simPref = hu.settings.get('demo') || 'auto';
         const vehPref = hu.settings.get('vehicle') || 'auto';
-        const simKind = simPref === 'ice' ? 'ice' : (simPref === 'phev' ? 'phev' : (vehPref === 'ice' ? 'ice' : 'phev'));
+        const simKind = (simPref === 'ice' || simPref === 'phev' || simPref === 'bev' || simPref === 'charging')
+            ? simPref
+            : (vehPref === 'ice' ? 'ice' : (vehPref === 'bev' ? 'bev' : 'phev'));
         const sample = demoSource.sample(simKind, Date.now());
         postToParent({
             t: 'telemetry',
-            v: Object.assign({ mode: 'demo', simKind, isEv: simKind === 'phev' && (sample.rpm || 0) < 450 }, sample),
+            v: Object.assign({ mode: 'demo', simKind, isEv: simKind === 'bev' || (simKind === 'phev' && (sample.rpm || 0) < 450) }, sample),
         });
     }
 }

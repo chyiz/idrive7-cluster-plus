@@ -93,8 +93,12 @@ function fnv1aHex(buf) {
 
 function isRenderableMediaCp(cp) {
     if (cp >= 0x20 && cp <= 0x7e) return true;
-    if (cp === 0x00b0 || cp === 0x00b7 || cp === 0x2014 || cp === 0x2022 || cp === 0x2026) return true;
+    if (cp >= 0x00a1 && cp <= 0x024f) return true; // Latin-1 Supplement & Latin Extended-A/B (ES/FR/DE/PT/PL/etc.)
+    if (cp >= 0x0370 && cp <= 0x04ff) return true; // Greek & Cyrillic
+    if (cp === 0x2014 || cp === 0x2022 || cp === 0x2026) return true;
+    if (cp >= 0x1100 && cp <= 0x11ff) return true; // Hangul Jamo
     if (cp >= 0x3000 && cp <= 0x30ff) return true; // CJK symbols, Hiragana, Katakana
+    if (cp >= 0x3130 && cp <= 0x318f) return true; // Hangul Compatibility Jamo
     if (cp >= 0x31f0 && cp <= 0x31ff) return true; // Katakana phonetic extensions
     if (cp >= 0x3400 && cp <= 0x4dbf) return true; // CJK Extension A
     if (cp >= 0x4e00 && cp <= 0x9fff) return true; // CJK Unified Ideographs
@@ -112,20 +116,13 @@ function cleanMediaText(raw, maxLen) {
     if (typeof raw !== 'string') return '';
     const rawTrim = raw.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
     if (!rawTrim) return '';
-    // Map common punctuation & Latin diacritics while keeping CJK / Japanese / Korean intact
+    // Normalize smart punctuation while keeping European Latin, Greek, Cyrillic, CJK, Japanese & Korean intact
     let mapped = rawTrim
         .replace(/[\u2018\u2019\u201A\u201B]/g, "'")
         .replace(/[\u201C\u201D\u201E]/g, '"')
         .replace(/[\u2012\u2013\u2014\u2212]/g, '-')
         .replace(/\u2026/g, '...')
         .replace(/[\u00A0\u3000]/g, ' ')
-        .replace(/\u00DF/g, 'ss')
-        .replace(/\u00C6/g, 'AE')
-        .replace(/\u00E6/g, 'ae')
-        .replace(/\u00D8/g, 'O')
-        .replace(/\u00F8/g, 'o')
-        .replace(/\u0141/g, 'L')
-        .replace(/\u0142/g, 'l')
         .replace(/\uFF08/g, '(')
         .replace(/\uFF09/g, ')')
         .replace(/\uFF01/g, '!')
@@ -133,9 +130,7 @@ function cleanMediaText(raw, maxLen) {
         .replace(/\uFF1A/g, ':')
         .replace(/\uFF5E/g, '~');
     if (typeof mapped.normalize === 'function') {
-        // Strip Latin combining diacritics (U+0300..U+036F) then re-compose NFC so Japanese
-        // dakuten/handakuten (e.g. 'で', 'が', 'ぱ') and Korean Hangul stay intact!
-        mapped = mapped.normalize('NFD').replace(/[\u0300-\u036f]/g, '').normalize('NFC');
+        mapped = mapped.normalize('NFC');
     }
     let kept = '';
     for (const ch of mapped) {
@@ -331,10 +326,40 @@ function paginateTitle(cv, title, maxW, sizes, minSize, elapsedMs) {
     const clean = cleanMediaText(String(title || ''), 220);
     if (!clean) return { text: '', size: szList[0], page: 0, pages: 1 };
 
+    const FIRST_HOLD_MS = 3500;
+    const NEXT_HOLD_MS = 2800;
+    const pickPage = (entry) => {
+        if (entry.formatted.length <= 1) {
+            return { text: entry.formatted[0], size: entry.size, page: 0, pages: 1 };
+        }
+        const totalCycle = FIRST_HOLD_MS + (entry.formatted.length - 1) * NEXT_HOLD_MS;
+        const tIn = Math.max(0, typeof elapsedMs === 'number' && isFinite(elapsedMs) ? elapsedMs : 0) % totalCycle;
+        const page = tIn < FIRST_HOLD_MS ? 0 : (1 + Math.floor((tIn - FIRST_HOLD_MS) / NEXT_HOLD_MS));
+        const safePage = Math.max(0, Math.min(entry.formatted.length - 1, page));
+        return { text: entry.formatted[safePage], size: entry.size, page: safePage, pages: entry.formatted.length };
+    };
+
+    const cacheKey = clean + '|' + maxW + '|' + szList.join(',') + '|' + minSz;
+    const cache = cv && (cv._titlePageCache || (cv._titlePageCache = new Map()));
+    if (cache && cache.has(cacheKey)) {
+        return pickPage(cache.get(cacheKey));
+    }
+    const storeAndReturn = (size, formatted) => {
+        const entry = { size, formatted };
+        if (cache) {
+            if (cache.size >= 8) {
+                const oldest = cache.keys().next().value;
+                if (oldest !== undefined) cache.delete(oldest);
+            }
+            cache.set(cacheKey, entry);
+        }
+        return pickPage(entry);
+    };
+
     for (let i = 0; i < szList.length; i++) {
         const sz = szList[i];
         if (cv.textWidth(clean, sz, BOLD_OPTS) <= maxW) {
-            return { text: clean, size: sz, page: 0, pages: 1 };
+            return storeAndReturn(sz, [clean]);
         }
     }
 
@@ -401,7 +426,7 @@ function paginateTitle(cv, title, maxW, sizes, minSize, elapsedMs) {
     }
 
     if (segs.length <= 1) {
-        return { text: (segs[0] && segs[0].text) || clean, size: minSz, page: 0, pages: 1 };
+        return storeAndReturn(minSz, [(segs[0] && segs[0].text) || clean]);
     }
 
     const formatted = [];
@@ -410,13 +435,7 @@ function paginateTitle(cv, title, maxW, sizes, minSize, elapsedMs) {
         formatted.push(s.truncated ? (s.text + (i === segs.length - 1 && segs.length === 6 ? '...' : '..')) : s.text);
     }
 
-    const FIRST_HOLD_MS = 3500;
-    const NEXT_HOLD_MS = 2800;
-    const totalCycle = FIRST_HOLD_MS + (formatted.length - 1) * NEXT_HOLD_MS;
-    const tIn = Math.max(0, typeof elapsedMs === 'number' && isFinite(elapsedMs) ? elapsedMs : 0) % totalCycle;
-    const page = tIn < FIRST_HOLD_MS ? 0 : (1 + Math.floor((tIn - FIRST_HOLD_MS) / NEXT_HOLD_MS));
-    const safePage = Math.max(0, Math.min(formatted.length - 1, page));
-    return { text: formatted[safePage], size: minSz, page: safePage, pages: formatted.length };
+    return storeAndReturn(minSz, formatted);
 }
 
 function parseTimeStruct(v) {
@@ -441,7 +460,7 @@ function toBytesBuffer(raw) {
     if (Buffer.isBuffer(raw)) return raw;
     if (ArrayBuffer.isView(raw)) return Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength);
     if (Array.isArray(raw) && raw.length > 0) return Buffer.from(raw);
-    if (isObj(raw) && Array.isArray(raw.data) && raw.data.length > 0) return Buffer.from(raw.data);
+    if (isObj(raw) && raw.data !== undefined && raw.data !== raw) return toBytesBuffer(raw.data);
     return null;
 }
 
@@ -518,12 +537,18 @@ class MediaTracker {
         this.coverCache = []; // [{ key, cover }] (keyed strictly by image byte FNV-1a hash!)
         this._coverUpdatedAt = 0;
         this._coverBytesAt = 0; // stamped IMMEDIATELY when valid bytes arrive (before async decode!)
-        this._coverSource = ''; // 'hmi' | 'file' | ''
+        this._coverSource = ''; // 'hmi' | 'file' | 'tuner' | ''
         this._coverFileLoaded = '';
         this._coverFileHash = '';
+        this._staleFileHash = '';
         this._coverTrackKey = '';
+        this._coverAlbum = '';
         this._coverDiag = 'idle';
         this._coverFileDiag = '';
+        this._tunerCovers = Object.create(null); // band ('fm'|'sxm') -> { buf, uri, key, stationName }
+        this._tunerStationName = '';
+        this._tunerSub = null;
+        this._sdarsSub = null;
         this._hmiCoverTotal = 0;
         this._hmiCoverNonEmpty = 0;
         this._mpCoverFile = '';
@@ -532,6 +557,8 @@ class MediaTracker {
         this._decodeTimer = null;
         this._pendingCoverSource = '';
         this._fileRetryTimer = null;
+        this._staleCoverTimer = null;
+        this._staleCoverMs = 1200;
         this._coverRefetchTimer = null;
         this._coverRetryDelays = COVER_RETRY_DELAYS_MS;
         this._coverRetryStep = 0;
@@ -576,13 +603,56 @@ class MediaTracker {
 
     _cachePut(key, cover) {
         this.coverCache.unshift({ key, cover });
-        if (this.coverCache.length > 8) this.coverCache.length = 8;
+        if (this.coverCache.length > 3) this.coverCache.length = 3;
     }
 
     _activeTrackKey() {
         if (this.hmiMeta && this.hmiMeta.title) return this.hmiMeta.title + '|' + (this.hmiMeta.artist || '');
         if (this.mpMeta && this.mpMeta.title) return this.mpMeta.title + '|' + (this.mpMeta.artist || '');
         return '';
+    }
+
+    _activeAlbum() {
+        const a = (this.mpMeta && this.mpMeta.album)
+            || (this.hmiMeta && this.hmiMeta.album)
+            || '';
+        return String(a || '').trim().toLowerCase();
+    }
+
+    _isSameNonEmptyAlbum() {
+        const curAlb = this._activeAlbum();
+        return Boolean(curAlb && this._coverAlbum && curAlb === this._coverAlbum);
+    }
+
+    _cancelStaleCoverTimer() {
+        if (this._staleCoverTimer) {
+            clearTimeout(this._staleCoverTimer);
+            this._staleCoverTimer = null;
+        }
+    }
+
+    _scheduleStaleCoverClear() {
+        if (this._stopped) return;
+        this._cancelStaleCoverTimer();
+        const cur = this._activeTrackKey();
+        if (!cur || !this.cover) return;
+        if (!this._coverTrackKey || this._coverTrackKey === cur) return;
+        if (this._isSameNonEmptyAlbum()) return;
+        const targetTrack = cur;
+        const waitMs = (typeof this._staleCoverMs === 'number' && this._staleCoverMs >= 10) ? this._staleCoverMs : 1200;
+        this._staleCoverTimer = setTimeout(() => {
+            this._staleCoverTimer = null;
+            if (this._stopped || this._activeTrackKey() !== targetTrack) return;
+            if (!this.cover || !this._coverTrackKey || this._coverTrackKey === targetTrack) return;
+            if (this._isSameNonEmptyAlbum()) return;
+            if (this._decodeTimer) return;
+            if (this._chunkState && this._chunkState.written > 0 && (Date.now() - this._chunkState.startedAt < 4000)) return;
+            if (this._coverFileHash) this._staleFileHash = this._coverFileHash;
+            this._clearActiveCover('track:noArt');
+        }, waitMs);
+        if (this._staleCoverTimer && typeof this._staleCoverTimer.unref === 'function') {
+            this._staleCoverTimer.unref();
+        }
     }
 
     _cancelCoverRetry() {
@@ -603,7 +673,7 @@ class MediaTracker {
 
     _applyCoverBytes(sourceTag, buf, syncDecode, filePath) {
         if (!buf || buf.length < 16 || buf.length > MAX_BYTES) return false;
-        const src = (sourceTag === 'file') ? 'file' : 'hmi';
+        const src = (sourceTag === 'file') ? 'file' : (sourceTag === 'tuner' ? 'tuner' : 'hmi');
         const now = Date.now();
         // Stamp immediately so pre-metadata pushes & slow ARM JPEG decodes are never treated as missing!
         this._coverBytesAt = now;
@@ -619,10 +689,13 @@ class MediaTracker {
             this._coverSource = src;
             this._coverFileLoaded = (src === 'file' && filePath) ? filePath : '';
             this._coverFileHash = (src === 'file') ? key : '';
+            this._staleFileHash = '';
             this._coverTrackKey = trackNow;
+            this._coverAlbum = this._activeAlbum();
             this._coverDiag = src + ':cache(' + kb + 'KB)';
             this._cancelCoverRetry();
             this._cancelFileRetry();
+            this._cancelStaleCoverTimer();
             return true;
         }
         const seq = ++this._decodeSeq;
@@ -651,10 +724,13 @@ class MediaTracker {
             this._coverSource = src;
             this._coverFileLoaded = (src === 'file' && filePath) ? filePath : '';
             this._coverFileHash = (src === 'file') ? key : '';
+            this._staleFileHash = '';
             this._coverTrackKey = this._activeTrackKey() || trackNow;
+            this._coverAlbum = this._activeAlbum();
             this._coverDiag = src + ':ok(' + kb + 'KB)';
             this._cancelCoverRetry();
             this._cancelFileRetry();
+            this._cancelStaleCoverTimer();
             return true;
         };
         if (syncDecode) return runDecode();
@@ -800,6 +876,18 @@ class MediaTracker {
                 if (!this._stopped && v) this.feedMediaPlayerMetadata(v, Date.now());
             }).catch(() => {});
         }
+        const tpx = this._tunerSub && this._tunerSub.proxy;
+        if (tpx && typeof tpx.getValue === 'function') {
+            tpx.getValue('currentStationFmDabAm', 2500).then((v) => {
+                if (!this._stopped && v) this.feedTunerStation(v, false, 'fm');
+            }).catch(() => {});
+        }
+        const sxpx = this._sdarsSub && this._sdarsSub.proxy;
+        if (sxpx && typeof sxpx.getValue === 'function') {
+            sxpx.getValue('currentStationSdars', 2500).then((v) => {
+                if (!this._stopped && v) this.feedTunerStation(v, false, 'sxm');
+            }).catch(() => {});
+        }
     }
 
     _clearActiveCover(diagTag) {
@@ -810,6 +898,7 @@ class MediaTracker {
         this._pendingCoverSource = '';
         this._chunkState = null;
         this._cancelFileRetry();
+        this._cancelStaleCoverTimer();
         if (this.cover) {
             this.cover = null;
             this.coverRev++;
@@ -820,6 +909,7 @@ class MediaTracker {
         this._coverFileLoaded = '';
         this._coverFileHash = '';
         this._coverTrackKey = '';
+        this._coverAlbum = '';
         if (diagTag) this._coverDiag = diagTag;
     }
 
@@ -836,7 +926,7 @@ class MediaTracker {
         if (!cleanPath || cleanPath.length > 360) return;
         const tryIdx = typeof attempt === 'number' ? attempt : 0;
         const wantChange = Boolean(expectChange);
-        const prevHash = wantChange ? this._coverFileHash : '';
+        const prevHash = wantChange ? (this._coverFileHash || this._staleFileHash) : this._staleFileHash;
         this._mpCoverFile = cleanPath;
         this._cancelFileRetry();
         // Do NOT bump _decodeSeq before fs.readFile succeeds, or a failing/missing temp file
@@ -858,6 +948,11 @@ class MediaTracker {
                     if (this._fileRetryTimer && typeof this._fileRetryTimer.unref === 'function') {
                         this._fileRetryTimer.unref();
                     }
+                } else {
+                    const cur = this._activeTrackKey();
+                    if (this.cover && this._coverTrackKey && cur && this._coverTrackKey !== cur && !this._isSameNonEmptyAlbum()) {
+                        this._clearActiveCover('file:missing');
+                    }
                 }
                 return;
             }
@@ -867,20 +962,32 @@ class MediaTracker {
                     this._coverFileDiag = 'file:' + (err2 ? (err2.code || 'readErr') : 'empty');
                     return;
                 }
-                // USB/BT often overwrite the SAME COVER_FILE path in place on track switch;
-                // if bytes still match the previous track's hash, re-check briefly until flushed!
+                // USB/BT/CarPlay often reuse the SAME COVER_FILE path on track switch;
+                // if bytes still match the previous track's hash, re-check briefly until flushed,
+                // and if still unchanged on a different album once retries finish, clear stale art!
                 const nextHash = fnv1aHex(buf);
-                if (wantChange && prevHash && nextHash === prevHash && tryIdx < FILE_RETRY_DELAYS_MS.length) {
-                    this._fileRetryTimer = setTimeout(() => {
-                        this._fileRetryTimer = null;
-                        if (!this._stopped && this._mpCoverFile === cleanPath) {
-                            this._loadCoverFile(cleanPath, tryIdx + 1, true);
+                if (prevHash && nextHash === prevHash) {
+                    if (wantChange && tryIdx < FILE_RETRY_DELAYS_MS.length) {
+                        this._fileRetryTimer = setTimeout(() => {
+                            this._fileRetryTimer = null;
+                            if (!this._stopped && this._mpCoverFile === cleanPath) {
+                                this._loadCoverFile(cleanPath, tryIdx + 1, true);
+                            }
+                        }, FILE_RETRY_DELAYS_MS[tryIdx]);
+                        if (this._fileRetryTimer && typeof this._fileRetryTimer.unref === 'function') {
+                            this._fileRetryTimer.unref();
                         }
-                    }, FILE_RETRY_DELAYS_MS[tryIdx]);
-                    if (this._fileRetryTimer && typeof this._fileRetryTimer.unref === 'function') {
-                        this._fileRetryTimer.unref();
+                        return;
                     }
-                    return;
+                    if (!this._isSameNonEmptyAlbum()) {
+                        this._staleFileHash = prevHash;
+                        this._coverFileDiag = 'file:stale';
+                        const cur = this._activeTrackKey();
+                        if (this.cover && this._coverTrackKey && cur && this._coverTrackKey !== cur) {
+                            this._clearActiveCover('file:stale');
+                        }
+                        return;
+                    }
                 }
                 // Never cancel an in-flight HMI SOME/IP decode; never overwrite fresh HMI bytes for the same track
                 if (this._decodeTimer && this._pendingCoverSource === 'hmi') return;
@@ -944,6 +1051,11 @@ class MediaTracker {
         const targetInst = (activeItem.isMediaPlayer && activeItem.instanceId) ? activeItem.instanceId : '';
         if (targetInst !== this.activeMpInstance) {
             this._switchMediaPlayer(targetInst);
+        }
+        if (activeItem.isMediaPlayer) {
+            if (this._coverSource === 'tuner') this._clearActiveCover('src:switch');
+        } else {
+            this._applyCachedTunerCover(false);
         }
         return true;
     }
@@ -1022,7 +1134,11 @@ class MediaTracker {
         }
         if (info.isPlayer === false) {
             if (this.activeMpInstance) this._switchMediaPlayer('');
+            this._applyCachedTunerCover(false);
             return;
+        }
+        if (this._coverSource === 'tuner') {
+            this._clearActiveCover('src:switch');
         }
         const insts = info.instances || [];
         if (insts.length === 1) {
@@ -1042,6 +1158,143 @@ class MediaTracker {
                 }
             }
         }
+    }
+
+    _activeTunerBand() {
+        const entry = this._activeMenuEntryId ? this._menuById[this._activeMenuEntryId] : null;
+        const ik = entry && entry.info ? entry.info.key : '';
+        if (ik === 'SDARS') return 'sxm';
+        if (ik === 'FM' || ik === 'AM' || ik === 'RADIO' || ik === 'TRF' || ik === 'PRESETS') return 'fm';
+        if (this.activeSourceId && this._sourceList.length) {
+            for (let i = 0; i < this._sourceList.length; i++) {
+                const it = this._sourceList[i];
+                if (it.sourceId === this.activeSourceId) {
+                    const pt = String(it.playerType || '');
+                    if (/^TUNER_SXM/.test(pt)) return 'sxm';
+                    if (/^TUNER_(FM|AM|RADIO|TRF|PRESETS)/.test(pt)) return 'fm';
+                    if (it.isMediaPlayer) return '';
+                }
+            }
+        }
+        const src = String(this.source || '');
+        if (/^SiriusXM$/i.test(src)) return 'sxm';
+        if (/^(FM Radio|AM Radio|Radio)$/i.test(src)) return 'fm';
+        return '';
+    }
+
+    _isTunerSource(band) {
+        const activeBand = this._activeTunerBand();
+        if (activeBand) {
+            return !band || activeBand === band;
+        }
+        if (this.mpPlaying === true || this.activeMpInstance) return false;
+        const slot = band ? this._tunerCovers[band] : null;
+        const stName = (slot && slot.stationName) || this._tunerStationName;
+        if (stName && this.hmiMeta) {
+            const t = (this.hmiMeta.title || '').toLowerCase();
+            const a = (this.hmiMeta.artist || '').toLowerCase();
+            const st = stName.toLowerCase();
+            if (st && (t.indexOf(st) >= 0 || a.indexOf(st) >= 0 || (t.length >= 3 && st.indexOf(t) >= 0))) return true;
+        }
+        return false;
+    }
+
+    _applyCachedTunerCover(syncDecode) {
+        if (this.mpPlaying === true) return false;
+        const band = this._activeTunerBand();
+        if (!band) return false;
+        const slot = this._tunerCovers[band];
+        if (!slot) return false;
+        if (slot.buf && slot.buf.length >= 16) {
+            return this._applyCoverBytes('tuner', slot.buf, Boolean(syncDecode));
+        }
+        if (slot.uri) {
+            this._loadCoverFile(slot.uri, Boolean(syncDecode));
+            return true;
+        }
+        return false;
+    }
+
+    feedTunerStation(v, syncDecode, bandArg) {
+        if (!isObj(v)) return false;
+        const band = bandArg === 'sxm' ? 'sxm' : 'fm';
+        const pickStr = (obj, keys) => {
+            if (!isObj(obj)) return '';
+            for (let i = 0; i < keys.length; i++) {
+                const val = obj[keys[i]];
+                if (typeof val === 'string' && val.replace(/\0/g, '').trim()) {
+                    return val.replace(/\0/g, '').trim();
+                }
+            }
+            return '';
+        };
+        const entry = isObj(v.stationListEntry) ? v.stationListEntry : v;
+        const stName = pickStr(entry, ['stationLongName', 'stationShortName', 'stationName', 'name']);
+        if (stName) this._tunerStationName = stName;
+
+        // Priority: live song album art > HD/DAB slideshow > station logo icon
+        const picCandidates = [
+            entry.albumCoverPicture,
+            v.albumCoverPicture,
+            v.pictureSlideShow,
+            entry.pictureSlideShow,
+            entry.stationIconPicture,
+            v.stationIconPicture,
+            entry.stationLogo,
+            v.stationLogo,
+        ];
+        let buf = null;
+        let uriStr = '';
+        for (let i = 0; i < picCandidates.length; i++) {
+            const c = picCandidates[i];
+            if (!c) continue;
+            if (isObj(c)) {
+                const b = toBytesBuffer(c.data || c.bytes || c.image || c.imageData || c.picture || c.coverArt);
+                if (b && b.length >= 16) { buf = b; break; }
+                const u = pickStr(c, ['filePath', 'uri', 'path', 'url']);
+                if (u && /^(?:file:\/\/(?:localhost)?)?\//i.test(u)) { uriStr = u; break; }
+            } else {
+                const b = toBytesBuffer(c);
+                if (b && b.length >= 16) { buf = b; break; }
+                if (typeof c === 'string' && /^(?:file:\/\/(?:localhost)?)?\//i.test(c.trim())) {
+                    uriStr = c.trim();
+                    break;
+                }
+            }
+        }
+
+        const canApply = this.mpPlaying !== true && (this._isTunerSource(band) || (!this.cover && !this.activeMpInstance));
+        if (buf && buf.length <= MAX_BYTES) {
+            const key = fnv1aHex(buf);
+            this._tunerCovers[band] = { buf, uri: '', key, stationName: stName || '' };
+            if (canApply) {
+                if (!this.source || this.source === 'HMI') {
+                    this.source = band === 'sxm' ? 'SiriusXM' : 'FM Radio';
+                }
+                return this._applyCoverBytes('tuner', buf, Boolean(syncDecode));
+            }
+            return true;
+        }
+        if (uriStr) {
+            this._tunerCovers[band] = { buf: null, uri: uriStr, key: uriStr, stationName: stName || '' };
+            if (canApply) {
+                if (!this.source || this.source === 'HMI') {
+                    this.source = band === 'sxm' ? 'SiriusXM' : 'FM Radio';
+                }
+                this._loadCoverFile(uriStr, Boolean(syncDecode));
+                return true;
+            }
+            return true;
+        }
+        // Station changed and carries no logo/art: clear stale logo from previous station if tuner is active
+        if (stName && this._tunerCovers[band] && this._tunerCovers[band].stationName &&
+            this._tunerCovers[band].stationName !== stName) {
+            this._tunerCovers[band] = { buf: null, uri: '', key: '', stationName: stName };
+            if (this._coverSource === 'tuner' && this._isTunerSource(band)) {
+                this._clearActiveCover('tuner:noArt');
+            }
+        }
+        return false;
     }
 
     _shutdownMpSub() {
@@ -1386,12 +1639,17 @@ class MediaTracker {
         const recentBytes = bytesAge >= 0 && bytesAge < (prevKey ? 1800 : 5000);
         if (recentBytes && (this.cover || this._decodeTimer)) {
             this._coverTrackKey = nextKey;
+            this._coverAlbum = this._activeAlbum();
             this._cancelCoverRetry();
+            this._cancelStaleCoverTimer();
         }
         if (prevKey && prevKey !== nextKey) {
             this.time = null;
             this.trackSinceMs = now;
-            if (!recentBytes) this._scheduleCoverRefetch(true);
+            if (!recentBytes) {
+                this._scheduleCoverRefetch(true);
+                this._scheduleStaleCoverClear();
+            }
         } else if (!prevKey) {
             if (!this.trackSinceMs) this.trackSinceMs = now;
             if (!recentBytes && this._needsCoverRecovery()) this._scheduleCoverRefetch(true);
@@ -1438,29 +1696,25 @@ class MediaTracker {
             }
             if (totalSize === 0) {
                 const now = Date.now();
+                const cur = this._activeTrackKey();
+                const coverForCurrentTrack = !cur || !this._coverTrackKey || this._coverTrackKey === cur;
                 // Protect active multi-chunk transfers and pending decodes from transient empty frames
                 if (this._decodeTimer) return false;
                 if (this._chunkState && this._chunkState.written > 0 && (now - this._chunkState.startedAt < 4000)) return false;
-                // Protect valid CarPlay COVER_FILE artwork from empty HmiMediaState.coverArt frames
-                if (this._coverSource === 'file' && this.cover && this._mpCoverFile && this._coverFileLoaded === this._mpCoverFile) {
+                // Protect valid CarPlay/BT COVER_FILE artwork ONLY when it belongs to the current track
+                if (coverForCurrentTrack && this._coverSource === 'file' && this.cover && this._mpCoverFile && this._coverFileLoaded === this._mpCoverFile) {
                     return false;
                 }
-                // Protect freshly arrived startup / track-switch art from kit signals.watch fetchAll() empty replies
-                if (this.cover && this._startedAt > 0 && (now - this._startedAt < 5000)) return false;
-                if (this.cover && this._coverBytesAt > 0 && (now - this._coverBytesAt < 2500)) return false;
+                // Protect freshly arrived startup / current-track art from kit signals.watch fetchAll() empty replies
+                if (coverForCurrentTrack && this.cover && this._startedAt > 0 && (now - this._startedAt < 5000)) return false;
+                if (coverForCurrentTrack && this.cover && this._coverBytesAt > 0 && (now - this._coverBytesAt < 2500)) return false;
 
-                this._chunkState = null;
-                if (this.cover) {
-                    this.cover = null;
-                    this.coverRev++;
-                }
-                this._coverUpdatedAt = 0;
-                this._coverBytesAt = 0;
-                this._coverSource = '';
-                this._coverTrackKey = '';
-                this._coverDiag = 'hmi:empty';
-                // If CarPlayMedia already gave a COVER_FILE path, fall back to it gently
-                if (this._mpCoverFile) this._loadCoverFile(this._mpCoverFile, 0);
+                const hadStaleFileHash = (!coverForCurrentTrack && this._coverFileHash) ? this._coverFileHash : '';
+                if (hadStaleFileHash) this._staleFileHash = hadStaleFileHash;
+                this._clearActiveCover('hmi:empty');
+                // If CarPlayMedia already gave a COVER_FILE path, only fall back to it when it wasn't just
+                // invalidated as stale from the previous track!
+                if (this._mpCoverFile) this._loadCoverFile(this._mpCoverFile, 0, Boolean(hadStaleFileHash));
             }
             return false;
         }
@@ -1554,7 +1808,9 @@ class MediaTracker {
         const recentBytes = bytesAge >= 0 && bytesAge < (prevTrack ? 1800 : 5000);
         if (recentBytes && (this.cover || this._decodeTimer)) {
             this._coverTrackKey = this._activeTrackKey() || nextTrack;
+            this._coverAlbum = this._activeAlbum();
             this._cancelCoverRetry();
+            this._cancelStaleCoverTimer();
         }
         const cleanCover = normCoverPath(parsed.coverFile);
         if (cleanCover) {
@@ -1564,9 +1820,12 @@ class MediaTracker {
             if (fileChanged || !this.cover || trackChanged) {
                 this._loadCoverFile(cleanCover, 0, samePathNewTrack);
             }
-        } else if (trackChanged && this._coverSource === 'file') {
+            if (trackChanged && !recentBytes) this._scheduleStaleCoverClear();
+        } else if (trackChanged) {
             this._mpCoverFile = '';
-            this._clearActiveCover('file:none');
+            if (!recentBytes && !this._isSameNonEmptyAlbum()) {
+                this._clearActiveCover('file:none');
+            }
         }
         if (trackChanged || !prevTrack) {
             if (!recentBytes && this._needsCoverRecovery()) this._scheduleCoverRefetch(true);
@@ -2006,6 +2265,40 @@ class MediaTracker {
             });
         } catch (e) { /* optional */ }
 
+        const watchOptionalTuner = (iface, fallbackInst, handlers, onDone) => {
+            try {
+                let inst = fallbackInst;
+                if (typeof ctx.signals.loadConfig === 'function') {
+                    try {
+                        const cfg = ctx.signals.loadConfig(iface);
+                        if (cfg && cfg.instances && typeof cfg.instances === 'object') {
+                            const ks = Object.keys(cfg.instances);
+                            if (ks.length) inst = ks[0];
+                        }
+                    } catch (e2) { /* use fallback instance */ }
+                }
+                addSub(ctx.signals.watch(iface, inst, handlers, log), onDone);
+            } catch (e) { /* optional */ }
+        };
+
+        watchOptionalTuner(
+            'de.bmw.infotainment.tuner.fmamdab.tunerfmamdab.TunerFmAmDab',
+            'TunerFmAmDab',
+            {
+                currentStationFmDabAm: (v) => this.feedTunerStation(v, false, 'fm'),
+                currentStationFmDab: (v) => this.feedTunerStation(v, false, 'fm'),
+            },
+            (r) => { this._tunerSub = r; }
+        );
+        watchOptionalTuner(
+            'de.bmw.infotainment.tuner.sdars.tunersdars.TunerSdars',
+            'TunerSdars',
+            {
+                currentStationSdars: (v) => this.feedTunerStation(v, false, 'sxm'),
+            },
+            (r) => { this._sdarsSub = r; }
+        );
+
         // Start with CarPlayMedia until MediaSource or HmiMediaState.menu reports the active source
         if (!this.activeMpInstance && !this._sourceConfirmed) {
             this._switchMediaPlayer('CarPlayMedia');
@@ -2051,6 +2344,7 @@ class MediaTracker {
         this._probingMp = false;
         this._cancelCoverRetry();
         this._cancelFileRetry();
+        this._cancelStaleCoverTimer();
         this._pendingCoverSource = '';
         this._resubscribedTrack = '';
         this._hmiWatchSeq++;
@@ -2067,6 +2361,8 @@ class MediaTracker {
         this._subs = [];
         this._hmiSub = null;
         this._srcSub = null;
+        this._tunerSub = null;
+        this._sdarsSub = null;
         this._watchCtx = null;
         this._watchLog = null;
         this.activeMpInstance = '';
@@ -2151,6 +2447,32 @@ function buildRightWidgetCycle(settingsObj, isCharging, alertPages) {
     return enabled;
 }
 
+const PERSISTABLE_WIDGET_PAGES = {
+    media: true,
+    efficiency: true,
+    performance: true,
+    health: true,
+    off: true,
+};
+
+function isPersistableRightWidget(page) {
+    return typeof page === 'string' && Boolean(PERSISTABLE_WIDGET_PAGES[page]);
+}
+
+function resolveInitialWidgetIndex(settingsObj, cycle) {
+    const s = settingsObj || {};
+    const mode = s.widgetStartupMode || 'last_used';
+    if (mode === 'last_used' && Array.isArray(cycle) && cycle.length > 0) {
+        const raw = typeof s.lastRightWidget === 'string' ? s.lastRightWidget.trim().toLowerCase() : '';
+        const saved = isPersistableRightWidget(raw) ? raw : (LEGACY_WIDGET_ALIASES[raw] || '');
+        if (isPersistableRightWidget(saved)) {
+            const idx = cycle.indexOf(saved);
+            if (idx >= 0) return idx;
+        }
+    }
+    return 0;
+}
+
 function resolveRightWidgetPage(settingsObj, media, isCharging, bcBase, alertPages) {
     const s = settingsObj || {};
     const ap = alertPages || {};
@@ -2174,11 +2496,7 @@ function resolveRightWidgetPage(settingsObj, media, isCharging, bcBase, alertPag
     const base = (typeof bcBase === 'number' && isFinite(bcBase)) ? bcBase : 0;
     const relStep = stepRaw - base;
     const idx = ((relStep % cycle.length) + cycle.length) % cycle.length;
-    const picked = cycle[idx];
-    if (!isCharging && !hasAlertPage && idx === 0 && picked === 'media' && !(media && media.active) && enabled.length >= 2) {
-        return enabled[1];
-    }
-    return picked;
+    return cycle[idx];
 }
 
 module.exports = {
@@ -2195,6 +2513,8 @@ module.exports = {
     moveWidgetInOrder,
     isWidgetEnabled,
     buildRightWidgetCycle,
+    isPersistableRightWidget,
+    resolveInitialWidgetIndex,
     resolveRightWidgetPage,
     cleanMediaText,
     fnv1aHex,

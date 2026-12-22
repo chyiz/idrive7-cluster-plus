@@ -151,11 +151,11 @@ function decodePng8(buf) {
     return { w, h, rgba: out };
 }
 
-function decodeJpeg(buf) {
+function decodeJpeg(buf, thumbEdge) {
     if (!JpegMod || !isJpeg(buf)) return null;
     try {
         const fn = JpegMod.decode || JpegMod;
-        const out = fn(buf, { useTArray: true, formatAsRGBA: true, tolerantDecoding: true });
+        const out = fn(buf, { thumbEdge: thumbEdge, useTArray: true, formatAsRGBA: true, tolerantDecoding: true });
         if (!out || !out.width || !out.height || !out.data) return null;
         const rgba = Buffer.isBuffer(out.data)
             ? out.data
@@ -167,11 +167,11 @@ function decodeJpeg(buf) {
     }
 }
 
-function decodeImage(buf) {
+function decodeImage(buf, thumbEdge) {
     if (!Buffer.isBuffer(buf) || buf.length < 16 || buf.length > MAX_BYTES) return null;
     const dim = imageSize(buf);
     if (!dim || dim.w > MAX_SIDE || dim.h > MAX_SIDE) return null;
-    return dim.kind === 'png' ? decodePng8(buf) : decodeJpeg(buf);
+    return dim.kind === 'png' ? decodePng8(buf) : decodeJpeg(buf, thumbEdge);
 }
 
 /**
@@ -228,10 +228,52 @@ function shrinkSquare(rgba, sw, sh, side) {
     return { w: side, h: side, d, accent: [ar, ag, ab] };
 }
 
+function shrinkSquareRgb(rgba, sw, sh, side) {
+    const s = Math.min(sw, sh);
+    const ox = (sw - s) >> 1;
+    const oy = (sh - s) >> 1;
+    const k = s / side;
+    const rgb = Buffer.allocUnsafe(side * side * 3);
+    for (let y = 0; y < side; y++) {
+        const y0 = Math.floor(y * k);
+        const y1 = Math.max(y0 + 1, Math.min(s, Math.floor((y + 1) * k)));
+        for (let x = 0; x < side; x++) {
+            const x0 = Math.floor(x * k);
+            const x1 = Math.max(x0 + 1, Math.min(s, Math.floor((x + 1) * k)));
+            let r = 0, g = 0, b = 0, c = 0;
+            for (let yy = y0; yy < y1; yy++) {
+                let off = ((oy + yy) * sw + ox + x0) * 4;
+                for (let xx = x0; xx < x1; xx++, off += 4) {
+                    r += rgba[off];
+                    g += rgba[off + 1];
+                    b += rgba[off + 2];
+                    c++;
+                }
+            }
+            const o = (y * side + x) * 3;
+            rgb[o] = c ? Math.round(r / c) : 0;
+            rgb[o + 1] = c ? Math.round(g / c) : 0;
+            rgb[o + 2] = c ? Math.round(b / c) : 0;
+        }
+    }
+    return { w: side, h: side, rgb };
+}
+
 function decodeCoverThumb(buf, side) {
-    const img = decodeImage(buf);
+    const fgSide = side || 176;
+    const thumbEdge = Math.max(fgSide * 2, 320);
+    const img = decodeImage(buf, thumbEdge);
     if (!img) return null;
-    return shrinkSquare(img.rgba, img.w, img.h, side || 176);
+    const thumb = shrinkSquare(img.rgba, img.w, img.h, fgSide);
+    const minSrc = Math.min(img.w, img.h);
+    if (minSrc > fgSide + 16) {
+        const bgSide = Math.min(320, minSrc);
+        const hi = shrinkSquareRgb(img.rgba, img.w, img.h, bgSide);
+        thumb.bg = hi.rgb;
+        thumb.bgW = hi.w;
+        thumb.bgH = hi.h;
+    }
+    return thumb;
 }
 
 function smoothstep(e0, e1, x) {
@@ -260,18 +302,18 @@ function pwl(pts, x) {
 //   - Inner left (WING_INNER_X, [y, x]): upper-left diagonal (from neck 1364,122), rounded elbow (1509,352),
 //     and lower-left diagonal down to (1416,600).
 const WING_TOP_Y = [
-    [1246, 92], [1295, 95], [1345, 99], [1395, 104], [1445, 110],
+    [1246, 90], [1295, 94], [1345, 99], [1395, 104], [1445, 110],
 ];
 const WING_HANDLE_BOTTOM_Y = [
     [1246, 92], [1249, 99], [1256, 106], [1304, 111], [1344, 116], [1364, 122],
 ];
 const WING_OUTER_X = [
-    [110, 1445], [118, 1495], [128, 1535], [139, 1567], [153, 1595],
-    [173, 1626], [198, 1658], [226, 1688], [255, 1717], [285, 1742],
-    [300, 1752], [316, 1760], [332, 1766], [348, 1770], [364, 1768],
-    [380, 1762], [396, 1755], [425, 1741], [455, 1726], [485, 1709],
-    [515, 1690], [545, 1668], [573, 1645], [586, 1627], [597, 1602],
-    [601, 1576],
+    [110, 1445], [119, 1495], [127, 1531], [133, 1551], [138, 1566],
+    [145, 1582], [154, 1598], [164, 1613], [173, 1626], [198, 1658],
+    [228, 1692], [254, 1718], [268, 1731], [284, 1744], [299, 1754],
+    [316, 1762], [332, 1767], [348, 1769], [364, 1768], [380, 1763],
+    [396, 1756], [425, 1743], [455, 1727], [485, 1709], [515, 1690],
+    [545, 1668], [573, 1645], [586, 1627], [597, 1602], [601, 1576],
 ];
 const WING_INNER_X = [
     [122, 1364], [132, 1376], [142, 1385], [285, 1485], [303, 1495],
@@ -538,12 +580,158 @@ function paintWingMaskPreview(cv, ox, oy, fillRgba) {
     }
 }
 
+const _defaultCoverCache = Object.create(null);
+const _defaultCoverOrder = [];
+// Single global backdrop cache slot (reused across tracks) instead of retaining 1.11 MB per cached cover!
+let _backdropCoverRef = null;
+let _backdropCacheKey = '';
+let _backdropCacheBuf = null;
+let _backdropAltCoverRef = null;
+let _backdropAltCacheKey = '';
+let _backdropAltCacheBuf = null;
+
+// Stock BMW iDrive 7 default album cover: centered 6x6 square equalizer grid.
+// Column 1 is the full-height drive-mode accent bar; columns 0, 2-5 form the symmetric grey waveform.
+const STOCK_EQ_CELLS = [
+    // col 0 (leftmost faint grey)
+    [0, 1, 0.20], [0, 2, 0.28], [0, 3, 0.26], [0, 4, 0.16],
+    // col 1 (hero drive-mode accent column — all 6 rows)
+    [1, 0, 0.80, true], [1, 1, 1.00, true], [1, 2, 0.96, true], [1, 3, 0.88, true], [1, 4, 0.72, true], [1, 5, 0.42, true],
+    // col 2 (inner grey bridge)
+    [2, 2, 0.46], [2, 3, 0.42],
+    // col 3 (center-right silver pillar)
+    [3, 1, 0.68], [3, 2, 0.56], [3, 3, 0.46], [3, 4, 0.30],
+    // col 4 (center-right silver pillar)
+    [4, 1, 0.68], [4, 2, 0.56], [4, 3, 0.46], [4, 4, 0.30],
+    // col 5 (rightmost faint grey)
+    [5, 2, 0.28], [5, 3, 0.22],
+];
+
+/**
+ * Generate a cached stock-BMW 6x6 equalizer default album cover (176x176 RGBA foreground +
+ * 256x256 RGB zoomed neutral grid backdrop) matching iDrive 7's native cluster Media placeholder.
+ */
+function buildStockDefaultCover(driveMode, active, themeAccent) {
+    const dm = driveMode === 'eco' ? 'eco' : (driveMode === 'sport' ? 'sport' : 'comfort');
+    const ta = themeAccent === 'crimson' ? 'crimson' : (themeAccent === 'blue' ? 'blue' : '');
+    const isAct = active !== false;
+    const key = dm + ':' + ta + ':' + (isAct ? '1' : '0');
+    if (_defaultCoverCache[key]) return _defaultCoverCache[key];
+
+    const side = 176;
+    const d = Buffer.allocUnsafe(side * side * 4);
+    const bgBaseR = 26, bgBaseG = 29, bgBaseB = 34;
+    for (let y = 0; y < side; y++) {
+        // Subtle vertical glass gradient across dark graphite interior
+        const vf = y / (side - 1);
+        const br = Math.round(bgBaseR + (1 - vf) * 6);
+        const bg = Math.round(bgBaseG + (1 - vf) * 7);
+        const bb = Math.round(bgBaseB + (1 - vf) * 8);
+        for (let x = 0; x < side; x++) {
+            const o = (y * side + x) * 4;
+            d[o] = br; d[o + 1] = bg; d[o + 2] = bb; d[o + 3] = 228;
+        }
+    }
+
+    const heroRgb = dm === 'eco'
+        ? [82, 210, 255]
+        : ((dm === 'sport' || ta === 'crimson') ? [232, 76, 70] : [214, 222, 232]);
+    const greyRgb = [174, 182, 192];
+    const actMul = isAct ? 1.0 : 0.78;
+
+    const cell = 18;
+    const gap = 4;
+    const total = 6 * cell + 5 * gap; // 128 px
+    const margin = Math.round((side - total) / 2); // exact 24 px all 4 sides
+
+    const paintCellRgba = (buf, bw, x0, y0, cw0, ch0, rgb, alpha) => {
+        const a = Math.max(0, Math.min(1, alpha));
+        for (let dy = 0; dy < ch0; dy++) {
+            const py = y0 + dy;
+            if (py < 0 || py >= bw) continue;
+            // Subtle BMW glossy block bevel (lighter top edge, softly shaded lower half)
+            const shade = dy === 0 ? 18 : (dy === 1 ? 8 : (dy >= ch0 - 2 ? -12 : Math.round((0.4 - dy / ch0) * 14)));
+            for (let dx = 0; dx < cw0; dx++) {
+                const px = x0 + dx;
+                if (px < 0 || px >= bw) continue;
+                const edgeFade = (dx === 0 || dx === cw0 - 1) ? 0.94 : 1.0;
+                const pa = a * edgeFade;
+                const sr = Math.max(0, Math.min(255, rgb[0] + shade));
+                const sg = Math.max(0, Math.min(255, rgb[1] + shade));
+                const sb = Math.max(0, Math.min(255, rgb[2] + shade));
+                const o = (py * bw + px) * 4;
+                buf[o] = Math.round(buf[o] * (1 - pa) + sr * pa);
+                buf[o + 1] = Math.round(buf[o + 1] * (1 - pa) + sg * pa);
+                buf[o + 2] = Math.round(buf[o + 2] * (1 - pa) + sb * pa);
+                buf[o + 3] = Math.max(buf[o + 3], Math.round(228 + 27 * pa));
+            }
+        }
+    };
+
+    for (let i = 0; i < STOCK_EQ_CELLS.length; i++) {
+        const spec = STOCK_EQ_CELLS[i];
+        const cx = margin + spec[0] * (cell + gap);
+        const cy = margin + spec[1] * (cell + gap);
+        const isHero = Boolean(spec[3]);
+        paintCellRgba(d, side, cx, cy, cell, cell, isHero ? heroRgb : greyRgb, spec[2] * actMul);
+    }
+
+    // Matching zoomed neutral equalizer-grid wing backdrop (subtle dark grey tiles like stock iDrive 7)
+    const bgSide = 256;
+    const bg = Buffer.allocUnsafe(bgSide * bgSide * 3);
+    for (let i = 0; i < bgSide * bgSide; i++) {
+        bg[i * 3] = 16;
+        bg[i * 3 + 1] = 18;
+        bg[i * 3 + 2] = 22;
+    }
+    const bCell = 30;
+    const bGap = 7;
+    const bTotal = 6 * bCell + 5 * bGap; // 215 px
+    const bOx = Math.round((bgSide - bTotal) / 2) + 8;
+    const bOy = Math.round((bgSide - bTotal) / 2) - 4;
+    for (let i = 0; i < STOCK_EQ_CELLS.length; i++) {
+        const spec = STOCK_EQ_CELLS[i];
+        const x0 = bOx + spec[0] * (bCell + bGap);
+        const y0 = bOy + spec[1] * (bCell + bGap);
+        const isHero = Boolean(spec[3]);
+        const baseRgb = isHero
+            ? [
+                Math.round(greyRgb[0] * 0.72 + heroRgb[0] * 0.28),
+                Math.round(greyRgb[1] * 0.72 + heroRgb[1] * 0.28),
+                Math.round(greyRgb[2] * 0.72 + heroRgb[2] * 0.28),
+            ]
+            : greyRgb;
+        const pa = Math.min(0.62, spec[2] * 0.56 * actMul);
+        for (let dy = 0; dy < bCell; dy++) {
+            const py = y0 + dy;
+            if (py < 0 || py >= bgSide) continue;
+            for (let dx = 0; dx < bCell; dx++) {
+                const px = x0 + dx;
+                if (px < 0 || px >= bgSide) continue;
+                const o = (py * bgSide + px) * 3;
+                bg[o] = Math.round(bg[o] * (1 - pa) + baseRgb[0] * pa);
+                bg[o + 1] = Math.round(bg[o + 1] * (1 - pa) + baseRgb[1] * pa);
+                bg[o + 2] = Math.round(bg[o + 2] * (1 - pa) + baseRgb[2] * pa);
+            }
+        }
+    }
+
+    const res = { w: side, h: side, d, bg, bgW: bgSide, bgH: bgSide, accent: heroRgb.slice(), isDefault: true };
+    _defaultCoverCache[key] = res;
+    _defaultCoverOrder.push(key);
+    while (_defaultCoverOrder.length > 2) {
+        const evictKey = _defaultCoverOrder.shift();
+        if (evictKey !== key) delete _defaultCoverCache[evictKey];
+    }
+    return res;
+}
+
 /**
  * Full-wing gauge-edge translucent album-art backdrop matching BMW's stock Media widget:
- *   - 1-pass smoothed zoomed artwork extends cleanly to the top, outer-right & bottom gauge edges
- *     at uniform opacity (zero darkened border or outer circular falloff).
+ *   - Crisp, unblurred zoomed artwork (sampled directly from high-res bg when available) with
+ *     subtle dimming & gentle desaturation so artwork stays clear and recognizable behind the gauge.
  *   - Crisp 3px AA cut along the inner boomerang seam and pointed top-left eyebrow tip.
- *   - Compact local dark shadow only directly behind foreground cover & text for crisp readability.
+ *   - Soft local contrast shadow behind foreground cover & text for crisp readability.
  */
 function buildStockBackdrop(cover, cw, ch, opts) {
     if (!cover || !cover.d || !cover.w || !cover.h) return null;
@@ -555,44 +743,36 @@ function buildStockBackdrop(cover, cw, ch, opts) {
     const vy = typeof o.vy === 'number' ? o.vy : 252; // foreground local vertical center
     const peakArtAlpha = (typeof o.peakAlpha === 'number' && isFinite(o.peakAlpha))
         ? Math.max(10, Math.min(255, Math.round(o.peakAlpha)))
-        : 98;
+        : 96;
     const noVignette = Boolean(o.noVignette);
+    const isAlt = Boolean(noVignette || peakArtAlpha !== 96);
     const cacheKey = [cw, ch, ox, oy, vx, vy, peakArtAlpha, noVignette ? 1 : 0, wingGeomRev].join(':');
-    if (cover._backdrop && cover._backdropKey === cacheKey) return cover._backdrop;
-    if (cover._backdropAlt && cover._backdropAltKey === cacheKey) return cover._backdropAlt;
-
-    const s = cover.w;
-    const sh = cover.h;
-    const srcRgba = cover.d;
-    const blurred = Buffer.allocUnsafe(s * sh * 3);
-
-    // 1-pass 3x3 smoothing keeps bold shapes & colors recognizable like BMW's stock wing backdrop
-    for (let y = 0; y < sh; y++) {
-        const ym = y > 0 ? y - 1 : 0;
-        const yp = y + 1 < sh ? y + 1 : sh - 1;
-        const rows = [ym, y, yp];
-        for (let x = 0; x < s; x++) {
-            const xm = x > 0 ? x - 1 : 0;
-            const xp = x + 1 < s ? x + 1 : s - 1;
-            const cols = [xm, x, xp];
-            let r = 0, gr = 0, b = 0;
-            for (let ry = 0; ry < 3; ry++) {
-                const rowOff = rows[ry] * s;
-                for (let cx0 = 0; cx0 < 3; cx0++) {
-                    const so = (rowOff + cols[cx0]) * 4;
-                    r += srcRgba[so];
-                    gr += srcRgba[so + 1];
-                    b += srcRgba[so + 2];
-                }
-            }
-            const dstOff = (y * s + x) * 3;
-            blurred[dstOff] = Math.round(r / 9);
-            blurred[dstOff + 1] = Math.round(gr / 9);
-            blurred[dstOff + 2] = Math.round(b / 9);
-        }
+    if (!isAlt && _backdropCoverRef === cover && _backdropCacheKey === cacheKey && _backdropCacheBuf) {
+        return _backdropCacheBuf;
+    }
+    if (isAlt && _backdropAltCoverRef === cover && _backdropAltCacheKey === cacheKey && _backdropAltCacheBuf) {
+        return _backdropAltCacheBuf;
     }
 
-    const out = Buffer.alloc(cw * ch * 4);
+    // Sample directly from sharp high-res RGB backdrop source (or cover.d) with ZERO blur pass,
+    // matching BMW iDrive 7's clear, zoomed & dimmed right-wing artwork presentation.
+    const useBg = Boolean(cover.bg && cover.bgW > 0 && cover.bgH > 0);
+    const s = useBg ? cover.bgW : cover.w;
+    const sh = useBg ? cover.bgH : cover.h;
+    const srcBuf = useBg ? cover.bg : cover.d;
+    const stride = useBg ? 3 : 4;
+
+    const neededBytes = cw * ch * 4;
+    let out;
+    if (!isAlt && _backdropCacheBuf && _backdropCacheBuf.length === neededBytes) {
+        out = _backdropCacheBuf;
+        out.fill(0);
+    } else if (isAlt && _backdropAltCacheBuf && _backdropAltCacheBuf.length === neededBytes) {
+        out = _backdropAltCacheBuf;
+        out.fill(0);
+    } else {
+        out = Buffer.alloc(neededBytes);
+    }
     // Span zoomed artwork generously over the whole Power % gauge face centered at world (1552, 344)
     const artW = 524;
     const artH = 524;
@@ -600,9 +780,11 @@ function buildStockBackdrop(cover, cw, ch, opts) {
     const artY0World = 344 - Math.round(artH / 2);
     const srcSpanX = (s - 1) / artW;
     const srcSpanY = (sh - 1) / artH;
-    const rxVig = 124;
+    const rxVig = 126;
     const ryVig = 148;
     const m = buildWingMaskMeta(g);
+    const desat = cover.isDefault ? 0.0 : 0.14;
+    const dimMul = 1.0;
 
     for (let y = 0; y < ch; y++) {
         const wy = oy + y;
@@ -636,38 +818,47 @@ function buildStockBackdrop(cover, cw, ch, opts) {
                             const fx = sx - ix0;
                             const fy = sy - iy0;
 
-                            const o00 = (iy0 * s + ix0) * 3;
-                            const o10 = (iy0 * s + ix1) * 3;
-                            const o01 = (iy1 * s + ix0) * 3;
-                            const o11 = (iy1 * s + ix1) * 3;
+                            const o00 = (iy0 * s + ix0) * stride;
+                            const o10 = (iy0 * s + ix1) * stride;
+                            const o01 = (iy1 * s + ix0) * stride;
+                            const o11 = (iy1 * s + ix1) * stride;
 
                             const w00 = (1 - fx) * (1 - fy);
                             const w10 = fx * (1 - fy);
                             const w01 = (1 - fx) * fy;
                             const w11 = fx * fy;
 
-                            artR = blurred[o00] * w00 + blurred[o10] * w10 + blurred[o01] * w01 + blurred[o11] * w11;
-                            artG = blurred[o00 + 1] * w00 + blurred[o10 + 1] * w10 + blurred[o01 + 1] * w01 + blurred[o11 + 1] * w11;
-                            artB = blurred[o00 + 2] * w00 + blurred[o10 + 2] * w10 + blurred[o01 + 2] * w01 + blurred[o11 + 2] * w11;
+                            let r = srcBuf[o00] * w00 + srcBuf[o10] * w10 + srcBuf[o01] * w01 + srcBuf[o11] * w11;
+                            let gr = srcBuf[o00 + 1] * w00 + srcBuf[o10 + 1] * w10 + srcBuf[o01 + 1] * w01 + srcBuf[o11 + 1] * w11;
+                            let b = srcBuf[o00 + 2] * w00 + srcBuf[o10 + 2] * w10 + srcBuf[o01 + 2] * w01 + srcBuf[o11 + 2] * w11;
+                            if (desat > 0) {
+                                const luma = 0.299 * r + 0.587 * gr + 0.114 * b;
+                                r = r + (luma - r) * desat;
+                                gr = gr + (luma - gr) * desat;
+                                b = b + (luma - b) * desat;
+                            }
+                            artR = r * dimMul;
+                            artG = gr * dimMul;
+                            artB = b * dimMul;
                             artA = peakArtAlpha * mask;
                         }
                     }
                 }
             }
 
-            // Compact local dark shadow behind foreground cover, title, artist, and bar ONLY (skipped in calibration mode!)
+            // Soft local contrast shadow behind foreground cover, title, artist, and bar ONLY (skipped in calibration mode!)
             let vigFade = 0;
             if (!noVignette) {
                 const vdx = (x - vx) / rxVig;
                 const vDist = Math.sqrt(vdx * vdx + vdy * vdy);
-                if (vDist < 1 && wx >= 1276) vigFade = smoothstep(1.0, 0.25, vDist);
+                if (vDist < 1 && wx >= 1276) vigFade = smoothstep(1.0, 0.22, vDist);
             }
 
             if (artA <= 0.5 && vigFade <= 0.005) continue;
 
-            const artDim = 1 - 0.72 * vigFade;
+            const artDim = 1 - 0.52 * vigFade;
             const dArtA = (artA / 255) * artDim;
-            const darkA = 0.46 * vigFade;
+            const darkA = 0.36 * vigFade;
             const outA = darkA + dArtA * (1 - darkA);
             if (outA <= 0.002) continue;
 
@@ -683,12 +874,18 @@ function buildStockBackdrop(cover, cw, ch, opts) {
         }
     }
 
-    if (noVignette || peakArtAlpha !== 98) {
-        cover._backdropAlt = out;
-        cover._backdropAltKey = cacheKey;
+    if (isAlt) {
+        _backdropAltCoverRef = cover;
+        _backdropAltCacheKey = cacheKey;
+        _backdropAltCacheBuf = out;
     } else {
-        cover._backdrop = out;
-        cover._backdropKey = cacheKey;
+        _backdropCoverRef = cover;
+        _backdropCacheKey = cacheKey;
+        _backdropCacheBuf = out;
+        // Release alt calibration backdrop buffer once back in normal media display
+        _backdropAltCoverRef = null;
+        _backdropAltCacheKey = '';
+        _backdropAltCacheBuf = null;
     }
     return out;
 }
@@ -715,4 +912,5 @@ module.exports = {
     shrinkSquare,
     decodeCoverThumb,
     buildStockBackdrop,
+    buildStockDefaultCover,
 };

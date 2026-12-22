@@ -7,11 +7,12 @@
 const fs = require('fs');
 const path = require('path');
 
-const SUPPORTED_LANGS = ['en', 'es', 'zh-CN'];
+const SUPPORTED_LANGS = ['en', 'es', 'zh-CN', 'ru'];
 const LANG_FALLBACK_NAMES = {
     en: 'English',
-    es: 'Spanish',
-    'zh-CN': 'Chinese (Simplified)',
+    es: 'Español',
+    'zh-CN': '简体中文',
+    ru: 'Русский',
 };
 
 const HMI_BY_NUM = {
@@ -74,7 +75,7 @@ const HMI_LANGUAGE_META = {
     KANTONESISCH_SIMPLE: { locale: 'zh-CN', sdkFile: 'zh_yue_Hans_CN', appLang: 'zh-CN' },
     KOREANISCH: { locale: 'ko-KR', sdkFile: 'ko_KR', appLang: 'en' },
     JAPANISCH: { locale: 'ja-JP', sdkFile: 'ja_JP', appLang: 'en' },
-    RUSSISCH: { locale: 'ru-RU', sdkFile: 'ru_RU', appLang: 'en' },
+    RUSSISCH: { locale: 'ru-RU', sdkFile: 'ru_RU', appLang: 'ru' },
     PORTUGIESISCH: { locale: 'pt-PT', sdkFile: 'pt_PT', appLang: 'en' },
     PORTUGIESISCH__BR: { locale: 'pt-BR', sdkFile: 'pt_BR', appLang: 'en' },
     POLNISCH: { locale: 'pl-PL', sdkFile: 'pl_PL', appLang: 'en' },
@@ -102,6 +103,8 @@ const ISO_LANGUAGE_META = {
     'es-mx': { enumName: 'SPANISCH__US', locale: 'es-MX', sdkFile: 'es_MX', appLang: 'es' },
     'es-us': { enumName: 'SPANISCH__US', locale: 'es-US', sdkFile: 'es_MX', appLang: 'es' },
     'es-419': { enumName: 'SPANISCH__US', locale: 'es-MX', sdkFile: 'es_MX', appLang: 'es' },
+    ru: { enumName: 'RUSSISCH', locale: 'ru-RU', sdkFile: 'ru_RU', appLang: 'ru' },
+    'ru-ru': { enumName: 'RUSSISCH', locale: 'ru-RU', sdkFile: 'ru_RU', appLang: 'ru' },
     en: { enumName: 'ENGLISCH__US', locale: 'en-US', sdkFile: 'en_US', appLang: 'en' },
     'en-us': { enumName: 'ENGLISCH__US', locale: 'en-US', sdkFile: 'en_US', appLang: 'en' },
     'en-gb': { enumName: 'ENGLISCH__UK', locale: 'en-GB', sdkFile: 'en_GB', appLang: 'en' },
@@ -183,6 +186,9 @@ function parseHmiLanguage(rawVal) {
         };
     }
     const prefix = normIso.split('-')[0];
+    if (prefix === 'ru') {
+        return { raw: rawStr, enumName: 'RUSSISCH', locale: rawStr, sdkFile: 'ru_RU', appLang: 'ru', valid: true };
+    }
     if (prefix === 'es') {
         return { raw: rawStr, enumName: 'SPANISCH', locale: rawStr, sdkFile: 'es_ES', appLang: 'es', valid: true };
     }
@@ -209,6 +215,7 @@ function parseHmiLanguage(rawVal) {
 function normalizeActiveLang(val) {
     if (!val) return 'en';
     const s = String(val).toLowerCase().replace(/_/g, '-').trim();
+    if (s === 'ru' || s === 'ru-ru') return 'ru';
     if (s === 'es' || s === 'es-es' || s === 'es-mx' || s === 'es-us') return 'es';
     if (s === 'zh-cn' || s === 'zh' || s === 'zh-hans' || s === 'zh-hans-cn' || s === 'zh-sg' || s === 'zh-yue-hans-cn') return 'zh-CN';
     return 'en';
@@ -216,6 +223,7 @@ function normalizeActiveLang(val) {
 
 function normalizeLanguageSetting(val) {
     const s = String(val || 'auto').toLowerCase().replace(/_/g, '-').trim();
+    if (s === 'ru' || s === 'ru-ru') return 'ru';
     if (s === 'es' || s === 'es-es' || s === 'es-mx' || s === 'es-us') return 'es';
     if (s === 'zh-cn' || s === 'zh' || s === 'zh-hans' || s === 'zh-hans-cn' || s === 'zh-sg' || s === 'zh-yue-hans-cn') return 'zh-CN';
     if (s === 'en' || s === 'en-us' || s === 'en-gb') return 'en';
