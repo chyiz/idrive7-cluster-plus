@@ -27,7 +27,7 @@ const {
 } = require('./image_decode');
 const { formatTemp, formatSpeed, resolveUnits } = require('./units');
 const { DEFAULT_WIDGET_ORDER, WIDGET_META, normalizeWidgetOrder, moveWidgetInOrder, isWidgetEnabled, isPersistableRightWidget } = require('./media_tracker');
-const { resolveLanguage, normalizeActiveLang, tr, trRhmi, formatDiagLanguage } = require('./i18n');
+const { resolveLanguage, normalizeActiveLang, parseCliLanguage, tr, trRhmi, formatDiagLanguage } = require('./i18n');
 const { resolveDisplayModes, migrateLegacyDisplayModes } = require('./lib/modes');
 const {
     resolveEffectiveVehicleType,
@@ -427,7 +427,8 @@ function createBackgroundRuntime(bg) {
     // Only prewarm the 3.8 MB CJK TTF pack asynchronously when Simplified Chinese is actively selected;
     // otherwise load lazily on the first CJK glyph (saves ~10 MB RSS at boot for Latin/ES/EN setups).
     let cjkWarmupTimer = null;
-    if (settings.get('language') === 'zh-CN') {
+    const bootCliLang = parseCliLanguage();
+    if (resolveLanguage(settings.get('language'), bootCliLang) === 'zh-CN') {
         cjkWarmupTimer = setTimeout(() => {
             try { warmupCjkAsync(log); } catch (e) { /* non-fatal */ }
         }, 1500);
@@ -836,7 +837,10 @@ mgu.run({
         let lastAlertsModeVis = null;
         let lastSystemModeVis = null;
         let lastAlertPrevVis = null;
-        let lastBundleLang = 'en';
+        const initCliLang = parseCliLanguage();
+        let lastBundleLang = (initCliLang && initCliLang.valid && initCliLang.appLang && initCliLang.appLang !== 'en')
+            ? ''
+            : 'en';
         let lastUiLang = null;
         let lastUiTempUnit = null;
         let readingUdsNow = false;

@@ -13033,6 +13033,82 @@ function inBox(x, y, box) {
         }
     });
 
+    await test('--currentLanguage CLI fallback activates zh-CN before HMIContext, yields to live HMIContext, and respects manual EN override', async () => {
+        const i18n = require(path.join(APP_DIR, 'i18n'));
+        assert.strictEqual(i18n.parseCliLanguage(['node', 'app.js']), null);
+        const cliSpaced = i18n.parseCliLanguage(['node', 'app.js', '--currentLanguage', 'zh_CN']);
+        assert(cliSpaced && cliSpaced.valid && cliSpaced.appLang === 'zh-CN' && cliSpaced.source === 'CLI' && cliSpaced.enumName === 'CHINESISCH_SIMPLE');
+        const cliEq = i18n.parseCliLanguage(['node', 'app.js', '--currentLanguage=zh_yue_Hans_CN']);
+        assert(cliEq && cliEq.valid && cliEq.appLang === 'zh-CN' && cliEq.source === 'CLI');
+        assert.strictEqual(i18n.parseCliLanguage(['node', 'app.js', '--currentLanguage', 'KEINE_SPRACHE']), null);
+
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-cli-lang-'));
+        const dataDir = path.join(tmpDir, 'data');
+        fs.mkdirSync(dataDir);
+        const builtRoot = path.join(ROOT, 'dist', 'cluster_metrics');
+        Object.keys(require.cache).forEach((k) => {
+            if (k.indexOf(builtRoot) === 0) delete require.cache[k];
+        });
+
+        const prevArgv = process.argv.slice();
+        const prevIpc = process.env.CLUSTER_INFO_DIR;
+        const prevSock = process.env.CLUSTER_METRICS_SOCKET;
+        const prevBench = process.env.CLUSTER_METRICS_BENCH;
+        process.argv = prevArgv.concat(['--currentLanguage', 'zh_CN']);
+        process.env.CLUSTER_INFO_DIR = path.join(tmpDir, 'no-ipc');
+        process.env.CLUSTER_METRICS_SOCKET = path.join(tmpDir, 'unused.sock');
+        process.env.CLUSTER_METRICS_BENCH = '1';
+        const wait = (ms) => new Promise((res) => setTimeout(res, ms));
+        const hu = headUnit(builtRoot, {
+            live: true, dataDir, sets: { demo: 'phev', language: 'auto' },
+            log: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} },
+        });
+        const cellWrites = {};
+        const textWrites = {};
+        const origCells = hu.ui.cells;
+        const origText = hu.ui.text;
+        hu.ui.cells = (n, row, obj) => {
+            cellWrites[n + ':' + row] = Object.assign({}, obj);
+            return origCells(n, row, obj);
+        };
+        hu.ui.text = (n, txt, row, cell) => {
+            textWrites[n + (row ? (':' + row) : '')] = txt;
+            return origText(n, txt, row, cell);
+        };
+
+        try {
+            hu.start();
+            await wait(140);
+            await hu.ui.open('DIAG');
+            await wait(60);
+
+            // Without any HMIContext signal, --currentLanguage zh_CN immediately activates Simplified Chinese
+            assert.strictEqual(textWrites.SET_ALERTSENABLED, '开启智能预警', '--currentLanguage zh_CN must switch labels to zh-CN before HMIContext');
+            assert(cellWrites['DIAG_LANG:0'] && cellWrites['DIAG_LANG:0'].Text1stRow.indexOf('显示语言 (自动 -> 简体中文)') >= 0
+                && cellWrites['DIAG_LANG:0'].Text2ndRow.indexOf('(CLI)') >= 0,
+                'DIAG_LANG must report CLI fallback source, got: ' + JSON.stringify(cellWrites['DIAG_LANG:0']));
+
+            // Invalid HMIContext (KEINE_SPRACHE) must not clobber valid CLI fallback
+            hu.feed('de.bmw.infotainment.hmi.hmicontext.HMIContext', 'currentDisplayLanguage', 'KEINE_SPRACHE');
+            await wait(50);
+            assert.strictEqual(textWrites.SET_ALERTSENABLED, '开启智能预警', 'Invalid HMIContext must keep valid CLI zh-CN fallback');
+
+            // Valid live HMIContext overrides CLI fallback immediately
+            hu.feed('de.bmw.infotainment.hmi.hmicontext.HMIContext', 'currentDisplayLanguage', 'ENGLISCH__US');
+            await wait(60);
+            assert.strictEqual(textWrites.SET_ALERTSENABLED, 'Enable smart alerts', 'Live HMIContext ENGLISCH__US must override CLI zh_CN');
+            assert(cellWrites['DIAG_LANG:0'] && cellWrites['DIAG_LANG:0'].Text2ndRow.indexOf('(HMIContext)') >= 0,
+                'DIAG_LANG must switch source to HMIContext once live signal arrives');
+        } finally {
+            try { await hu.stop(); } catch (e) { /* ignore */ }
+            process.argv = prevArgv;
+            if (prevIpc === undefined) delete process.env.CLUSTER_INFO_DIR; else process.env.CLUSTER_INFO_DIR = prevIpc;
+            if (prevSock === undefined) delete process.env.CLUSTER_METRICS_SOCKET; else process.env.CLUSTER_METRICS_SOCKET = prevSock;
+            if (prevBench === undefined) delete process.env.CLUSTER_METRICS_BENCH; else process.env.CLUSTER_METRICS_BENCH = prevBench;
+            try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (e) { /* ignore */ }
+        }
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {

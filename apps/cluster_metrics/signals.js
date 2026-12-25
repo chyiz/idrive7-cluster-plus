@@ -27,7 +27,7 @@ const { decodeCarUnits, resolveUnits } = require('./units');
 const { NavTracker } = require('./nav_tracker');
 const { MediaTracker } = require('./media_tracker');
 const { HudAlertTracker, decodeCallState } = require('./hud_alert_tracker');
-const { parseHmiLanguage } = require('./i18n');
+const { parseHmiLanguage, parseCliLanguage } = require('./i18n');
 const { resolveDisplayModes } = require('./lib/modes');
 
 const IPC_STALE_MS = 3000;
@@ -2685,11 +2685,17 @@ class SignalHub {
             maxLogBytes: this.opts.maxAlertLogBytes,
             disableFileLog: this.opts.disableFileLog,
         });
-        this.live = { tpms: {}, brakeRestVal: null, rawBraking: null, displayLanguage: null };
+        const cliLang = this.opts.cliLanguage !== undefined
+            ? (function (raw) {
+                const p = parseHmiLanguage(raw);
+                return (p && p.valid) ? Object.assign({ source: 'CLI' }, p) : null;
+            })(this.opts.cliLanguage)
+            : parseCliLanguage(this.opts.argv);
+        this.live = { tpms: {}, brakeRestVal: null, rawBraking: null, displayLanguage: cliLang || null };
         this._bdsGbxFirst = null;
         this._bdsGbxMoved = false;
         this._egsFails = 0;
-        this._langBySource = { hmicontext: null, hmicontext2: null };
+        this._langBySource = { hmicontext: null, hmicontext2: null, cli: cliLang || null };
         this.onLanguageChange = typeof this.opts.onLanguageChange === 'function' ? this.opts.onLanguageChange : null;
         this.onSleepStateChange = typeof this.opts.onSleepStateChange === 'function' ? this.opts.onSleepStateChange : null;
         this.onCallStateChange = typeof this.opts.onCallStateChange === 'function' ? this.opts.onCallStateChange : null;
@@ -5180,9 +5186,12 @@ class SignalHub {
         this._langBySource[slot] = Object.assign({ source: sourceName }, parsed);
         const primary = this._langBySource.hmicontext;
         const secondary = this._langBySource.hmicontext2;
+        const cli = this._langBySource.cli;
         const chosen = (primary && primary.valid)
             ? primary
-            : ((secondary && secondary.valid) ? secondary : (primary || secondary));
+            : ((secondary && secondary.valid)
+                ? secondary
+                : ((cli && cli.valid) ? cli : (primary || secondary || cli)));
         const prev = this.live.displayLanguage;
         const prevSig = prev ? [prev.enumName, prev.locale, prev.appLang, prev.source].join('|') : '';
         const nextSig = chosen ? [chosen.enumName, chosen.locale, chosen.appLang, chosen.source].join('|') : '';

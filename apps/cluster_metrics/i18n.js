@@ -212,6 +212,25 @@ function parseHmiLanguage(rawVal) {
     };
 }
 
+function parseCliLanguage(argv) {
+    const list = Array.isArray(argv)
+        ? argv
+        : (typeof process !== 'undefined' && Array.isArray(process.argv) ? process.argv : []);
+    let raw = '';
+    for (let i = 0; i < list.length; i++) {
+        const arg = String(list[i] || '');
+        if (arg === '--currentLanguage' && i + 1 < list.length) {
+            raw = String(list[i + 1] || '').trim();
+        } else if (arg.indexOf('--currentLanguage=') === 0) {
+            raw = arg.slice('--currentLanguage='.length).trim();
+        }
+    }
+    if (!raw) return null;
+    const parsed = parseHmiLanguage(raw);
+    if (!parsed || !parsed.valid) return null;
+    return Object.assign({ source: 'CLI' }, parsed);
+}
+
 function normalizeActiveLang(val) {
     if (!val) return 'en';
     const s = String(val).toLowerCase().replace(/_/g, '-').trim();
@@ -309,6 +328,7 @@ module.exports = {
     HMI_LANGUAGE_META,
     loadLocaleCatalog,
     parseHmiLanguage,
+    parseCliLanguage,
     normalizeActiveLang,
     normalizeLanguageSetting,
     resolveLanguage,
