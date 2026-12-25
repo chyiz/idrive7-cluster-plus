@@ -2008,7 +2008,9 @@ class CidUi {
         this._drawIcon(c, 'system', sx + 48, botY + Math.round(botH / 2), [255, 255, 255, 195]);
         c.textClipped(trRhmi(lang, 'Units, Language & Vehicle'), sx + 88, botY + 76, 32, '#ffffff', botW - 140, { font: 'label' });
         const langDisplay = this._settingOptionLabel('language', s.language || 'auto', lang);
-        const unitDisplay = units.system === 'metric' ? tr(lang, 'cid.unit.metric', 'Metric') : units.system.toUpperCase();
+        const unitDisplay = units.system === 'auto'
+            ? trRhmi(lang, 'Auto')
+            : (units.system === 'metric' ? tr(lang, 'cid.unit.metric', 'Metric') : units.system.toUpperCase());
         const sysSummary = unitDisplay + ' · ' + langDisplay + ' · ' +
             this._vehicleDisplayLabel(model, s, lang);
         c.textClipped(sysSummary, sx + 88, botY + 124, 26, COL.textMute, botW - 140, { font: 'label' });
@@ -2078,7 +2080,11 @@ class CidUi {
                 id: 'system',
                 icon: 'system',
                 label: trRhmi(lang, 'Units & System'),
-                sub: ((model && model.units && model.units.system) || 'auto').toUpperCase(),
+                sub: ((model && model.units && model.units.system) || 'auto') === 'auto'
+                    ? trRhmi(lang, 'Auto')
+                    : (((model && model.units && model.units.system) || 'auto') === 'metric'
+                        ? tr(lang, 'cid.unit.metric', 'Metric')
+                        : ((model && model.units && model.units.system) || 'auto').toUpperCase()),
             },
             {
                 id: 'diag',

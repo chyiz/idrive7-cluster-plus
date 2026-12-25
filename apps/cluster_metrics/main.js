@@ -970,12 +970,25 @@ mgu.run({
                     }
                     if (needButtons) {
                         const btnKeys = Object.keys(STATIC_BUTTON_EN_LABELS);
+                        const patched = Boolean(bundlePatched || !langChanged);
+                        const useStaticSid = Boolean(ui._hmiText && typeof ui._hmiText.set === 'function' && typeof ui._try === 'function');
                         for (let i = 0; i < btnKeys.length; i++) {
                             const bk = btnKeys[i];
                             if (bk === 'BTN_READ_NOW' && readingUdsNow) continue;
                             if (bk === 'BTN_PROBE_BRAKE' && lastProbeActive) continue;
-                            if (ui.comp(bk)) {
-                                try { ui.text(bk, trRhmi(targetLang, STATIC_BUTTON_EN_LABELS[bk])); } catch (e) { /* ignore */ }
+                            const comp = ui.comp(bk);
+                            if (comp) {
+                                const txt = trRhmi(targetLang, STATIC_BUTTON_EN_LABELS[bk]);
+                                try {
+                                    if (useStaticSid) {
+                                        ui._try('text ' + bk, ui._hmiText.set(comp, bk, 0, 'Text', txt, {
+                                            reuseStaticSid: true,
+                                            bundlePatched: patched,
+                                        }));
+                                    } else {
+                                        ui.text(bk, txt);
+                                    }
+                                } catch (e) { /* ignore */ }
                             }
                         }
                     }
@@ -1485,8 +1498,12 @@ mgu.run({
                 : (model.profile.vehicleType === 'ice'
                     ? tr(lang, 'cid.veh.ice', 'Gas / Diesel')
                     : tr(lang, 'cid.veh.phev', 'Plug-in Hybrid'));
-            const sysLine = tr(lang, 'ui.main.units', 'Units: {0}', units.system.toUpperCase()) +
-                '  |  ' + lang.toUpperCase() +
+            const unitDisp = units.system === 'auto'
+                ? trRhmi(lang, 'Auto')
+                : (units.system === 'metric' ? tr(lang, 'cid.unit.metric', 'Metric') : units.system.toUpperCase());
+            const langDisp = tr(lang, 'langName.' + lang, lang.toUpperCase());
+            const sysLine = tr(lang, 'ui.main.units', 'Units: {0}', unitDisp) +
+                '  |  ' + langDisp +
                 '  |  ' + vehLabel;
             setTwoRow('TAB_SYSTEM', trRhmi(lang, 'Units, Language & Vehicle'), sysLine);
 
@@ -2108,7 +2125,7 @@ mgu.run({
                 try { ctx.refreshSettings({ force: true }); } catch (e) { /* ignore */ }
             }
             if (cidUi) cidUi.onSettingsChanged();
-            try { syncUiLanguage(computeModel(Date.now()), true); } catch (e) { /* ignore */ }
+            try { applyRhmiLanguage(activeLang(computeModel(Date.now())), true); } catch (e) { /* ignore */ }
         };
 
         runtime.onUiTick = (model, now, forceUi) => {

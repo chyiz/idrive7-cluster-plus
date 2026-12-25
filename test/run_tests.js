@@ -12960,6 +12960,79 @@ function inBox(x, y, box) {
         ov.close();
     });
 
+    await test('RHMI zh-CN reuses static StringIds for buttons/headers (zero Unicode slot exhaustion across all screens) and localizes TAB_SYSTEM', async () => {
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-zh-slots-'));
+        const dataDir = path.join(tmpDir, 'data');
+        fs.mkdirSync(dataDir);
+        const builtRoot = path.join(ROOT, 'dist', 'cluster_metrics');
+        Object.keys(require.cache).forEach((k) => {
+            if (k.indexOf(builtRoot) === 0) delete require.cache[k];
+        });
+
+        const prevIpc = process.env.CLUSTER_INFO_DIR;
+        const prevSock = process.env.CLUSTER_METRICS_SOCKET;
+        const prevBench = process.env.CLUSTER_METRICS_BENCH;
+        process.env.CLUSTER_INFO_DIR = path.join(tmpDir, 'no-ipc');
+        process.env.CLUSTER_METRICS_SOCKET = path.join(tmpDir, 'unused.sock');
+        process.env.CLUSTER_METRICS_BENCH = '1';
+        const wait = (ms) => new Promise((res) => setTimeout(res, ms));
+        const warns = [];
+        const hu = headUnit(builtRoot, {
+            live: true, dataDir, sets: { demo: 'phev', language: 'zh-CN' },
+            log: { info: () => {}, warn: (m) => warns.push(String(m)), error: (m) => warns.push('ERR:' + String(m)), debug: () => {} },
+        });
+        const { HmiText } = require(path.join(builtRoot, 'source', 'javascript', 'kit', 'hmi_text'));
+        const ht = new HmiText();
+        hu.ui._hmiText = ht;
+        hu.ui._try = (what, p) => Promise.resolve(p).catch((e) => warns.push(what + ': ' + e.message));
+        const origText = hu.ui.text;
+        const origCells = hu.ui.cells;
+        const origSlider = hu.ui.slider;
+        const cellWrites = {};
+        hu.ui.text = (n, txt, row, cell) => {
+            const c = hu.ui.comp(n);
+            if (c) ht.set(c, n, row || 0, cell || 'Text', txt).catch((e) => warns.push('text ' + n + ': ' + e.message));
+            return origText(n, txt, row, cell);
+        };
+        hu.ui.cells = (n, row, obj) => {
+            cellWrites[n + ':' + row] = Object.assign({}, obj);
+            const c = hu.ui.comp(n);
+            if (c) {
+                Object.keys(obj).forEach((k) => {
+                    ht.set(c, n, row, k, obj[k]).catch((e) => warns.push('cell ' + n + '.' + k + ': ' + e.message));
+                });
+            }
+            return origCells(n, row, obj);
+        };
+        hu.ui.slider = (n, step, desc) => {
+            const c = hu.ui.comp(n);
+            if (c && desc != null) ht.set(c, n, 0, 'TextDescription', desc).catch((e) => warns.push('slider ' + n + ': ' + e.message));
+            return origSlider(n, step, desc);
+        };
+
+        try {
+            hu.start();
+            await wait(140);
+            const screens = ['MAIN', 'CLUSTER', 'WIDGET_ORDER', 'BACKDROP_CAL', 'HUD', 'ALERTS', 'ALERT_PREVIEWS', 'SYSTEM', 'CREDITS', 'DIAG'];
+            for (let i = 0; i < screens.length; i++) {
+                await hu.ui.open(screens[i]);
+                await wait(60);
+            }
+            const exhausted = warns.filter((w) => w.indexOf('exhausted') >= 0);
+            assert.strictEqual(exhausted.length, 0, 'Opening all RHMI screens in zh-CN must never exhaust dynamic Unicode slots: ' + exhausted.join('; '));
+            assert(ht.slots.size < ht.maxSlots - 20, 'Expected >=20 free Unicode slots after visiting all screens, used ' + ht.slots.size + '/' + ht.maxSlots);
+            assert(cellWrites['TAB_SYSTEM:0'] && cellWrites['TAB_SYSTEM:0'].Text2ndRow.indexOf('简体中文') >= 0
+                && cellWrites['TAB_SYSTEM:0'].Text2ndRow.indexOf('自动') >= 0,
+                'TAB_SYSTEM must localize unit system & language name in zh-CN, got: ' + JSON.stringify(cellWrites['TAB_SYSTEM:0']));
+        } finally {
+            try { await hu.stop(); } catch (e) { /* ignore */ }
+            if (prevIpc === undefined) delete process.env.CLUSTER_INFO_DIR; else process.env.CLUSTER_INFO_DIR = prevIpc;
+            if (prevSock === undefined) delete process.env.CLUSTER_METRICS_SOCKET; else process.env.CLUSTER_METRICS_SOCKET = prevSock;
+            if (prevBench === undefined) delete process.env.CLUSTER_METRICS_BENCH; else process.env.CLUSTER_METRICS_BENCH = prevBench;
+            try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (e) { /* ignore */ }
+        }
+    });
+
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {
