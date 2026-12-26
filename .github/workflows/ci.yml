@@ -61,6 +61,8 @@ jobs:
           cargo build --release --locked
 
       - name: Build OAP package, run thin-app + E2E tests, and verify Node 8.16.2 (ES2017) gate
+        env:
+          REQUIRE_DAEMON_E2E: "1"
         run: |
           npm run build
           CLUSTER_PLUSD_BIN="$PWD/daemon/target/release/cluster-plusd" npm test

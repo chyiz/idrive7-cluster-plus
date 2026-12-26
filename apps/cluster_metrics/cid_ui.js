@@ -1548,23 +1548,27 @@ class CidUi {
         if (selected) c.circle(cx, cy, 6.5, accent.hex);
     }
 
-    _drawSectionHeader(c, x, y, w, title, rightLabel, rightAction, clip) {
+    _drawSectionHeader(c, x, y, w, title, rightLabel, rightAction, clip, opts) {
+        const compact = Boolean(opts && opts.compact);
+        const textY = y + (compact ? 26 : 29);
+        const ruleY = y + (compact ? 39 : 44);
+        const stepH = compact ? 42 : 48;
         let rw = 0;
         let tw = 0;
         if (rightLabel && rightAction) {
             tw = c.textWidth(rightLabel, 22, { font: 'label' });
             rw = Math.min(410, Math.ceil(tw) + 22);
         }
-        c.textClipped(String(title || '').toUpperCase(), x, y + 29, 22, COL.textMute, rw ? (w - rw - 16) : w, { font: 'bold' });
+        c.textClipped(String(title || '').toUpperCase(), x, textY, 22, COL.textMute, rw ? (w - rw - 16) : w, { font: 'bold' });
         if (rightLabel && rightAction) {
             const rx = x + w - rw;
-            c.textClipped(rightLabel, x + w, y + 29, 22, [255, 255, 255, 195], rw, { font: 'label', align: 'right' });
+            c.textClipped(rightLabel, x + w, textY, 22, [255, 255, 255, 195], rw, { font: 'label', align: 'right' });
             const uw = Math.min(rw - 12, tw);
-            c.fillRect(x + w - uw, y + 35, uw, 1, [255, 255, 255, 110]);
-            this._addHit(rx, y + 2, rw, 40, rightAction, { clip });
+            c.fillRect(x + w - uw, textY + 6, uw, 1, [255, 255, 255, 110]);
+            this._addHit(rx, y + 2, rw, stepH - 6, rightAction, { clip });
         }
-        c.fillRect(x, y + 44, w, 1, COL.hairlineStrong);
-        return y + 48;
+        c.fillRect(x, ruleY, w, 1, COL.hairlineStrong);
+        return y + stepH;
     }
 
     _drawSegmentBar(c, x, y, w, h, curVal, opts, onPick, accent, clip) {
@@ -1632,11 +1636,12 @@ class CidUi {
         return y + rowH;
     }
 
-    _drawPickerRow(c, x, y, w, label, valText, onOpen, clip) {
-        const rowH = 88;
+    _drawPickerRow(c, x, y, w, label, valText, onOpen, clip, opts) {
+        const compact = Boolean(opts && opts.compact);
+        const rowH = compact ? 74 : 88;
         const textMax = w - 56;
-        c.textClipped(label, x + 14, y + 37, 27, COL.textPri, textMax, { font: 'label' });
-        c.textClipped(valText, x + 14, y + 69, 23, COL.textSec, textMax, { font: 'label' });
+        c.textClipped(label, x + 14, y + (compact ? 31 : 37), compact ? 25 : 27, COL.textPri, textMax, { font: 'label' });
+        c.textClipped(valText, x + 14, y + (compact ? 59 : 69), compact ? 21 : 23, COL.textSec, textMax, { font: 'label' });
         this._drawChevronRight(c, x + w - 22, y + Math.round(rowH / 2), COL.textMute);
         c.fillRect(x, y + rowH - 1, w, 1, COL.hairline);
         this._addHit(x, y, w, rowH, onOpen, { clip });
@@ -1658,8 +1663,9 @@ class CidUi {
         return y + rowH;
     }
 
-    _drawSliderRow(c, x, y, w, label, key, min, max, step, valText, accent, clip) {
-        const rowH = 106;
+    _drawSliderRow(c, x, y, w, label, key, min, max, step, valText, accent, clip, opts) {
+        const compact = Boolean(opts && opts.compact);
+        const rowH = compact ? 92 : 106;
         const raw = this.settings ? Number(this._getSetting(key)) : min;
         const val = isFinite(raw) ? clamp(raw, min, max) : min;
         const frac = (val - min) / Math.max(1, max - min);
@@ -1673,12 +1679,14 @@ class CidUi {
         }
 
         // Top row: label on left, live value (flanked by subtle rotary chevrons while editing) on right
-        c.textClipped(label, x + 14, y + 36, 26, isEditing ? '#ffffff' : COL.textPri, w - 210, { font: isEditing ? 'bold' : 'label' });
+        const lblSize = compact ? 25 : 26;
+        const lblY = y + (compact ? 31 : 36);
+        c.textClipped(label, x + 14, lblY, lblSize, isEditing ? '#ffffff' : COL.textPri, w - 210, { font: isEditing ? 'bold' : 'label' });
         const valRightX = isEditing ? (x + w - 28) : (x + w - 14);
-        c.textClipped(valText, valRightX, y + 36, 26, isEditing ? '#ffffff' : COL.textPri, 166, { font: 'bold', align: 'right' });
+        c.textClipped(valText, valRightX, lblY, lblSize, isEditing ? '#ffffff' : COL.textPri, 166, { font: 'bold', align: 'right' });
         if (isEditing) {
-            const vw = Math.min(166, Math.ceil(c.textWidth(valText, 26, { font: 'bold' })));
-            const ay = y + 27;
+            const vw = Math.min(166, Math.ceil(c.textWidth(valText, lblSize, { font: 'bold' })));
+            const ay = lblY - 9;
             // Mini left/right arrows signaling knob rotation adjusts value
             const lx = valRightX - vw - 12;
             c.line(lx + 4, ay - 6, lx - 3, ay, 2.2, accent.hex);
@@ -1689,9 +1697,9 @@ class CidUi {
         }
 
         // Stock BMW OS7 recessed horizontal bar slider with subtle - / + end symbols
-        const barHitY = y + 50;
-        const barHitH = 48;
-        const cy = y + 74;
+        const barHitY = y + (compact ? 42 : 50);
+        const barHitH = compact ? 44 : 48;
+        const cy = y + (compact ? 64 : 74);
         const symCol = isEditing ? [255, 255, 255, 215] : [255, 255, 255, 138];
 
         // Subtle minus symbol (touchable 1-step down; never focused individually by CCU!)
@@ -2765,35 +2773,36 @@ class CidUi {
                 trRhmi(lang, 'Road & hazard alerts'),
                 tr(lang, 'cid.desc.hudNavAlerts', 'Collision warnings, takeover requests, and calls always use BMW HUD. Immediate alerts also include urgent BMW warnings; road hazards stay on Cluster+ HUD.')
             ), clip);
-        y1 = this._drawPickerRow(c, x, y1, colW, trRhmi(lang, 'Left-side layout'),
-            this._settingOptionLabel('hudLeftYield', s.hudLeftYield || 'auto', lang, vt),
-            () => this.openPicker(
-                'hudLeftYield',
-                trRhmi(lang, 'Left-side layout'),
-                tr(lang, 'cid.desc.hudLeftYield', 'Automatically leaves space on the left side of the HUD when BMW Assisted Driving or M View is active.')
-            ), clip);
         y1 = this._drawSectionHeader(c, x, y1 + 10, colW, trRhmi(lang, 'Lead-car headway'), null, null, clip);
         y1 = this._drawHeadwayPreviewCards(c, x, y1 + 10, colW, s.hudHeadway || 'full', units, lang, accent, clip);
 
         let y2 = bodyY - this.detailScroll;
-        y2 = this._drawSectionHeader(c, col2X, y2, colW, tr(lang, 'cid.hdr.hudDisplay', 'Display & Theme'), null, null, clip);
+        const compactOpts = { compact: true };
+        y2 = this._drawSectionHeader(c, col2X, y2, colW, tr(lang, 'cid.hdr.hudDisplay', 'Display & Theme'), null, null, clip, compactOpts);
         y2 = this._drawPickerRow(c, col2X, y2, colW, trRhmi(lang, 'Right telemetry slot'),
             this._settingOptionLabel('hudRightSlot', s.hudRightSlot || 'auto', lang, vt),
             () => this.openPicker(
                 'hudRightSlot',
                 trRhmi(lang, 'Right telemetry slot'),
                 tr(lang, 'cid.desc.hudRightSlot', 'Choose the live readout shown on the right side of the lower HUD bar.')
-            ), clip);
+            ), clip, compactOpts);
         y2 = this._drawPickerRow(c, col2X, y2, colW, trRhmi(lang, 'HUD accent color'),
             this._settingOptionLabel('hudColorTheme', s.hudColorTheme || 'auto', lang, vt),
             () => this.openPicker(
                 'hudColorTheme',
                 trRhmi(lang, 'HUD accent color'),
                 tr(lang, 'cid.desc.hudColorTheme', 'Sets the accent tint for the HUD horizon bar, turn countdown, and power gauge while keeping warnings and safety indicators unchanged.')
-            ), clip);
-        y2 = this._drawSectionHeader(c, col2X, y2 + 8, colW, trRhmi(lang, 'Position'), null, null, clip);
-        y2 = this._drawSliderRow(c, col2X, y2, colW, tr(lang, 'cid.hud.offsetX', 'Horizontal offset'), 'hudNudgeX', -40, 40, 10, fmtSignedPx(s.hudNudgeX), accent, clip);
-        y2 = this._drawSliderRow(c, col2X, y2, colW, tr(lang, 'cid.hud.offsetY', 'Vertical offset'), 'hudNudgeY', -40, 40, 10, fmtSignedPx(s.hudNudgeY), accent, clip);
+            ), clip, compactOpts);
+        y2 = this._drawPickerRow(c, col2X, y2, colW, trRhmi(lang, 'Left-side layout'),
+            this._settingOptionLabel('hudLeftYield', s.hudLeftYield || 'auto', lang, vt),
+            () => this.openPicker(
+                'hudLeftYield',
+                trRhmi(lang, 'Left-side layout'),
+                tr(lang, 'cid.desc.hudLeftYield', 'Automatically leaves space on the left side of the HUD when BMW Assisted Driving or M View is active.')
+            ), clip, compactOpts);
+        y2 = this._drawSectionHeader(c, col2X, y2 + 4, colW, trRhmi(lang, 'Position'), null, null, clip, compactOpts);
+        y2 = this._drawSliderRow(c, col2X, y2, colW, tr(lang, 'cid.hud.offsetX', 'Horizontal offset'), 'hudNudgeX', -40, 40, 10, fmtSignedPx(s.hudNudgeX), accent, clip, compactOpts);
+        y2 = this._drawSliderRow(c, col2X, y2, colW, tr(lang, 'cid.hud.offsetY', 'Vertical offset'), 'hudNudgeY', -40, 40, 10, fmtSignedPx(s.hudNudgeY), accent, clip, compactOpts);
 
         this._endDetailScroll(c, clip, Math.max(y1, y2) + this.detailScroll - bodyY + 12);
     }
