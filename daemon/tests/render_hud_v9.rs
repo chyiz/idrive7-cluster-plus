@@ -3,19 +3,23 @@
 //! and `design/hud_blueprint_modes.png`).
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use cluster_plusd::config::Settings;
+use cluster_plusd::logger::DaemonLogger;
 use cluster_plusd::render::canvas::{Canvas, Rgba, TextAlign};
+use cluster_plusd::render::cluster::{build_hero_bundle, cluster_theme_palette, paint_below_speed};
 use cluster_plusd::render::font::{FontEngine, FontStyle};
 use cluster_plusd::render::hud::{
     paint_v9_hud, render_v9_hud_800x480, scale_hud_canvas, HudAccentTheme, HudLayoutState,
     HudRenderInput, HUD_LEFT_YIELD_WORLD, HUD_SAFE_H, HUD_SAFE_W, HUD_SAFE_X, HUD_SAFE_Y,
     HUD_STOCK_SPEED_WORLD,
 };
+use cluster_plusd::render::NativeRenderer;
 use cluster_plusd::types::{
-    HeadwaySnapshot, HudHazardAlert, NavEta, NavLaneItem, NavLanes, NavManeuver, NavSnapshot,
-    NavThenManeuver, ResolvedUnits, TelemetrySnapshot, TrafficRibbon, TrafficSegment,
-    VehicleProfileSnapshot,
+    EfficiencySnapshot, HeadwaySnapshot, HudHazardAlert, NavEta, NavLaneItem, NavLanes,
+    NavManeuver, NavSnapshot, NavThenManeuver, RenderSnapshot, ResolvedUnits, TelemetrySnapshot,
+    TrafficRibbon, TrafficSegment, VehicleProfileSnapshot, WarmupCooldownSnapshot,
 };
 
 fn count_opaque_in_world_box(cv800: &Canvas, box_xy: [i32; 4]) -> usize {
@@ -974,4 +978,532 @@ fn dump_hud_v9_visual_verification_boards_if_requested() {
     board_modes
         .save_png(&dir.join("hud_v9_modes_render.png"))
         .expect("save hud_v9_modes_render.png");
+}
+
+#[test]
+fn hud_v9_warmup_and_cooldown_badges_all_states_keepouts_and_f_series() {
+    let mut fonts = FontEngine::new(None, None);
+    let units = ResolvedUnits::default();
+    let settings = Settings::default();
+    let traffic = make_traffic_alert();
+
+    let mut t = TelemetrySnapshot {
+        speed_kmh: Some(92.0),
+        rpm: Some(2150.0),
+        boost_bar: Some(0.42),
+        oil_temp_c: Some(49.0),
+        stage: Some("D".to_string()),
+        program: Some("D".to_string()),
+        gear: Some(5),
+        drive_mode: "comfort".to_string(),
+        headway: HeadwaySnapshot {
+            active: true,
+            gap_m: Some(36.0),
+            headway_sec: Some(1.3),
+            ..Default::default()
+        },
+        nav: make_keep_right_nav(),
+        ..Default::default()
+    };
+    let p_cold = VehicleProfileSnapshot {
+        vehicle_type: "ice".to_string(),
+        is_ev: false,
+        engine_on: true,
+        is_cold: true,
+        cold_ceiling_rpm: Some(3500),
+        has_hud: true,
+        ..Default::default()
+    };
+
+    // 1. phase == "off" -> warmup_badge_drawn == false & zero extra pixels
+    let (cv_off, out_off) = render_v9_hud_800x480(
+        &mut fonts,
+        &HudRenderInput {
+            telemetry: &t,
+            profile: &p_cold,
+            eff_ev_km_per_kwh: None,
+            eff_fuel_l_per_100km: Some(9.8),
+            is_dfco: false,
+            is_ev_regen: false,
+            units: &units,
+            settings: &settings,
+            lang: "en",
+            hud_left_occupied: false,
+            show_nav: true,
+            active_alert: Some(&traffic),
+            ice_charge_kw: 0.0,
+        },
+    );
+    assert!(!out_off.warmup_badge_drawn);
+    assert_hud_safe_window_invariants("Warmup OFF Nav", &cv_off, false);
+
+    // 2. Active WARM ~4m across ALL 4 HUD states (Cruising, Cruising Yielded, Full-Width Nav, ADAS/M-Sport Yielded)
+    let warm_snap = WarmupCooldownSnapshot {
+        phase: "warming".to_string(),
+        eta_sec: Some(240),
+        label: "WARM ~4m".to_string(),
+        oil_slope_c_per_min: Some(4.2),
+        target_oil_c: 75.0,
+        turbo_heat_pct: 6.0,
+    };
+    let cool_snap = WarmupCooldownSnapshot {
+        phase: "cooldown".to_string(),
+        eta_sec: Some(45),
+        label: "COOL 45s".to_string(),
+        oil_slope_c_per_min: None,
+        target_oil_c: 75.0,
+        turbo_heat_pct: 72.0,
+    };
+
+    for (phase_name, wsnap) in [("WARM", &warm_snap), ("COOL", &cool_snap)] {
+        t.warmup = (*wsnap).clone();
+        for (state_name, show_nav, left_occ, drive_mode) in [
+            ("Cruising", false, false, "comfort"),
+            ("CruisingYield", false, true, "comfort"),
+            ("FullWidthNav", true, false, "comfort"),
+            ("ADASYieldNav", true, true, "comfort"),
+            ("MSportYieldNav", true, true, "sport"),
+        ] {
+            t.drive_mode = drive_mode.to_string();
+            let (cv, out) = render_v9_hud_800x480(
+                &mut fonts,
+                &HudRenderInput {
+                    telemetry: &t,
+                    profile: &p_cold,
+                    eff_ev_km_per_kwh: None,
+                    eff_fuel_l_per_100km: Some(9.8),
+                    is_dfco: false,
+                    is_ev_regen: false,
+                    units: &units,
+                    settings: &settings,
+                    lang: "en",
+                    hud_left_occupied: left_occ,
+                    show_nav,
+                    active_alert: Some(&traffic),
+                    ice_charge_kw: 0.0,
+                },
+            );
+            let tag = format!("{phase_name}:{state_name}");
+            assert!(out.warmup_badge_drawn, "{tag}: badge must be drawn");
+            assert_hud_safe_window_invariants(&tag, &cv, left_occ);
+            // Zero captions below Row 2 slanted bar (`y=367..380`, `x=406..676`)
+            assert_eq!(
+                count_opaque_in_world_box(&cv, [406, 367, 676, 380]),
+                0,
+                "{tag}: zero pixels allowed under Row 2 slanted bar"
+            );
+            // Verify pill region actually painted pixels
+            let pill_box = if show_nav {
+                [128, 107, 240, 129]
+            } else {
+                [546, 262, 675, 284]
+            };
+            assert!(
+                count_opaque_in_world_box(&cv, pill_box) > 300,
+                "{tag}: expected rendered warmup/cooldown pill pixels in {pill_box:?}"
+            );
+            // Telemetry priority preserved: RPM / MAX / boost still present in right slot
+            assert!(
+                !out.right_slot_lines.is_empty(),
+                "{tag}: right-slot telemetry must never be displaced"
+            );
+        }
+    }
+
+    // 3. F-Series 480x240 downscale preserves badge + telemetry cleanly
+    let mut hi = Canvas::new(HUD_SAFE_W, HUD_SAFE_H);
+    t.warmup = warm_snap.clone();
+    t.drive_mode = "comfort".to_string();
+    let _ = paint_v9_hud(
+        &mut hi,
+        &mut fonts,
+        &HudRenderInput {
+            telemetry: &t,
+            profile: &p_cold,
+            eff_ev_km_per_kwh: None,
+            eff_fuel_l_per_100km: Some(9.8),
+            is_dfco: false,
+            is_ev_regen: false,
+            units: &units,
+            settings: &settings,
+            lang: "en",
+            hud_left_occupied: true,
+            show_nav: true,
+            active_alert: Some(&traffic),
+            ice_charge_kw: 0.0,
+        },
+    );
+    let f_scaled = scale_hud_canvas(&hi, 420, 210);
+    let mut pill_scaled_px = 0usize;
+    for y in 4..26 {
+        for x in 4..96 {
+            if f_scaled.pixel(x, y)[3] > 0 {
+                pill_scaled_px += 1;
+            }
+        }
+    }
+    assert!(
+        pill_scaled_px > 120,
+        "F-Series 420x210 scaled HUD must preserve crisp warmup pill ({pill_scaled_px} px)"
+    );
+
+    // 4. NativeRenderer dirty-key propagation on hud_v9 when warmup label ticks
+    let logger = Arc::new(DaemonLogger::new(None, false));
+    let tmp = std::env::temp_dir();
+    let mut renderer = NativeRenderer::new_headless(&tmp, logger);
+    let mut rsnap = RenderSnapshot {
+        telemetry: t.clone(),
+        profile: p_cold,
+        efficiency: EfficiencySnapshot {
+            fuel_l_per_100km: Some(9.8),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    renderer.render(&rsnap, &settings, 1000);
+    let d1 = renderer.layer_snapshot("hud_v9").unwrap().1.data.clone();
+    rsnap.telemetry.warmup.label = "WARM ~3m".to_string();
+    renderer.render(&rsnap, &settings, 1200);
+    let d2 = renderer.layer_snapshot("hud_v9").unwrap().1.data.clone();
+    assert_ne!(d1, d2, "hud_v9 dirty key must repaint when warmup label updates");
+    rsnap.telemetry.warmup = WarmupCooldownSnapshot::default();
+    renderer.render(&rsnap, &settings, 1400);
+    let d3 = renderer.layer_snapshot("hud_v9").unwrap().1.data.clone();
+    assert_ne!(d2, d3, "hud_v9 dirty key must repaint when warmup clears to off");
+    assert!(!renderer.last_hud_outcome().unwrap().warmup_badge_drawn);
+}
+
+#[test]
+fn dump_warmup_cooldown_visual_board_if_requested() {
+    let Ok(out_dir) = std::env::var("CLUSTER_RENDER_DUMP_DIR") else {
+        return;
+    };
+    let dir = PathBuf::from(out_dir);
+    let mut fonts = FontEngine::new(None, None);
+    let units = ResolvedUnits::default();
+    let settings = Settings::default();
+    let traffic = make_traffic_alert();
+
+    let p_cold = VehicleProfileSnapshot {
+        vehicle_type: "ice".to_string(),
+        is_ev: false,
+        engine_on: true,
+        is_cold: true,
+        cold_ceiling_rpm: Some(3500),
+        has_hud: true,
+        ..Default::default()
+    };
+    let p_warm = VehicleProfileSnapshot {
+        vehicle_type: "ice".to_string(),
+        is_ev: false,
+        engine_on: true,
+        is_cold: false,
+        cold_ceiling_rpm: None,
+        has_hud: true,
+        ..Default::default()
+    };
+
+    // Top Strip: 4 Cluster 0x203 `below_speed` (214x84) cards magnified 1.5x (or 1:1 with clean framing)
+    let strip_h = 164u32;
+    let mut board = Canvas::new(800 * 2 + 24, strip_h + 480 * 2 + 32);
+    board.clear(Rgba::rgb(4, 7, 12));
+
+    board.text(
+        &mut fonts,
+        "CLUSTER 0x203 BELOW-SPEED — CONTEXTUAL WARM-UP & TURBO COOL-DOWN MICRO-BADGES (ZERO FOOTPRINT WHEN OFF)",
+        16.0,
+        28.0,
+        17.0,
+        Rgba::rgb(176, 210, 246),
+        FontStyle::Bold,
+        TextAlign::Left,
+    );
+
+    let cluster_cards: [(&str, TelemetrySnapshot, VehicleProfileSnapshot, EfficiencySnapshot); 4] = [
+        (
+            "WARMING (COLD CEILING)",
+            TelemetrySnapshot {
+                speed_kmh: Some(68.0),
+                rpm: Some(1850.0),
+                oil_temp_c: Some(48.0),
+                drive_mode: "comfort".to_string(),
+                warmup: WarmupCooldownSnapshot {
+                    phase: "warming".to_string(),
+                    eta_sec: Some(240),
+                    label: "WARM ~4m".to_string(),
+                    oil_slope_c_per_min: Some(4.2),
+                    target_oil_c: 75.0,
+                    turbo_heat_pct: 5.0,
+                },
+                ..Default::default()
+            },
+            p_cold.clone(),
+            EfficiencySnapshot {
+                fuel_l_per_100km: Some(9.6),
+                ..Default::default()
+            },
+        ),
+        (
+            "WARMING NEAR READY (<1m)",
+            TelemetrySnapshot {
+                speed_kmh: Some(88.0),
+                rpm: Some(3620.0),
+                oil_temp_c: Some(71.0),
+                drive_mode: "sport".to_string(),
+                warmup: WarmupCooldownSnapshot {
+                    phase: "warming".to_string(),
+                    eta_sec: Some(40),
+                    label: "WARM <1m".to_string(),
+                    oil_slope_c_per_min: Some(5.0),
+                    target_oil_c: 75.0,
+                    turbo_heat_pct: 14.0,
+                },
+                ..Default::default()
+            },
+            p_cold.clone(),
+            EfficiencySnapshot {
+                fuel_l_per_100km: Some(11.4),
+                ..Default::default()
+            },
+        ),
+        (
+            "TURBO COOL-DOWN (IDLE)",
+            TelemetrySnapshot {
+                speed_kmh: Some(0.0),
+                rpm: Some(750.0),
+                oil_temp_c: Some(104.0),
+                drive_mode: "comfort".to_string(),
+                warmup: WarmupCooldownSnapshot {
+                    phase: "cooldown".to_string(),
+                    eta_sec: Some(45),
+                    label: "COOL 45s".to_string(),
+                    oil_slope_c_per_min: None,
+                    target_oil_c: 75.0,
+                    turbo_heat_pct: 68.0,
+                },
+                ..Default::default()
+            },
+            p_warm.clone(),
+            EfficiencySnapshot {
+                fuel_l_per_100km: None,
+                ..Default::default()
+            },
+        ),
+        (
+            "OFF (WARM & COOLED — ZERO BADGE)",
+            TelemetrySnapshot {
+                speed_kmh: Some(96.0),
+                rpm: Some(2150.0),
+                boost_bar: Some(0.45),
+                oil_temp_c: Some(96.0),
+                drive_mode: "comfort".to_string(),
+                warmup: WarmupCooldownSnapshot::default(),
+                ..Default::default()
+            },
+            p_warm.clone(),
+            EfficiencySnapshot {
+                fuel_l_per_100km: Some(8.3),
+                ..Default::default()
+            },
+        ),
+    ];
+
+    for (i, (label, t_c, p_c, e_c)) in cluster_cards.iter().enumerate() {
+        let card_w = 384u32;
+        let card_x = 16 + (i as u32) * (card_w + 16);
+        let card_y = 40u32;
+        board.round_rect(
+            card_x as f32,
+            card_y as f32,
+            card_w as f32,
+            116.0,
+            8.0,
+            Rgba::rgb(13, 19, 30),
+        );
+        board.stroke_round_rect(
+            card_x as f32,
+            card_y as f32,
+            card_w as f32,
+            116.0,
+            8.0,
+            1.2,
+            Rgba::new(98, 126, 162, 125),
+        );
+        board.text(
+            &mut fonts,
+            label,
+            card_x as f32 + 12.0,
+            card_y as f32 + 20.0,
+            12.5,
+            Rgba::rgb(160, 186, 214),
+            FontStyle::Bold,
+            TextAlign::Left,
+        );
+        let theme = cluster_theme_palette(&t_c.drive_mode, &p_c.vehicle_type);
+        let hb = build_hero_bundle(t_c, e_c, p_c, &units, "en", theme);
+        let mut bs = Canvas::new(214, 84);
+        paint_below_speed(
+            &mut bs,
+            &mut fonts,
+            &hb,
+            "",
+            false,
+            196.0,
+            true,
+            true,
+            Some(&t_c.warmup),
+        );
+        let bx = card_x as i32 + ((card_w - 214) / 2) as i32;
+        let by = card_y as i32 + 26;
+        board.stroke_round_rect(
+            bx as f32 - 2.0,
+            by as f32 - 1.0,
+            218.0,
+            86.0,
+            5.0,
+            1.0,
+            Rgba::new(112, 136, 168, 60),
+        );
+        board.blit_rgba(bx, by, bs.w, bs.h, &bs.data);
+    }
+
+    // Bottom 2x2: v9 HUD tiles showing Warm-Up & Cool-Down across Cruising, Full-Width Nav, ADAS Yield, and Idle Cool-Down
+    let mut t_h1 = TelemetrySnapshot {
+        speed_kmh: Some(72.0),
+        rpm: Some(1850.0),
+        oil_temp_c: Some(48.0),
+        stage: Some("D".to_string()),
+        program: Some("D".to_string()),
+        gear: Some(5),
+        drive_mode: "comfort".to_string(),
+        headway: HeadwaySnapshot {
+            active: true,
+            gap_m: Some(38.0),
+            headway_sec: Some(1.4),
+            ..Default::default()
+        },
+        warmup: WarmupCooldownSnapshot {
+            phase: "warming".to_string(),
+            eta_sec: Some(240),
+            label: "WARM ~4m".to_string(),
+            oil_slope_c_per_min: Some(4.2),
+            target_oil_c: 75.0,
+            turbo_heat_pct: 5.0,
+        },
+        ..Default::default()
+    };
+    let (h1, _) = render_v9_hud_800x480(
+        &mut fonts,
+        &HudRenderInput {
+            telemetry: &t_h1,
+            profile: &p_cold,
+            eff_ev_km_per_kwh: None,
+            eff_fuel_l_per_100km: Some(9.6),
+            is_dfco: false,
+            is_ev_regen: false,
+            units: &units,
+            settings: &settings,
+            lang: "en",
+            hud_left_occupied: false,
+            show_nav: false,
+            active_alert: None,
+            ice_charge_kw: 0.0,
+        },
+    );
+
+    t_h1.nav = make_keep_right_nav();
+    let (h2, _) = render_v9_hud_800x480(
+        &mut fonts,
+        &HudRenderInput {
+            telemetry: &t_h1,
+            profile: &p_cold,
+            eff_ev_km_per_kwh: None,
+            eff_fuel_l_per_100km: Some(9.6),
+            is_dfco: false,
+            is_ev_regen: false,
+            units: &units,
+            settings: &settings,
+            lang: "en",
+            hud_left_occupied: false,
+            show_nav: true,
+            active_alert: Some(&traffic),
+            ice_charge_kw: 0.0,
+        },
+    );
+
+    let mut t_h3 = t_h1.clone();
+    t_h3.warmup.label = "WARM <1m".to_string();
+    t_h3.warmup.eta_sec = Some(40);
+    let (h3, _) = render_v9_hud_800x480(
+        &mut fonts,
+        &HudRenderInput {
+            telemetry: &t_h3,
+            profile: &p_cold,
+            eff_ev_km_per_kwh: None,
+            eff_fuel_l_per_100km: Some(9.2),
+            is_dfco: false,
+            is_ev_regen: false,
+            units: &units,
+            settings: &settings,
+            lang: "en",
+            hud_left_occupied: true,
+            show_nav: true,
+            active_alert: Some(&traffic),
+            ice_charge_kw: 0.0,
+        },
+    );
+
+    let t_h4 = TelemetrySnapshot {
+        speed_kmh: Some(0.0),
+        rpm: Some(750.0),
+        boost_bar: Some(0.0),
+        oil_temp_c: Some(104.0),
+        stage: Some("P".to_string()),
+        program: Some("P".to_string()),
+        gear: None,
+        drive_mode: "sport".to_string(),
+        warmup: WarmupCooldownSnapshot {
+            phase: "cooldown".to_string(),
+            eta_sec: Some(45),
+            label: "COOL 45s".to_string(),
+            oil_slope_c_per_min: None,
+            target_oil_c: 75.0,
+            turbo_heat_pct: 68.0,
+        },
+        ..Default::default()
+    };
+    let (h4, _) = render_v9_hud_800x480(
+        &mut fonts,
+        &HudRenderInput {
+            telemetry: &t_h4,
+            profile: &p_warm,
+            eff_ev_km_per_kwh: None,
+            eff_fuel_l_per_100km: None,
+            is_dfco: false,
+            is_ev_regen: false,
+            units: &units,
+            settings: &settings,
+            lang: "en",
+            hud_left_occupied: false,
+            show_nav: false,
+            active_alert: None,
+            ice_charge_kw: 0.0,
+        },
+    );
+
+    let hud_tiles = [
+        build_hud_preview_tile(&mut fonts, "HUD CRUISING — WARM ~4m ABOVE TELEMETRY BLADE", &h1, "45", None),
+        build_hud_preview_tile(&mut fonts, "HUD FULL-WIDTH NAV — WARM ~4m IN TOP-LEFT POCKET", &h2, "54", None),
+        build_hud_preview_tile(&mut fonts, "HUD ADAS YIELDED — WARM <1m (YIELD ZONE 100% CLEAR)", &h3, "60", Some("adas")),
+        build_hud_preview_tile(&mut fonts, "HUD IDLE AFTER BOOST — TURBO COOL 45s BADGE", &h4, "0", None),
+    ];
+    for (i, tile) in hud_tiles.iter().enumerate() {
+        let ox = (i % 2) as i32 * 808 + 8;
+        let oy = strip_h as i32 + 12 + (i / 2) as i32 * 488;
+        board.blit_rgba(ox, oy, tile.w, tile.h, &tile.data);
+    }
+
+    board
+        .save_png(&dir.join("warmup_cooldown_render.png"))
+        .expect("save warmup_cooldown_render.png");
 }

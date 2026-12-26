@@ -518,6 +518,30 @@ impl Default for VehicleProfileSnapshot {
     }
 }
 
+/// Contextual engine oil warm-up countdown and turbo cool-down timer state.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WarmupCooldownSnapshot {
+    pub phase: String,
+    pub eta_sec: Option<u32>,
+    pub label: String,
+    pub oil_slope_c_per_min: Option<f32>,
+    pub target_oil_c: f32,
+    pub turbo_heat_pct: f32,
+}
+
+impl Default for WarmupCooldownSnapshot {
+    fn default() -> Self {
+        Self {
+            phase: "off".to_string(),
+            eta_sec: None,
+            label: String::new(),
+            oil_slope_c_per_min: None,
+            target_oil_c: 0.0,
+            turbo_heat_pct: 0.0,
+        }
+    }
+}
+
 /// Full live/demo telemetry snapshot emitted by `domain` for `render` and Diagnostics.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct TelemetrySnapshot {
@@ -604,6 +628,8 @@ pub struct TelemetrySnapshot {
     pub hazards: HudAlertsSnapshot,
     pub dsc_brake: Option<DscBrakeDiag>,
     pub uds_stats: UdsStatsDiag,
+    #[serde(default)]
+    pub warmup: WarmupCooldownSnapshot,
 }
 
 /// Unified render input snapshot passed from `domain` (Phase N2) into `render` (Phase N3).

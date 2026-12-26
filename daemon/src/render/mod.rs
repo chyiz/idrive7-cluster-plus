@@ -1200,7 +1200,7 @@ impl NativeRenderer {
                 let reserve_gear = settings.gear_display == "below_speed";
                 let hero_rx = if reserve_gear { 154.0 } else { 196.0 };
                 let key = format!(
-                    "bs|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+                    "bs|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
                     hb.hero.value,
                     hb.hero.unit,
                     hb.hero.bolt,
@@ -1211,6 +1211,8 @@ impl NativeRenderer {
                     show_l1,
                     show_l2,
                     theme.is_crimson,
+                    t.warmup.phase,
+                    t.warmup.label,
                     guide == "cluster"
                 );
                 let g_draw = if show_gear_below {
@@ -1234,6 +1236,7 @@ impl NativeRenderer {
                             hero_rx,
                             show_l1,
                             show_l2,
+                            Some(&t.warmup),
                         );
                         if guide == "cluster" {
                             draw_dashed_outline(cv, col::POS_GUIDE_DASH);
@@ -2383,7 +2386,7 @@ impl NativeRenderer {
         });
         let u = &snapshot.units;
         let key = format!(
-            "hud|{is_f_series}|{show_nav}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{:?}|{:?}|{:?}|{:.2}|{:.2}|{}|{}|{:.1}|{:.1}|{:.1}|{:.1}|{:.1}|{:.1}|{:.0}|{:.0}|{:.0}|{:.2}|{:.0}|{:.2}|{:.1}|{:.0}|{:.0}|{:.0}|{}|{}|{}|{:.2}|{:.1}|{:.1}|{}|{}|{}|{}|{}|{}|{}|{}|{man_key}|{lane_key}|{eta_key}|{alert_key}|{}|{}",
+            "hud|{is_f_series}|{show_nav}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{:?}|{:?}|{:?}|{:.2}|{:.2}|{}|{}|{:.1}|{:.1}|{:.1}|{:.1}|{:.1}|{:.1}|{:.0}|{:.0}|{:.0}|{:.2}|{:.0}|{:.2}|{:.1}|{:.0}|{:.0}|{:.0}|{}|{}|{}|{:.2}|{:.1}|{:.1}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{man_key}|{lane_key}|{eta_key}|{alert_key}|{}|{}",
             snapshot.hud_left_occupied,
             settings.hud_left_yield,
             settings.hud_color_theme,
@@ -2430,6 +2433,8 @@ impl NativeRenderer {
             u.ev_eff_unit,
             u.fuel_eff_unit,
             u.press_unit,
+            t.warmup.phase,
+            t.warmup.label,
             snapshot.lang,
             show_guide
         );

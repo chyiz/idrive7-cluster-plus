@@ -2088,18 +2088,30 @@ pub fn build_diag_snapshot(
         },
     );
 
+    let mut temps_detail = format!(
+        "Oil: {} | Cool: {} | GBX: {} | Cabin: {} | IAT: {}",
+        fmt_temp_diag(t.oil_temp_c, &units.temp_unit),
+        fmt_temp_diag(t.coolant_temp_c, &units.temp_unit),
+        fmt_temp_diag(t.gearbox_oil_c, &units.temp_unit),
+        fmt_temp_diag(t.cabin_temp_c, &units.temp_unit),
+        fmt_temp_diag(t.iat_c, &units.temp_unit)
+    );
+    if t.warmup.phase != "off" && !t.warmup.label.is_empty() {
+        if t.warmup.phase == "warming" {
+            if let Some(slope) = t.warmup.oil_slope_c_per_min.filter(|v| v.is_finite()) {
+                temps_detail.push_str(&format!(" | {} ({slope:+.1}\u{00B0}C/m)", t.warmup.label));
+            } else {
+                temps_detail.push_str(&format!(" | {}", t.warmup.label));
+            }
+        } else {
+            temps_detail.push_str(&format!(" | {}", t.warmup.label));
+        }
+    }
     rows.insert(
         "DIAG_TEMPS".to_string(),
         DiagRow {
             title: "Engine, Gearbox & Cabin Temperatures".to_string(),
-            detail: format!(
-                "Oil: {} | Cool: {} | GBX: {} | Cabin: {} | IAT: {}",
-                fmt_temp_diag(t.oil_temp_c, &units.temp_unit),
-                fmt_temp_diag(t.coolant_temp_c, &units.temp_unit),
-                fmt_temp_diag(t.gearbox_oil_c, &units.temp_unit),
-                fmt_temp_diag(t.cabin_temp_c, &units.temp_unit),
-                fmt_temp_diag(t.iat_c, &units.temp_unit)
-            ),
+            detail: temps_detail,
         },
     );
 
@@ -2875,5 +2887,41 @@ mod tests {
         assert!(sleep_diag.rows["DIAG_RENDER"]
             .detail
             .contains("sleep release (cond=2, huOff=1)"));
+    }
+
+    #[test]
+    fn diag_temps_surfaces_warmup_and_cooldown_only_when_active() {
+        let settings = Settings::default();
+        let dp = DriverProfileStatus::default();
+        let sum = RenderSummary::default();
+
+        let mut snap = RenderSnapshot::default();
+        let off_diag = build_diag_snapshot(&snap, &sum, &settings, &dp);
+        let off_detail = &off_diag.rows["DIAG_TEMPS"].detail;
+        assert!(!off_detail.contains("WARM") && !off_detail.contains("COOL"));
+
+        snap.telemetry.warmup = crate::types::WarmupCooldownSnapshot {
+            phase: "warming".to_string(),
+            eta_sec: Some(240),
+            label: "WARM ~4m".to_string(),
+            oil_slope_c_per_min: Some(3.2),
+            target_oil_c: 70.0,
+            turbo_heat_pct: 12.0,
+        };
+        let warm_diag = build_diag_snapshot(&snap, &sum, &settings, &dp);
+        assert!(warm_diag.rows["DIAG_TEMPS"]
+            .detail
+            .contains(" | WARM ~4m (+3.2\u{00B0}C/m)"));
+
+        snap.telemetry.warmup = crate::types::WarmupCooldownSnapshot {
+            phase: "cooldown".to_string(),
+            eta_sec: Some(45),
+            label: "COOL 45s".to_string(),
+            oil_slope_c_per_min: None,
+            target_oil_c: 70.0,
+            turbo_heat_pct: 62.0,
+        };
+        let cool_diag = build_diag_snapshot(&snap, &sum, &settings, &dp);
+        assert!(cool_diag.rows["DIAG_TEMPS"].detail.ends_with(" | COOL 45s"));
     }
 }

@@ -1,6 +1,6 @@
 //! Schema-driven SOME/IP CommonAPI 3.1.12 codec & real G30 catalog replay tests.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 
 use cluster_plusd::someip::codec::{
@@ -596,4 +596,268 @@ fn malformed_and_truncated_payloads_return_clean_errors_without_panic() {
         )
         .unwrap();
     assert!(decode_method_outputs(&cat, gel_m, &[0xFF, 0xFF, 0xFF, 0xFF]).is_err());
+}
+
+#[test]
+fn replay_section5_positioning_and_lane_slope_fields() {
+    let Some(cat) = try_g30_catalog() else {
+        return;
+    };
+
+    // 1. PositioningCAN :: statusGpsPositionExtension ('1')
+    assert_eq!(
+        cat.instance_id("de.bmw.infotainment.navigation.PositioningCAN", "1")
+            .unwrap(),
+        1
+    );
+    let gps_f = cat
+        .field(
+            "de.bmw.infotainment.navigation.PositioningCAN",
+            "statusGpsPositionExtension",
+        )
+        .unwrap();
+    let mut gps = BTreeMap::new();
+    gps.insert("statusHeadingGPSMOST".to_string(), SomeipValue::U8(120));
+    gps.insert("statusHeightGPSMOST".to_string(), SomeipValue::U16(1500));
+    gps.insert(
+        "statusQualityPositionGPSMOST".to_string(),
+        SomeipValue::U16(8),
+    );
+    gps.insert("speedGPSMOST".to_string(), SomeipValue::U16(640));
+    let gps_wire = encode_field(&cat, gps_f, &SomeipValue::Struct(gps)).unwrap();
+    assert_eq!(gps_wire.len(), 7);
+    let gps_dec = decode_field(&cat, gps_f, &gps_wire).unwrap();
+    assert_eq!(
+        gps_dec
+            .field("statusHeightGPSMOST")
+            .and_then(SomeipValue::as_u64),
+        Some(1500)
+    );
+
+    // 2. Positioning :: rawPositionData ('Main_Instance' = 128)
+    assert_eq!(
+        cat.instance_id(
+            "de.bmw.infotainment.navigation.positioning.Positioning",
+            "Main_Instance"
+        )
+        .unwrap(),
+        128
+    );
+    let pos_f = cat
+        .field(
+            "de.bmw.infotainment.navigation.positioning.Positioning",
+            "rawPositionData",
+        )
+        .unwrap();
+    let mut cdate = BTreeMap::new();
+    cdate.insert("invalid".to_string(), SomeipValue::Bool(false));
+    cdate.insert("year".to_string(), SomeipValue::U16(2026));
+    cdate.insert("month".to_string(), SomeipValue::U8(12));
+    cdate.insert("day".to_string(), SomeipValue::U8(26));
+    let mut ctime = BTreeMap::new();
+    ctime.insert("invalid".to_string(), SomeipValue::Bool(false));
+    ctime.insert("hour".to_string(), SomeipValue::U8(15));
+    ctime.insert("minute".to_string(), SomeipValue::U8(30));
+    ctime.insert("seconds".to_string(), SomeipValue::U8(45));
+    let mut dt = BTreeMap::new();
+    dt.insert("date".to_string(), SomeipValue::Struct(cdate));
+    dt.insert("time".to_string(), SomeipValue::Struct(ctime));
+    let mut height = BTreeMap::new();
+    height.insert(
+        "unit".to_string(),
+        SomeipValue::Enum {
+            value: 4,
+            name: Some("METER".into()),
+        },
+    );
+    height.insert("displayLength".to_string(), SomeipValue::F64(378.5));
+    height.insert("rawLengthMeter".to_string(), SomeipValue::F64(378.5));
+    let mut coord = BTreeMap::new();
+    coord.insert("coordinatesValid".to_string(), SomeipValue::Bool(true));
+    coord.insert("heightValid".to_string(), SomeipValue::Bool(true));
+    coord.insert("longitude".to_string(), SomeipValue::F64(-122.0322));
+    coord.insert("latitude".to_string(), SomeipValue::F64(37.3230));
+    coord.insert("height".to_string(), SomeipValue::Struct(height));
+    let mut raw_pos = BTreeMap::new();
+    raw_pos.insert(
+        "fixType".to_string(),
+        SomeipValue::Enum {
+            value: 3,
+            name: Some("FIX_3D".into()),
+        },
+    );
+    raw_pos.insert("utcDateTime".to_string(), SomeipValue::Struct(dt));
+    raw_pos.insert("heading".to_string(), SomeipValue::F64(270.0));
+    raw_pos.insert("position".to_string(), SomeipValue::Struct(coord));
+    let pos_wire = encode_field(&cat, pos_f, &SomeipValue::Struct(raw_pos)).unwrap();
+    let pos_dec = decode_field(&cat, pos_f, &pos_wire).unwrap();
+    assert_eq!(
+        pos_dec.field("fixType").and_then(SomeipValue::enum_name),
+        Some("FIX_3D")
+    );
+    assert_eq!(
+        pos_dec
+            .field("position")
+            .and_then(|p| p.field("height"))
+            .and_then(|h| h.field("rawLengthMeter"))
+            .and_then(SomeipValue::as_f64),
+        Some(378.5)
+    );
+
+    // 3. VehicleModel :: LaneSlope ('1')
+    assert_eq!(
+        cat.instance_id("de.bmw.chassis.VehicleModel", "1").unwrap(),
+        1
+    );
+    let slope_f = cat
+        .field("de.bmw.chassis.VehicleModel", "LaneSlope")
+        .unwrap();
+    let mut sm = BTreeMap::new();
+    sm.insert("cRCTiltRoadway".to_string(), SomeipValue::U8(1));
+    sm.insert("aliveTiltRoadway".to_string(), SomeipValue::U8(2));
+    sm.insert("dummy1".to_string(), SomeipValue::U8(0));
+    sm.insert(
+        "actualValueLongitudinalGradientRoadway".to_string(),
+        SomeipValue::U16(2048),
+    );
+    sm.insert(
+        "qualifierActualValueLongitudinalGradientRoadway".to_string(),
+        SomeipValue::Enum {
+            value: 2,
+            name: Some("SIGNALWERT_IST_GUELTIG".into()),
+        },
+    );
+    sm.insert(
+        "actualValueTransverseGradientRoadway".to_string(),
+        SomeipValue::U16(2048),
+    );
+    sm.insert(
+        "qualifierActualValueTransverseGradientRoadway".to_string(),
+        SomeipValue::Enum {
+            value: 2,
+            name: Some("SIGNALWERT_IST_GUELTIG".into()),
+        },
+    );
+    sm.insert(
+        "actualValueLongitudinalGradientRoadwayFast".to_string(),
+        SomeipValue::U16(2060),
+    );
+    sm.insert("dummy2".to_string(), SomeipValue::U8(0));
+    let slope_wire = encode_field(&cat, slope_f, &SomeipValue::Struct(sm)).unwrap();
+    let slope_dec = decode_field(&cat, slope_f, &slope_wire).unwrap();
+    assert_eq!(
+        slope_dec
+            .field("actualValueLongitudinalGradientRoadwayFast")
+            .and_then(SomeipValue::as_u64),
+        Some(2060)
+    );
+}
+
+#[test]
+fn streaming_filtered_loader_discards_unused_interfaces_and_datatypes() {
+    let raw = r#"ssh root@mgu cat /etc/oap/someip/someip-interfaces.json
+    {
+      "datatypes": {
+        "UsedBase": {
+          "type": "struct",
+          "members": [{ "name": "a", "dataRef": "UInt8" }]
+        },
+        "UsedDerived": {
+          "type": "struct",
+          "extends": "UsedBase",
+          "members": [{ "name": "flag", "dataRef": "UsedEnum" }]
+        },
+        "UsedEnum": {
+          "type": "enum",
+          "enumWidth": 1,
+          "items": { "OFF": 0, "ON": 1 }
+        },
+        "UnusedHeavyStruct": {
+          "type": "struct",
+          "members": [{ "name": "big", "dataRef": "UnusedEnum" }]
+        },
+        "UnusedEnum": {
+          "type": "enum",
+          "enumWidth": 1,
+          "items": { "A": 1, "B": 2 }
+        }
+      },
+      "instanceIDs": {
+        "test.Keep": { "1": 1 },
+        "test.Drop": { "1": 1 }
+      },
+      "interfaces": {
+        "test.Keep": {
+          "serviceId": 4660,
+          "version": { "major": 1, "minor": 0 },
+          "fields": {
+            "f1": {
+              "dataRef": "UsedDerived",
+              "notifier": { "id": 32769, "eventgroups": [1] }
+            }
+          }
+        },
+        "test.Drop": {
+          "serviceId": 4661,
+          "version": { "major": 1, "minor": 0 },
+          "fields": {
+            "unused": {
+              "dataRef": "UnusedHeavyStruct",
+              "notifier": { "id": 32770, "eventgroups": [1] }
+            }
+          }
+        }
+      }
+    }"#;
+
+    let mut filter = HashSet::new();
+    filter.insert("test.Keep");
+    let cat = SomeipCatalog::from_str_filtered(raw, Some(&filter)).expect("filtered parse");
+    assert_eq!(cat.interfaces.len(), 1);
+    assert!(cat.interfaces.contains_key("test.Keep"));
+    assert!(!cat.interfaces.contains_key("test.Drop"));
+    assert_eq!(cat.instance_ids.len(), 1);
+    assert!(cat.instance_ids.contains_key("test.Keep"));
+    assert!(cat.datatypes.contains_key("UsedDerived"));
+    assert!(cat.datatypes.contains_key("UsedBase"));
+    assert!(cat.datatypes.contains_key("UsedEnum"));
+    assert!(!cat.datatypes.contains_key("UnusedHeavyStruct"));
+    assert!(!cat.datatypes.contains_key("UnusedEnum"));
+
+    // Wire roundtrip on retained derived struct works identically
+    let f = cat.field("test.Keep", "f1").unwrap();
+    let mut m = BTreeMap::new();
+    m.insert("a".to_string(), SomeipValue::U8(42));
+    m.insert(
+        "flag".to_string(),
+        SomeipValue::Enum {
+            value: 1,
+            name: Some("ON".to_string()),
+        },
+    );
+    let wire = encode_field(&cat, f, &SomeipValue::Struct(m)).unwrap();
+    assert_eq!(wire, [42, 1]);
+    let dec = decode_field(&cat, f, &wire).unwrap();
+    assert_eq!(dec.field("flag").and_then(SomeipValue::enum_name), Some("ON"));
+}
+
+#[test]
+fn g30_manifest_streaming_loader_retains_all_manifest_members_and_prunes_unused_types() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../design/resources/g30-someip-interfaces.json");
+    if !path.exists() {
+        return;
+    }
+    let cat = SomeipCatalog::from_file_for_manifest(&path).expect("manifest stream load");
+    assert_eq!(cat.interfaces.len(), CLUSTER_PLUS_MANIFEST.len());
+    assert!(
+        cat.datatypes.len() < 1000,
+        "manifest loader must prune unused BMW datatypes, got {}",
+        cat.datatypes.len()
+    );
+    let (ifaces, fields) = cat
+        .verify_cluster_plus_manifest()
+        .expect("manifest-filtered catalog must resolve 100% of CLUSTER_PLUS_MANIFEST");
+    assert_eq!(ifaces, CLUSTER_PLUS_MANIFEST.len());
+    assert!(fields >= 117);
 }

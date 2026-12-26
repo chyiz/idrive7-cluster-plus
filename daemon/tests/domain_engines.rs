@@ -35,6 +35,7 @@ use cluster_plusd::domain::units::{
 use cluster_plusd::domain::vehicle_profile::{
     cold_rev_ceiling_rpm, decode_hud_hardware, ProfileEvalHints, VehicleProfile, VehicleSpec,
 };
+use cluster_plusd::domain::warmup::{WarmupInput, WarmupTracker};
 use cluster_plusd::domain::DomainRuntime;
 use cluster_plusd::logger::DaemonLogger;
 use cluster_plusd::someip::codec::{
@@ -1488,17 +1489,746 @@ fn clock_show_time_date_autotime_lead_ext_and_probe_jsonl_logging() {
 
     let log_text = fs::read_to_string(&probe_path).expect("read brake-probe.log");
     let lines: Vec<&str> = log_text.lines().collect();
-    assert!(lines[0].starts_with("# cluster-plusd brake+nav probe"));
+    assert!(lines[0].starts_with("# cluster-plusd brake+nav probe (10s) uptime_ms=2000"));
     assert_eq!(
         lines.last().copied(),
-        Some("# probe finished lines=3"),
+        Some("# probe finished lines=3 raw_events=0"),
         "log was:\n{log_text}"
     );
-    let json_lines: Vec<&str> = lines.iter().copied().filter(|l| l.starts_with('{')).collect();
-    assert_eq!(json_lines.len(), 3);
-    let parsed: serde_json::Value = serde_json::from_str(json_lines[0]).unwrap();
-    assert_eq!(parsed["lead"]["vehType"], "TRUCK_BUS_VAN");
+    let json_lines: Vec<serde_json::Value> = lines
+        .iter()
+        .filter(|l| l.starts_with('{'))
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(json_lines[0]["kind"], "probe_header");
+    let periodic: Vec<&serde_json::Value> = json_lines
+        .iter()
+        .filter(|v| v.get("kind").is_none())
+        .collect();
+    assert_eq!(periodic.len(), 3);
+    assert_eq!(periodic[0]["lead"]["vehType"], "TRUCK_BUS_VAN");
 
     rt.stop();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn warmup_countdown_slope_hysteresis_ev_and_bev_suppression() {
+    let mut wt = WarmupTracker::new();
+
+    // 1. Pure BEV is always hidden ("off") with zero heat budget
+    let bev = wt.update(
+        &WarmupInput {
+            oil_temp_c: Some(25.0),
+            coolant_temp_c: Some(25.0),
+            gearbox_oil_c: None,
+            rpm: Some(0.0),
+            torque_nm: Some(320.0),
+            boost_bar: Some(0.0),
+            speed_kmh: Some(80.0),
+            engine_on: false,
+            vehicle_type: "bev",
+            cold_oil_c: 75.0,
+        },
+        1_000,
+    );
+    assert_eq!(bev.phase, "off");
+    assert_eq!(bev.label, "");
+    assert_eq!(bev.eta_sec, None);
+    assert_eq!(bev.turbo_heat_pct, 0.0);
+
+    // 2. Cold start (40 C -> target 75 C): before slope converges, shows "WARM" with no ETA
+    let mut base = WarmupInput {
+        oil_temp_c: Some(40.0),
+        coolant_temp_c: Some(52.0),
+        gearbox_oil_c: Some(36.0),
+        rpm: Some(1_850.0),
+        torque_nm: Some(110.0),
+        boost_bar: Some(0.15),
+        speed_kmh: Some(60.0),
+        engine_on: true,
+        vehicle_type: "phev",
+        cold_oil_c: 75.0,
+    };
+    let s0 = wt.update(&base, 10_000);
+    assert_eq!(s0.phase, "warming");
+    assert_eq!(s0.label, "WARM");
+    assert_eq!(s0.eta_sec, None);
+    assert_eq!(s0.oil_slope_c_per_min, None);
+    assert_eq!(s0.target_oil_c, 75.0);
+
+    // 3. Steady +4.0 C/min warming over 24s (12 samples at 2s cadence) -> converges to ~4.0 C/min
+    let mut last = s0;
+    for step in 1..=12 {
+        let t_ms = 10_000 + step * 2_000;
+        let oil = 40.0 + (step as f32 * 2.0 / 60.0) * 4.0;
+        base.oil_temp_c = Some(oil);
+        last = wt.update(&base, t_ms);
+    }
+    assert_eq!(last.phase, "warming");
+    assert!((last.oil_slope_c_per_min.unwrap() - 4.0).abs() <= 0.2);
+    // Remaining = 75.0 - 41.6 = 33.4 C at 4.0 C/min => ~501s (~8m)
+    let eta = last.eta_sec.expect("converged ETA");
+    assert!((480..=520).contains(&eta), "eta={eta}");
+    assert_eq!(last.label, "WARM ~8m");
+
+    // 4. Approaching warm target (<60s left) -> formats "WARM <1m"
+    // Feed a 24s window climbing 71.4 -> 73.0 C at +4.0 C/min (remaining = 2.0 C -> 30s)
+    wt.reset();
+    for step in 0..=12 {
+        let t_ms = 100_000 + step * 2_000;
+        let oil = 71.4 + (step as f32 * 2.0 / 60.0) * 4.0;
+        base.oil_temp_c = Some(oil);
+        last = wt.update(&base, t_ms);
+    }
+    assert_eq!(last.phase, "warming");
+    assert_eq!(last.label, "WARM <1m");
+    assert!(last.eta_sec.unwrap() < 60);
+
+    // 5. Reaches cold_oil_c (75 C) -> clears immediately to "off"
+    base.oil_temp_c = Some(75.0);
+    let warm = wt.update(&base, 130_000);
+    assert_eq!(warm.phase, "off");
+    assert_eq!(warm.label, "");
+    assert_eq!(warm.eta_sec, None);
+
+    // 6. Hysteresis: slight dip to 73.0 C (>= 75 - 4) stays "off"; drop to 70.5 C re-arms
+    base.oil_temp_c = Some(73.0);
+    assert_eq!(wt.update(&base, 132_000).phase, "off");
+    base.oil_temp_c = Some(70.5);
+    assert_eq!(wt.update(&base, 134_000).phase, "warming");
+
+    // 7. Engine shuts off (PHEV EV drive) -> hidden immediately; >15s EV gap resets stale window
+    base.engine_on = false;
+    let ev = wt.update(&base, 136_000);
+    assert_eq!(ev.phase, "off");
+    assert_eq!(ev.label, "");
+
+    base.engine_on = true;
+    base.oil_temp_c = Some(68.0);
+    let restart = wt.update(&base, 155_000);
+    assert_eq!(restart.phase, "warming");
+    assert_eq!(restart.label, "WARM", "pre-EV slope must reset after >15s off");
+    assert_eq!(restart.eta_sec, None);
+
+    // 8. Extreme synthetic spike clamps slope to <= 15.0 C/min
+    wt.reset();
+    for step in 0..=10 {
+        let t_ms = 200_000 + step * 2_000;
+        base.oil_temp_c = Some(20.0 + step as f32 * 1.5); // +45 C/min raw!
+        last = wt.update(&base, t_ms);
+    }
+    assert_eq!(last.phase, "warming");
+    assert!(last.oil_slope_c_per_min.unwrap() <= 15.0);
+}
+
+#[test]
+fn turbo_cooldown_heat_budget_idle_countdown_and_immediate_clears() {
+    let mut wt = WarmupTracker::new();
+    let mut inp = WarmupInput {
+        oil_temp_c: Some(95.0),
+        coolant_temp_c: Some(92.0),
+        gearbox_oil_c: Some(84.0),
+        rpm: Some(4_600.0),
+        torque_nm: Some(340.0),
+        boost_bar: Some(1.15),
+        speed_kmh: Some(110.0),
+        engine_on: true,
+        vehicle_type: "ice",
+        cold_oil_c: 75.0,
+    };
+
+    // 1. Sustained spirited driving builds heat budget > 25%, stays "off" while moving
+    let mut now = 1_000u64;
+    let mut snap = wt.update(&inp, now);
+    for _ in 0..15 {
+        now += 1_000;
+        snap = wt.update(&inp, now);
+        assert_eq!(snap.phase, "off");
+    }
+    assert!(
+        snap.turbo_heat_pct > 45.0,
+        "expected elevated turbo heat, got {}",
+        snap.turbo_heat_pct
+    );
+
+    // 2. Driver comes to a stop / idle -> enters "cooldown" with "COOL Xs"
+    inp.speed_kmh = Some(0.0);
+    inp.rpm = Some(750.0);
+    inp.torque_nm = Some(18.0);
+    inp.boost_bar = Some(0.0);
+    now += 1_000;
+    let cd1 = wt.update(&inp, now);
+    assert_eq!(cd1.phase, "cooldown");
+    let eta1 = cd1.eta_sec.expect("cooldown ETA");
+    assert!((20..=90).contains(&eta1), "eta1={eta1}");
+    assert_eq!(cd1.label, format!("COOL {eta1}s"));
+
+    // 3. Countdown ticks down smoothly while idling (10s later -> ~10s less)
+    for _ in 0..10 {
+        now += 1_000;
+        snap = wt.update(&inp, now);
+    }
+    assert_eq!(snap.phase, "cooldown");
+    let eta2 = snap.eta_sec.unwrap();
+    assert!(
+        eta2 < eta1 && eta1.saturating_sub(eta2) >= 8,
+        "expected smooth countdown: {eta1} -> {eta2}"
+    );
+
+    // 4. Moving fast again (>15 km/h) IMMEDIATELY clears to "off"
+    inp.speed_kmh = Some(18.0);
+    inp.rpm = Some(1_600.0);
+    now += 1_000;
+    let moved = wt.update(&inp, now);
+    assert_eq!(moved.phase, "off");
+    assert_eq!(moved.label, "");
+
+    // 5. Build to max 100% heat budget -> verify cooldown caps at <= 90s ("COOL 90s")
+    inp.speed_kmh = Some(120.0);
+    inp.rpm = Some(5_800.0);
+    inp.torque_nm = Some(420.0);
+    inp.boost_bar = Some(1.4);
+    for _ in 0..30 {
+        now += 1_000;
+        snap = wt.update(&inp, now);
+    }
+    assert!((snap.turbo_heat_pct - 100.0).abs() < 0.1);
+    inp.speed_kmh = Some(0.0);
+    inp.rpm = Some(750.0);
+    inp.torque_nm = Some(15.0);
+    inp.boost_bar = Some(0.0);
+    now += 250;
+    let max_cd = wt.update(&inp, now);
+    assert_eq!(max_cd.phase, "cooldown");
+    assert!(max_cd.eta_sec.unwrap() <= 90);
+    assert_eq!(max_cd.label, format!("COOL {}s", max_cd.eta_sec.unwrap()));
+
+    // 6. Engine shutoff IMMEDIATELY clears cooldown to "off"
+    inp.engine_on = false;
+    now += 500;
+    let off = wt.update(&inp, now);
+    assert_eq!(off.phase, "off");
+    assert_eq!(off.label, "");
+
+    // 7. Full idle countdown reaches 0s -> clears cleanly to "off"
+    wt.reset();
+    inp.engine_on = true;
+    inp.speed_kmh = Some(100.0);
+    inp.rpm = Some(4_500.0);
+    inp.torque_nm = Some(330.0);
+    inp.boost_bar = Some(1.0);
+    for _ in 0..10 {
+        now += 1_000;
+        let _ = wt.update(&inp, now);
+    }
+    inp.speed_kmh = Some(0.0);
+    inp.rpm = Some(750.0);
+    inp.torque_nm = Some(15.0);
+    inp.boost_bar = Some(0.0);
+    now += 1_000;
+    assert_eq!(wt.update(&inp, now).phase, "cooldown");
+    for _ in 0..95 {
+        now += 1_000;
+        snap = wt.update(&inp, now);
+        if snap.phase == "off" {
+            break;
+        }
+    }
+    assert_eq!(snap.phase, "off");
+    assert_eq!(snap.label, "");
+    assert_eq!(snap.eta_sec, None);
+
+    // 8. Cold oil (< cold_oil_c) never enters "cooldown" even after hard load
+    wt.reset();
+    inp.oil_temp_c = Some(55.0);
+    inp.speed_kmh = Some(90.0);
+    inp.rpm = Some(4_500.0);
+    inp.torque_nm = Some(320.0);
+    inp.boost_bar = Some(1.0);
+    for _ in 0..12 {
+        now += 1_000;
+        let _ = wt.update(&inp, now);
+    }
+    inp.speed_kmh = Some(0.0);
+    inp.rpm = Some(750.0);
+    inp.torque_nm = Some(15.0);
+    inp.boost_bar = Some(0.0);
+    now += 1_000;
+    assert_eq!(wt.update(&inp, now).phase, "warming");
+}
+
+#[test]
+fn section5_probe_subscribes_logs_raw_payloads_and_releases_on_expiry_offline() {
+    // Runs cleanly in CI WITHOUT optional design/resources/g30-someip-interfaces.json.
+    let synth_json = r#"{
+      "datatypes": {
+        "HudSel": {
+          "type": "struct",
+          "members": [{ "name": "statusSelectionRadiobuttonHUD", "dataRef": "UInt8" }]
+        },
+        "Recup12": {
+          "type": "struct",
+          "members": [{ "name": "displayECOActualValuePowerRelativeRecuperation", "dataRef": "UInt8" }]
+        },
+        "RecupHyb": {
+          "type": "struct",
+          "members": [
+            { "name": "displayActualValuePowerRelativeRecuperation", "dataRef": "UInt8" },
+            { "name": "displayActualValuePowerRelativeDrivingElectric", "dataRef": "UInt8" }
+          ]
+        },
+        "GuideState": {
+          "type": "enum",
+          "enumWidth": 1,
+          "items": { "INACTIVE": 0, "ACTIVE": 2 }
+        },
+        "DestInfo": {
+          "type": "struct",
+          "members": [{ "name": "travelTime", "dataRef": "UInt32" }]
+        },
+        "GpsExt": {
+          "type": "struct",
+          "members": [
+            { "name": "statusHeadingGPSMOST", "dataRef": "UInt8" },
+            { "name": "statusHeightGPSMOST", "dataRef": "UInt16" }
+          ]
+        },
+        "RawPos": {
+          "type": "struct",
+          "members": [
+            { "name": "fixType", "dataRef": "UInt32" },
+            { "name": "height", "dataRef": "Double" }
+          ]
+        },
+        "LaneSlopeWrap": {
+          "type": "struct",
+          "members": [
+            { "name": "cRCTiltRoadway", "dataRef": "UInt8" },
+            { "name": "actualValueLongitudinalGradientRoadway", "dataRef": "UInt16" },
+            { "name": "actualValueLongitudinalGradientRoadwayFast", "dataRef": "UInt16" }
+          ]
+        }
+      },
+      "instanceIDs": {
+        "de.bmw.infotainment.KombiIF": { "1": 1 },
+        "de.bmw.infotainment.drivingexcitement.Efficiencytainment": { "1": 1 },
+        "de.bmw.infotainment.drivingexcitement.Efficiencytainment2": { "1": 1 },
+        "de.bmw.infotainment.navigation.navigationstatus.NavigationStatus": { "1": 1 },
+        "de.bmw.infotainment.navigation.PositioningCAN": { "1": 1 },
+        "de.bmw.infotainment.navigation.positioning.Positioning": { "Main_Instance": 128 },
+        "de.bmw.chassis.VehicleModel": { "1": 1 }
+      },
+      "interfaces": {
+        "de.bmw.infotainment.KombiIF": {
+          "serviceId": 46363,
+          "version": { "major": 1, "minor": 0 },
+          "fields": {
+            "statusHUDSelection": {
+              "dataRef": "HudSel",
+              "getter": { "id": 26, "reliable": false },
+              "notifier": { "id": 32794, "eventgroups": [1], "reliable": false }
+            }
+          }
+        },
+        "de.bmw.infotainment.drivingexcitement.Efficiencytainment": {
+          "serviceId": 46342,
+          "version": { "major": 1, "minor": 1 },
+          "fields": {
+            "statusPowerRelativRecuperation": {
+              "dataRef": "Recup12",
+              "getter": { "id": 13, "reliable": false },
+              "notifier": { "id": 32779, "eventgroups": [1], "reliable": false }
+            }
+          }
+        },
+        "de.bmw.infotainment.drivingexcitement.Efficiencytainment2": {
+          "serviceId": 46359,
+          "version": { "major": 1, "minor": 1 },
+          "fields": {
+            "statusPowerRelativHybrid": {
+              "dataRef": "RecupHyb",
+              "getter": { "id": 23, "reliable": false },
+              "notifier": { "id": 32789, "eventgroups": [1], "reliable": false }
+            }
+          }
+        },
+        "de.bmw.infotainment.navigation.navigationstatus.NavigationStatus": {
+          "serviceId": 45215,
+          "version": { "major": 1, "minor": 0 },
+          "fields": {
+            "guidingState": {
+              "dataRef": "GuideState",
+              "getter": { "id": 2, "reliable": false },
+              "notifier": { "id": 32770, "eventgroups": [1], "reliable": false }
+            },
+            "nextDestinationInfo": {
+              "dataRef": "DestInfo",
+              "getter": { "id": 5, "reliable": true },
+              "notifier": { "id": 32773, "eventgroups": [2], "reliable": true }
+            }
+          }
+        },
+        "de.bmw.infotainment.navigation.PositioningCAN": {
+          "serviceId": 46375,
+          "version": { "major": 1, "minor": 0 },
+          "fields": {
+            "statusGpsPositionExtension": {
+              "dataRef": "GpsExt",
+              "getter": { "id": 8, "reliable": false },
+              "notifier": { "id": 32776, "eventgroups": [1], "reliable": false }
+            }
+          }
+        },
+        "de.bmw.infotainment.navigation.positioning.Positioning": {
+          "serviceId": 64268,
+          "version": { "major": 4, "minor": 2 },
+          "fields": {
+            "rawPositionData": {
+              "dataRef": "RawPos",
+              "getter": { "id": 6 },
+              "notifier": { "id": 32772, "eventgroups": [4] }
+            }
+          }
+        },
+        "de.bmw.chassis.VehicleModel": {
+          "serviceId": 30000,
+          "version": { "major": 1, "minor": 0 },
+          "fields": {
+            "LaneSlope": {
+              "dataRef": "LaneSlopeWrap",
+              "notifier": { "id": 32777, "eventgroups": [6], "reliable": false }
+            }
+          }
+        }
+      }
+    }"#;
+    let cat = Arc::new(SomeipCatalog::from_str(synth_json).expect("parse synthetic sec5 catalog"));
+    let dir = temp_dir("sec5_offline");
+    let proc_dir = dir.join("proc");
+    fs::create_dir_all(proc_dir.join("self")).unwrap();
+    fs::write(
+        proc_dir.join("self/status"),
+        "VmHWM:\t   11264 kB\nVmRSS:\t   10240 kB\nThreads:\t2\n",
+    )
+    .unwrap();
+    fs::write(proc_dir.join("stat"), "cpu  100 0 50 850 0 0 0 0\ncpu0 100 0 50 850 0 0 0 0\n")
+        .unwrap();
+
+    let mock = Arc::new(MockTransport::new());
+    let logger = Arc::new(DaemonLogger::new(Some(dir.clone()), false));
+
+    // HUD disabled, Diagnostics open -> probe-only groups MUST NOT be subscribed!
+    let settings = Settings {
+        hud_mode: "off".to_string(),
+        cluster_slot_mode: "off".to_string(),
+        ..Settings::default()
+    };
+    let mut rt = DomainRuntime::with_transport(
+        Some(Arc::clone(&cat)),
+        Some(mock.clone()),
+        &settings,
+        &dir,
+        logger,
+    );
+    rt.hub_mut().perf = PerfSampler::new(proc_dir.clone(), dir.join("counters.txt"));
+    rt.sync_demand(&settings, true);
+
+    assert!(!rt.hub().is_sub_group_active("probe_pos_can"));
+    assert!(!rt.hub().is_sub_group_active("probe_positioning"));
+    assert!(!rt.hub().is_sub_group_active("probe_lane_slope"));
+    assert!(!mock.requested_services().contains(&(46375, 1)));
+    assert!(!mock.requested_services().contains(&(64268, 128)));
+    assert!(!mock.requested_services().contains(&(30000, 1)));
+
+    // Start 30s probe with Diagnostics closed & HUD off -> all Section 5 groups activate immediately
+    rt.sync_demand(&settings, false);
+    assert!(!rt.hub().is_sub_group_active("dyn_nav_status"));
+    let (dur, probe_path) = rt.start_probe(30, 5_000);
+    assert_eq!(dur, 30);
+    assert!(rt.hub().is_sub_group_active("probe_pos_can"));
+    assert!(rt.hub().is_sub_group_active("probe_positioning"));
+    assert!(rt.hub().is_sub_group_active("probe_lane_slope"));
+    assert!(rt.hub().is_sub_group_active("dyn_nav_status"));
+    assert!(rt.hub().is_sub_group_active("dyn_efficiencytainment"));
+    assert!(mock.requested_services().contains(&(46375, 1)));
+    assert!(mock.requested_services().contains(&(64268, 128)));
+    assert!(mock.requested_services().contains(&(30000, 1)));
+
+    // Push all 8 Section 5 signals + 1 truncated LaneSlope frame
+    let push_f = |iface: &str, inst: u16, field: &str, val: SomeipValue| {
+        let itf = cat.interface(iface).unwrap();
+        let fdef = cat.field(iface, field).unwrap();
+        let bytes = encode_field(&cat, fdef, &val).unwrap();
+        mock.push_notification(
+            itf.service_id,
+            inst,
+            fdef.notifier.as_ref().unwrap().id,
+            bytes,
+        );
+    };
+    push_f(
+        "de.bmw.infotainment.KombiIF",
+        1,
+        "statusHUDSelection",
+        sv_struct(&[("statusSelectionRadiobuttonHUD", SomeipValue::U8(3))]),
+    );
+    push_f(
+        "de.bmw.infotainment.drivingexcitement.Efficiencytainment",
+        1,
+        "statusPowerRelativRecuperation",
+        sv_struct(&[("displayECOActualValuePowerRelativeRecuperation", SomeipValue::U8(42))]),
+    );
+    push_f(
+        "de.bmw.infotainment.drivingexcitement.Efficiencytainment2",
+        1,
+        "statusPowerRelativHybrid",
+        sv_struct(&[
+            ("displayActualValuePowerRelativeRecuperation", SomeipValue::U8(60)),
+            ("displayActualValuePowerRelativeDrivingElectric", SomeipValue::U8(0)),
+        ]),
+    );
+    push_f(
+        "de.bmw.infotainment.navigation.navigationstatus.NavigationStatus",
+        1,
+        "guidingState",
+        sv_enum(2, "ACTIVE"),
+    );
+    push_f(
+        "de.bmw.infotainment.navigation.navigationstatus.NavigationStatus",
+        1,
+        "nextDestinationInfo",
+        sv_struct(&[("travelTime", SomeipValue::U32(920))]),
+    );
+    push_f(
+        "de.bmw.infotainment.navigation.PositioningCAN",
+        1,
+        "statusGpsPositionExtension",
+        sv_struct(&[
+            ("statusHeadingGPSMOST", SomeipValue::U8(90)),
+            ("statusHeightGPSMOST", SomeipValue::U16(380)),
+        ]),
+    );
+    push_f(
+        "de.bmw.infotainment.navigation.positioning.Positioning",
+        128,
+        "rawPositionData",
+        sv_struct(&[
+            ("fixType", SomeipValue::U32(3)),
+            ("height", SomeipValue::F64(412.5)),
+        ]),
+    );
+    push_f(
+        "de.bmw.chassis.VehicleModel",
+        1,
+        "LaneSlope",
+        sv_struct(&[
+            ("cRCTiltRoadway", SomeipValue::U8(0xAA)),
+            ("actualValueLongitudinalGradientRoadway", SomeipValue::U16(2048)),
+            ("actualValueLongitudinalGradientRoadwayFast", SomeipValue::U16(2052)),
+        ]),
+    );
+    // Also push a short/malformed LaneSlope payload -> must still log rawHex + decodeErr!
+    mock.push_notification(30000, 1, 32777, vec![0xDE, 0xAD]);
+
+    let snap_active = rt.snapshot(&settings, 6_000);
+    assert!(snap_active.telemetry.probe_remaining_sec > 0);
+
+    // Expire probe (> 5_000 + 30_000) -> all probe-only & elevated groups MUST immediately release!
+    let snap_expired = rt.snapshot(&settings, 35_500);
+    assert_eq!(snap_expired.telemetry.probe_remaining_sec, 0);
+    assert!(!rt.hub().is_sub_group_active("probe_pos_can"));
+    assert!(!rt.hub().is_sub_group_active("probe_positioning"));
+    assert!(!rt.hub().is_sub_group_active("probe_lane_slope"));
+    assert!(!rt.hub().is_sub_group_active("dyn_nav_status"));
+    assert!(!rt.hub().is_sub_group_active("dyn_efficiencytainment"));
+    assert!(!mock.requested_services().contains(&(46375, 1)));
+    assert!(!mock.requested_services().contains(&(64268, 128)));
+    assert!(!mock.requested_services().contains(&(30000, 1)));
+    assert!(!mock.requested_services().contains(&(45215, 1)));
+    assert!(
+        mock.subscriptions()
+            .iter()
+            .all(|&(svc, _, _, _)| !matches!(svc, 46375 | 64268 | 30000 | 45215)),
+        "lingering probe subscriptions: {:?}",
+        mock.subscriptions()
+    );
+
+    // Verify brake-probe.log contents: /proc header, probe_header JSONL, all 8 signals + decodeErr, footer
+    let log_text = fs::read_to_string(&probe_path).expect("read brake-probe.log");
+    let lines: Vec<&str> = log_text.lines().collect();
+    assert!(
+        lines[0].contains("uptime_ms=5000")
+            && lines[0].contains("rss_kb=10240")
+            && lines[0].contains("hwm_kb=11264")
+            && lines[0].contains("threads=2"),
+        "unexpected probe header: {}",
+        lines[0]
+    );
+    assert!(
+        lines
+            .last()
+            .copied()
+            .unwrap_or("")
+            .starts_with("# probe finished lines=1 raw_events=9"),
+        "unexpected probe footer: {:?}",
+        lines.last()
+    );
+
+    let recs: Vec<serde_json::Value> = lines
+        .iter()
+        .filter(|l| l.starts_with('{'))
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(recs[0]["kind"], "probe_header");
+    assert_eq!(recs[0]["rssKb"], 10240);
+    assert_eq!(recs[0]["vmHwmKb"], 11264);
+
+    let mut seen_fields = std::collections::BTreeSet::new();
+    let mut saw_decode_err = false;
+    for r in recs.iter().filter(|v| v["kind"] == "sec5_signal") {
+        let iface = r["iface"].as_str().unwrap().to_string();
+        let field = r["field"].as_str().unwrap().to_string();
+        seen_fields.insert((iface, field));
+        if r.get("decodeErr").is_some() {
+            assert_eq!(r["rawHex"], "DEAD");
+            saw_decode_err = true;
+        } else {
+            assert!(r.get("val").is_some());
+            assert!(r["rawHex"].as_str().is_some_and(|s| !s.is_empty()));
+        }
+    }
+    assert_eq!(seen_fields.len(), 8, "expected all 8 Section 5 signals: {seen_fields:?}");
+    assert!(saw_decode_err, "expected malformed LaneSlope decodeErr record");
+
+    rt.stop();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn section5_probe_g30_catalog_subscribes_and_releases_cleanly() {
+    let Some(cat) = try_g30_catalog() else {
+        return;
+    };
+    let dir = temp_dir("sec5_g30");
+    let mock = Arc::new(MockTransport::new());
+    let logger = Arc::new(DaemonLogger::new(Some(dir.clone()), false));
+
+    let settings = Settings {
+        hud_mode: "off".to_string(),
+        ..Settings::default()
+    };
+    let mut rt = DomainRuntime::with_transport(
+        Some(Arc::clone(&cat)),
+        Some(mock.clone()),
+        &settings,
+        &dir,
+        logger,
+    );
+
+    let pos_can_svc = cat
+        .interface("de.bmw.infotainment.navigation.PositioningCAN")
+        .unwrap()
+        .service_id;
+    let pos_svc = cat
+        .interface("de.bmw.infotainment.navigation.positioning.Positioning")
+        .unwrap()
+        .service_id;
+    let pos_inst = cat
+        .instance_id(
+            "de.bmw.infotainment.navigation.positioning.Positioning",
+            "Main_Instance",
+        )
+        .unwrap();
+    let slope_svc = cat
+        .interface("de.bmw.chassis.VehicleModel")
+        .unwrap()
+        .service_id;
+
+    // Inactive outside probe
+    assert!(!rt.hub().is_sub_group_active("probe_pos_can"));
+    assert!(!rt.hub().is_sub_group_active("probe_positioning"));
+    assert!(!rt.hub().is_sub_group_active("probe_lane_slope"));
+    assert!(!mock.requested_services().contains(&(pos_can_svc, 1)));
+    assert!(!mock.requested_services().contains(&(pos_svc, pos_inst)));
+    assert!(!mock.requested_services().contains(&(slope_svc, 1)));
+
+    // Active during 30s probe
+    let (_, probe_path) = rt.start_probe(30, 10_000);
+    assert!(rt.hub().is_sub_group_active("probe_pos_can"));
+    assert!(rt.hub().is_sub_group_active("probe_positioning"));
+    assert!(rt.hub().is_sub_group_active("probe_lane_slope"));
+    assert!(mock.requested_services().contains(&(pos_can_svc, 1)));
+    assert!(mock.requested_services().contains(&(pos_svc, pos_inst)));
+    assert!(mock.requested_services().contains(&(slope_svc, 1)));
+
+    // Push real G30-encoded PositioningCAN.statusGpsPositionExtension
+    let gps_f = cat
+        .field(
+            "de.bmw.infotainment.navigation.PositioningCAN",
+            "statusGpsPositionExtension",
+        )
+        .unwrap();
+    let gps_wire = encode_field(
+        &cat,
+        gps_f,
+        &sv_struct(&[
+            ("statusHeadingGPSMOST", SomeipValue::U8(45)),
+            ("statusHeightGPSMOST", SomeipValue::U16(1234)),
+            ("statusQualityPositionGPSMOST", SomeipValue::U16(12)),
+            ("speedGPSMOST", SomeipValue::U16(880)),
+        ]),
+    )
+    .unwrap();
+    mock.push_notification(pos_can_svc, 1, gps_f.notifier.as_ref().unwrap().id, gps_wire);
+    let _ = rt.snapshot(&settings, 11_000);
+
+    // Expire -> immediately unsubscribed & released!
+    let _ = rt.snapshot(&settings, 40_500);
+    assert!(!rt.hub().is_sub_group_active("probe_pos_can"));
+    assert!(!rt.hub().is_sub_group_active("probe_positioning"));
+    assert!(!rt.hub().is_sub_group_active("probe_lane_slope"));
+    assert!(!mock.requested_services().contains(&(pos_can_svc, 1)));
+    assert!(!mock.requested_services().contains(&(pos_svc, pos_inst)));
+    assert!(!mock.requested_services().contains(&(slope_svc, 1)));
+
+    let log_text = fs::read_to_string(&probe_path).expect("read brake-probe.log");
+    assert!(log_text.contains("statusGpsPositionExtension"));
+    assert!(log_text.contains("raw_events=1"));
+
+    rt.stop();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn domain_runtime_populates_warmup_and_cooldown_end_to_end() {
+    let dir = temp_dir("warmup_e2e");
+    let logger = Arc::new(DaemonLogger::new(Some(dir.clone()), false));
+
+    // 1. BEV demo never shows warm-up or cool-down
+    let mut settings = Settings {
+        demo: "bev".to_string(),
+        ..Settings::default()
+    };
+    let mut rt = DomainRuntime::with_transport(None, None, &settings, &dir, Arc::clone(&logger));
+    let bev_snap = rt.snapshot(&settings, 5_000);
+    assert_eq!(bev_snap.telemetry.warmup.phase, "off");
+    assert_eq!(bev_snap.telemetry.warmup.label, "");
+
+    // 2. ICE demo ramps cold oil (32C -> 75C) -> emits "warming" then clears to "off" once warm
+    settings.demo = "ice".to_string();
+    settings.cold_oil_c = 75;
+    let mut rt_ice = DomainRuntime::with_transport(None, None, &settings, &dir, logger);
+    let cold_snap = rt_ice.snapshot(&settings, 6_000);
+    assert_eq!(cold_snap.telemetry.warmup.phase, "warming");
+    assert!(!cold_snap.telemetry.warmup.label.is_empty());
+
+    // Advance past warm-up in ICE demo (cycle ~30s -> oil 96C >= 75C) -> clears to "off"
+    let warm_snap = rt_ice.snapshot(&settings, 30_000);
+    assert_eq!(warm_snap.telemetry.warmup.phase, "off");
+    assert_eq!(warm_snap.telemetry.warmup.label, "");
+
+    rt.stop();
+    rt_ice.stop();
     let _ = fs::remove_dir_all(&dir);
 }

@@ -29,6 +29,7 @@ use crate::domain::vehicle_profile::{
     decode_chassis_code, decode_hud_hardware, decode_vehicle_part_type, ProfileEvalHints,
     VehicleProfile, VehicleSpec,
 };
+use crate::domain::warmup::{WarmupInput, WarmupTracker};
 use crate::logger::{DaemonLogger, LOG_BRAKE_PROBE_FILE, LOG_HUD_ALERTS_FILE};
 use crate::profiles::sanitize_profile_id;
 use crate::someip::codec::{
@@ -2227,6 +2228,110 @@ pub fn parse_hmi_timezone_offset_min(v: &SomeipValue) -> Option<i32> {
 }
 
 // ---------------------------------------------------------------------------
+// Section 5 car-return probe signal allowlist & JSON value serializer
+// ---------------------------------------------------------------------------
+
+const MAX_PROBE_RAW_EVENTS: u64 = 1_000;
+const PROBE_DUP_THROTTLE_MS: u64 = 500;
+
+/// Returns true iff `(iface, field)` belongs to the bundled Section 5 car-return probe set.
+pub fn is_section5_probe_field(iface: &str, field: &str) -> bool {
+    matches!(
+        (iface, field),
+        ("de.bmw.infotainment.KombiIF", "statusHUDSelection")
+            | (
+                "de.bmw.infotainment.drivingexcitement.Efficiencytainment",
+                "statusPowerRelativRecuperation"
+            )
+            | (
+                "de.bmw.infotainment.drivingexcitement.Efficiencytainment2",
+                "statusPowerRelativHybrid"
+            )
+            | (
+                "de.bmw.infotainment.navigation.navigationstatus.NavigationStatus",
+                "guidingState" | "nextDestinationInfo"
+            )
+            | (
+                "de.bmw.infotainment.navigation.PositioningCAN",
+                "statusGpsPositionExtension"
+            )
+            | (
+                "de.bmw.infotainment.navigation.positioning.Positioning",
+                "rawPositionData"
+            )
+            | ("de.bmw.chassis.VehicleModel", "LaneSlope")
+    )
+}
+
+/// Serialize a decoded `SomeipValue` into compact JSON for diagnostic probe logs.
+pub fn someip_value_to_json(v: &SomeipValue) -> JsonValue {
+    match v {
+        SomeipValue::Bool(b) => JsonValue::Bool(*b),
+        SomeipValue::I8(n) => JsonValue::from(*n),
+        SomeipValue::U8(n) => JsonValue::from(*n),
+        SomeipValue::I16(n) => JsonValue::from(*n),
+        SomeipValue::U16(n) => JsonValue::from(*n),
+        SomeipValue::I32(n) => JsonValue::from(*n),
+        SomeipValue::U32(n) => JsonValue::from(*n),
+        SomeipValue::I64(n) => JsonValue::from(*n),
+        SomeipValue::U64(n) => JsonValue::from(*n),
+        SomeipValue::F32(n) => {
+            if n.is_finite() {
+                serde_json::json!(n)
+            } else {
+                JsonValue::Null
+            }
+        }
+        SomeipValue::F64(n) => {
+            if n.is_finite() {
+                serde_json::json!(n)
+            } else {
+                JsonValue::Null
+            }
+        }
+        SomeipValue::String(s) => JsonValue::String(s.clone()),
+        SomeipValue::Bytes(b) => {
+            let cap = b.len().min(256);
+            serde_json::json!({
+                "len": b.len(),
+                "hex": hex_upper(&b[..cap]),
+            })
+        }
+        SomeipValue::Enum { value, name } => serde_json::json!({
+            "value": value,
+            "name": name,
+        }),
+        SomeipValue::Struct(map) => {
+            let mut obj = serde_json::Map::with_capacity(map.len());
+            for (k, val) in map {
+                obj.insert(k.clone(), someip_value_to_json(val));
+            }
+            JsonValue::Object(obj)
+        }
+        SomeipValue::Array(items) => {
+            JsonValue::Array(items.iter().map(someip_value_to_json).collect())
+        }
+        SomeipValue::Map(entries) => JsonValue::Array(
+            entries
+                .iter()
+                .map(|(k, val)| {
+                    serde_json::json!({
+                        "k": someip_value_to_json(k),
+                        "v": someip_value_to_json(val),
+                    })
+                })
+                .collect(),
+        ),
+        SomeipValue::Union { tag, member, value } => serde_json::json!({
+            "tag": tag,
+            "member": member,
+            "value": someip_value_to_json(value),
+        }),
+        SomeipValue::EmptyUnion => JsonValue::Null,
+    }
+}
+
+// ---------------------------------------------------------------------------
 // DemandSet: strict demand-driven SOME/IP & UDS gating
 // ---------------------------------------------------------------------------
 
@@ -2249,6 +2354,7 @@ pub struct DemandSet {
     pub gear_secure: bool,
     pub acc_cluster: bool,
     pub tpms: bool,
+    pub probe_section5: bool,
     pub brake_uds: bool,
     pub hv_uds: bool,
     pub fuel_uds: bool,
@@ -2461,7 +2567,7 @@ pub fn compute_demand(
         consumption: want_consumption,
         performance: want_performance,
         nav: want_nav,
-        nav_eta: want_nav,
+        nav_eta: want_nav || probe_active,
         hud_alerts: want_hud_alerts,
         hud_yield: want_hud_yield,
         call_state: want_call_state,
@@ -2471,6 +2577,7 @@ pub fn compute_demand(
         gear_secure: want_gear_secure,
         acc_cluster: want_acc_cluster,
         tpms: want_tpms,
+        probe_section5: probe_active,
         brake_uds,
         hv_uds,
         fuel_uds,
@@ -3556,6 +3663,7 @@ pub struct SignalHub {
     pub hud_alerts: HudAlertTracker,
     pub lead: LeadVehicleTracker,
     pub gearbox: GearboxTracker,
+    pub warmup: WarmupTracker,
     pub perf: PerfSampler,
 
     guess: GearGuess,
@@ -3595,6 +3703,8 @@ pub struct SignalHub {
     last_probe_step_ms: u64,
     last_probe_log_ms: u64,
     probe_lines: u64,
+    probe_raw_events: u64,
+    probe_last_raw: HashMap<(String, String), (Vec<u8>, u64)>,
     probe_path: String,
     nav_query_inflight_at: Option<u64>,
     last_nav_poll_ms: u64,
@@ -3648,6 +3758,7 @@ impl SignalHub {
             hud_alerts: HudAlertTracker::new(Some(logger), alert_log_path),
             lead: LeadVehicleTracker::default(),
             gearbox: GearboxTracker::default(),
+            warmup: WarmupTracker::new(),
             perf: PerfSampler::default(),
             guess: GearGuess::default(),
             hvac: HvacState::default(),
@@ -3684,6 +3795,8 @@ impl SignalHub {
             last_probe_step_ms: 0,
             last_probe_log_ms: 0,
             probe_lines: 0,
+            probe_raw_events: 0,
+            probe_last_raw: HashMap::new(),
             probe_path,
             nav_query_inflight_at: None,
             last_nav_poll_ms: 0,
@@ -4460,6 +4573,38 @@ impl SignalHub {
             self.sync_media_player_instance();
         }
 
+        // Section 5 car-return probe-only groups (0 overhead outside active 30s probe!)
+        self.subs.set_group(
+            "probe_pos_can",
+            d.probe_section5,
+            "de.bmw.infotainment.navigation.PositioningCAN",
+            "1",
+            &["statusGpsPositionExtension"],
+            &[],
+            &cat,
+            tr.as_ref(),
+        );
+        self.subs.set_group(
+            "probe_positioning",
+            d.probe_section5,
+            "de.bmw.infotainment.navigation.positioning.Positioning",
+            "Main_Instance",
+            &["rawPositionData"],
+            &[],
+            &cat,
+            tr.as_ref(),
+        );
+        self.subs.set_group(
+            "probe_lane_slope",
+            d.probe_section5,
+            "de.bmw.chassis.VehicleModel",
+            "1",
+            &["LaneSlope"],
+            &[],
+            &cat,
+            tr.as_ref(),
+        );
+
         // Strict Read-Only UDS (`InternalTasu`)
         if let Some(ref mut uds) = self.uds {
             if d.uds_any {
@@ -4590,9 +4735,37 @@ impl SignalHub {
         match target {
             DispatchTarget::FieldNotifier { iface, field }
             | DispatchTarget::FieldGetterReply { iface, field } => {
+                let probe_hit =
+                    self.probe_until_ms > now_ms && is_section5_probe_field(&iface, &field);
                 if let Ok(fdef) = cat.field(&iface, &field) {
-                    if let Ok(val) = decode_field(&cat, fdef, &msg.payload) {
-                        self.dispatch_field(&iface, msg.instance_id, &field, &val, now_ms);
+                    match decode_field(&cat, fdef, &msg.payload) {
+                        Ok(val) => {
+                            if probe_hit {
+                                self.record_probe_raw_field(
+                                    &iface,
+                                    msg.instance_id,
+                                    &field,
+                                    msg.method_or_event_id,
+                                    &msg.payload,
+                                    Ok(&val),
+                                    now_ms,
+                                );
+                            }
+                            self.dispatch_field(&iface, msg.instance_id, &field, &val, now_ms);
+                        }
+                        Err(err) => {
+                            if probe_hit {
+                                self.record_probe_raw_field(
+                                    &iface,
+                                    msg.instance_id,
+                                    &field,
+                                    msg.method_or_event_id,
+                                    &msg.payload,
+                                    Err(&err.to_string()),
+                                    now_ms,
+                                );
+                            }
+                        }
                     }
                 }
             }
@@ -6767,30 +6940,231 @@ impl SignalHub {
         self.last_probe_step_ms = 0;
         self.last_probe_log_ms = 0;
         self.probe_lines = 0;
+        self.probe_raw_events = 0;
+        self.probe_last_raw.clear();
         self.dsc.probed = false;
         self.dsc.press_unsupported = false;
         if let Some(ref mut uds) = self.uds {
             uds.wake(None);
         }
-        let _ = self
-            .logger
-            .reset_brake_probe(&format!("# cluster-plusd brake+nav probe ({clamped}s)"));
+
+        let perf = self.perf.sample(now_ms, true);
+        let rss_s = perf
+            .rss_kb
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| "na".to_string());
+        let hwm_s = perf
+            .peak_rss_kb
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| "na".to_string());
+        let cpu_s = perf
+            .cpu_pct
+            .map(|v| format!("{v:.1}%"))
+            .unwrap_or_else(|| "na".to_string());
+        let thr_s = perf
+            .threads
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| "na".to_string());
+        let header = format!(
+            "# cluster-plusd brake+nav probe ({clamped}s) uptime_ms={now_ms} rss_kb={rss_s} hwm_kb={hwm_s} cpu={cpu_s} threads={thr_s} perf=\"{}\"",
+            perf.summary
+        );
+        let _ = self.logger.reset_brake_probe(&header);
+        let header_json = serde_json::json!({
+            "kind": "probe_header",
+            "tMs": now_ms,
+            "uptimeSec": (now_ms as f64) / 1000.0,
+            "durationSec": clamped,
+            "rssKb": perf.rss_kb,
+            "vmHwmKb": perf.peak_rss_kb,
+            "cpuPct": perf.cpu_pct,
+            "threads": perf.threads,
+            "perfSummary": perf.summary,
+        });
+        let _ = self.logger.append_brake_probe(&header_json.to_string());
+
+        // Immediately subscribe Section 5 probe-only & optional groups and query current values.
+        self.activate_section5_probe_subscriptions();
         (clamped, self.probe_path.clone())
     }
 
-    fn record_probe_sample(&mut self, telemetry: &TelemetrySnapshot, now_ms: u64) {
-        if self.probe_until_ms == 0 {
+    fn activate_section5_probe_subscriptions(&mut self) {
+        let (Some(cat), Some(tr)) = (self.catalog.clone(), self.transport.clone()) else {
             return;
+        };
+        self.subs.set_group(
+            "probe_pos_can",
+            true,
+            "de.bmw.infotainment.navigation.PositioningCAN",
+            "1",
+            &["statusGpsPositionExtension"],
+            &[],
+            &cat,
+            tr.as_ref(),
+        );
+        self.subs.set_group(
+            "probe_positioning",
+            true,
+            "de.bmw.infotainment.navigation.positioning.Positioning",
+            "Main_Instance",
+            &["rawPositionData"],
+            &[],
+            &cat,
+            tr.as_ref(),
+        );
+        self.subs.set_group(
+            "probe_lane_slope",
+            true,
+            "de.bmw.chassis.VehicleModel",
+            "1",
+            &["LaneSlope"],
+            &[],
+            &cat,
+            tr.as_ref(),
+        );
+        self.subs.set_group(
+            "dyn_nav_status",
+            true,
+            "de.bmw.infotainment.navigation.navigationstatus.NavigationStatus",
+            "1",
+            &["guidingState", "nextDestinationInfo"],
+            &[],
+            &cat,
+            tr.as_ref(),
+        );
+        self.subs.set_group(
+            "dyn_efficiencytainment",
+            true,
+            "de.bmw.infotainment.drivingexcitement.Efficiencytainment",
+            "1",
+            &[
+                "statusReasonPowerUpCombustionEngine",
+                "statusPowerTrainSailing",
+                "statusPowerRelativRecuperation",
+            ],
+            &[],
+            &cat,
+            tr.as_ref(),
+        );
+
+        // Fire one-shot getters for already-available Section 5 fields so static values are captured.
+        const SECTION5_GETTERS: &[(&str, &str, &str)] = &[
+            ("de.bmw.infotainment.KombiIF", "1", "statusHUDSelection"),
+            (
+                "de.bmw.infotainment.drivingexcitement.Efficiencytainment",
+                "1",
+                "statusPowerRelativRecuperation",
+            ),
+            (
+                "de.bmw.infotainment.drivingexcitement.Efficiencytainment2",
+                "1",
+                "statusPowerRelativHybrid",
+            ),
+            (
+                "de.bmw.infotainment.navigation.navigationstatus.NavigationStatus",
+                "1",
+                "guidingState",
+            ),
+            (
+                "de.bmw.infotainment.navigation.navigationstatus.NavigationStatus",
+                "1",
+                "nextDestinationInfo",
+            ),
+        ];
+        for &(iface_name, inst_name, field_name) in SECTION5_GETTERS {
+            let (Ok(iface), Ok(inst_id), Ok(fdef)) = (
+                cat.interface(iface_name),
+                cat.instance_id(iface_name, inst_name),
+                cat.field(iface_name, field_name),
+            ) else {
+                continue;
+            };
+            if !self.subs.available.contains(&(iface.service_id, inst_id)) {
+                continue;
+            }
+            if let Some(ref getter) = fdef.getter {
+                let _ = tr.send_request(
+                    iface.service_id,
+                    inst_id,
+                    getter.id,
+                    iface.major_version,
+                    getter.reliable.unwrap_or(false),
+                    true,
+                    &[],
+                );
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn record_probe_raw_field(
+        &mut self,
+        iface: &str,
+        instance_id: u16,
+        field: &str,
+        msg_id: u16,
+        raw_payload: &[u8],
+        decoded: Result<&SomeipValue, &str>,
+        now_ms: u64,
+    ) {
+        if self.probe_raw_events >= MAX_PROBE_RAW_EVENTS {
+            return;
+        }
+        let key = (iface.to_string(), field.to_string());
+        if let Some((prev_bytes, prev_ms)) = self.probe_last_raw.get(&key) {
+            if prev_bytes.as_slice() == raw_payload
+                && now_ms.saturating_sub(*prev_ms) < PROBE_DUP_THROTTLE_MS
+            {
+                return;
+            }
+        }
+        self.probe_last_raw
+            .insert(key, (raw_payload.to_vec(), now_ms));
+        self.probe_raw_events = self.probe_raw_events.saturating_add(1);
+
+        let cap = raw_payload.len().min(512);
+        let rec = match decoded {
+            Ok(val) => serde_json::json!({
+                "kind": "sec5_signal",
+                "tMs": now_ms,
+                "iface": iface,
+                "inst": instance_id,
+                "field": field,
+                "msgId": msg_id,
+                "len": raw_payload.len(),
+                "rawHex": hex_upper(&raw_payload[..cap]),
+                "val": someip_value_to_json(val),
+            }),
+            Err(err) => serde_json::json!({
+                "kind": "sec5_signal",
+                "tMs": now_ms,
+                "iface": iface,
+                "inst": instance_id,
+                "field": field,
+                "msgId": msg_id,
+                "len": raw_payload.len(),
+                "rawHex": hex_upper(&raw_payload[..cap]),
+                "decodeErr": err,
+            }),
+        };
+        let _ = self.logger.append_brake_probe(&rec.to_string());
+    }
+
+    fn record_probe_sample(&mut self, telemetry: &TelemetrySnapshot, now_ms: u64) -> bool {
+        if self.probe_until_ms == 0 {
+            return false;
         }
         if now_ms >= self.probe_until_ms {
             self.probe_until_ms = 0;
-            let _ = self
-                .logger
-                .append_brake_probe(&format!("# probe finished lines={}", self.probe_lines));
-            return;
+            self.probe_last_raw.clear();
+            let _ = self.logger.append_brake_probe(&format!(
+                "# probe finished lines={} raw_events={}",
+                self.probe_lines, self.probe_raw_events
+            ));
+            return true;
         }
         if self.last_probe_log_ms > 0 && now_ms.saturating_sub(self.last_probe_log_ms) < 350 {
-            return;
+            return false;
         }
         self.last_probe_log_ms = now_ms;
         self.probe_lines = self.probe_lines.saturating_add(1);
@@ -6820,6 +7194,7 @@ impl SignalHub {
             },
         });
         let _ = self.logger.append_brake_probe(&rec.to_string());
+        false
     }
 
     fn poll_uds_tick(&mut self, settings: &Settings, now_ms: u64) {
@@ -7203,6 +7578,23 @@ impl SignalHub {
             .profile
             .evaluate(&telemetry, settings, &units, now_ms, &hints);
 
+        // Compute contextual engine oil warm-up countdown & turbo cool-down timer (100% local)
+        telemetry.warmup = self.warmup.update(
+            &WarmupInput {
+                oil_temp_c: telemetry.oil_temp_c,
+                coolant_temp_c: telemetry.coolant_temp_c,
+                gearbox_oil_c: telemetry.gearbox_oil_c,
+                rpm: telemetry.rpm,
+                torque_nm: telemetry.torque_nm,
+                boost_bar: telemetry.boost_bar,
+                speed_kmh: telemetry.speed_kmh,
+                engine_on: profile.engine_on,
+                vehicle_type: &profile.vehicle_type,
+                cold_oil_c: settings.cold_oil_c as f32,
+            },
+            now_ms,
+        );
+
         // Compute instantaneous efficiency (EV km/kWh & Fuel L/100km + DFCO)
         let eff_sample = EfficiencySample {
             speed_kmh: telemetry.speed_kmh.map(f64::from).unwrap_or(0.0),
@@ -7257,8 +7649,10 @@ impl SignalHub {
             now_ms,
         );
 
-        // Record 350ms JSONL brake/nav probe samples while active (and footer on expiry)
-        self.record_probe_sample(&telemetry, now_ms);
+        // Record 350ms JSONL brake/nav probe samples while active; on expiry release probe-only groups immediately
+        if self.record_probe_sample(&telemetry, now_ms) {
+            self.sync_demand(settings, self.diag_visible, now_ms);
+        }
 
         let perf = self.perf.sample(now_ms, false);
 
@@ -7619,6 +8013,7 @@ impl SignalHub {
             hazards,
             dsc_brake: dsc_diag,
             uds_stats,
+            warmup: Default::default(),
         }
     }
 
@@ -7634,6 +8029,8 @@ impl SignalHub {
         self.uds_queue.clear();
         self.uds_inflight = None;
         self.reading_uds = false;
+        self.probe_until_ms = 0;
+        self.probe_last_raw.clear();
         let _ = &self.data_dir;
     }
 

@@ -12,7 +12,10 @@ use crate::render::units_fmt::{
     bolt_width, draw_lightning_bolt, format_ev_eff, format_fuel_eff, format_power_kw, format_press,
     format_temp, FormattedEff,
 };
-use crate::types::{DomainAlert, EfficiencySnapshot, ResolvedUnits, TelemetrySnapshot, VehicleProfileSnapshot};
+use crate::types::{
+    DomainAlert, EfficiencySnapshot, ResolvedUnits, TelemetrySnapshot, VehicleProfileSnapshot,
+    WarmupCooldownSnapshot,
+};
 
 pub const DEFAULT_CONF_DIR: &str = "/var/opt/cluster-render";
 pub const ICE_CHARGE_MAX_KW: f32 = 15.0;
@@ -635,6 +638,70 @@ pub fn format_corner_right_metric(
 // Cluster Zone Painters (0x203 Panel)
 // ---------------------------------------------------------------------------
 
+/// Return `Some((phase, label))` only when warm-up or turbo cool-down is actively displaying.
+pub fn active_warmup_badge(w: &WarmupCooldownSnapshot) -> Option<(&str, &str)> {
+    let label = w.label.trim();
+    if matches!(w.phase.as_str(), "warming" | "cooldown") && !label.is_empty() {
+        Some((w.phase.as_str(), label))
+    } else {
+        None
+    }
+}
+
+fn draw_cluster_warmup_badge(
+    cv: &mut Canvas,
+    fonts: &mut FontEngine,
+    phase: &str,
+    label: &str,
+    cx: f32,
+    y0: f32,
+    max_w: f32,
+) {
+    let is_cool = phase == "cooldown";
+    let (bg, rim, dot, txt) = if is_cool {
+        (
+            Rgba::new(34, 20, 10, 224),
+            Rgba::new(255, 179, 71, 232),
+            col::AMBER,
+            Rgba::rgb(255, 214, 148),
+        )
+    } else {
+        (
+            Rgba::new(12, 24, 38, 224),
+            Rgba::new(91, 200, 255, 226),
+            col::ICY_BLUE,
+            Rgba::rgb(190, 232, 255),
+        )
+    };
+    let h = 19.0f32;
+    let dot_pad = 15.0f32;
+    let right_pad = 8.0f32;
+    let (fit, sz) = Canvas::fit_text_line(
+        fonts,
+        label,
+        (max_w - dot_pad - right_pad).max(36.0),
+        &[12.5, 11.5, 10.5],
+        FontStyle::Bold,
+    );
+    let tw = fonts.measure_text(&fit, FontStyle::Bold, sz, 0.0);
+    let bw = (dot_pad + tw + right_pad).ceil().min(max_w);
+    let x0 = (cx - bw * 0.5).clamp(2.0, (cv.w as f32 - bw - 2.0).max(2.0)).round();
+    cv.round_rect(x0 - 1.0, y0 - 1.0, bw + 2.0, h + 2.0, 7.0, col::OUTLINE);
+    cv.round_rect(x0, y0, bw, h, 6.0, bg);
+    cv.stroke_round_rect(x0 + 0.5, y0 + 0.5, bw - 1.0, h - 1.0, 5.5, 1.2, rim);
+    cv.circle(x0 + 8.0, y0 + h * 0.5, 2.6, dot);
+    cv.text(
+        fonts,
+        &fit,
+        x0 + dot_pad,
+        y0 + h - 5.0,
+        sz,
+        txt,
+        FontStyle::Bold,
+        TextAlign::Left,
+    );
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn paint_below_speed(
     cv: &mut Canvas,
@@ -645,44 +712,91 @@ pub fn paint_below_speed(
     hero_right_x: f32,
     show_line1: bool,
     show_line2: bool,
+    warmup: Option<&WarmupCooldownSnapshot>,
 ) {
     cv.clear(col::CLEAR);
-    let val_w = fonts.measure_text(&hb.hero.value, FontStyle::Num, 44.0, 0.0);
-    let bolt_h = 28.0f32;
+    let badge = warmup.and_then(active_warmup_badge);
+    let compact_for_badge = badge.is_some() && show_line1 && show_line2;
+
+    let hero_sz = if compact_for_badge { 37.0 } else { 44.0 };
+    let hero_y = if compact_for_badge { 34.0 } else { 43.0 };
+    let val_w = fonts.measure_text(&hb.hero.value, FontStyle::Num, hero_sz, 0.0);
+    let bolt_h = if compact_for_badge { 23.0 } else { 28.0 };
     let bolt_w = if hb.hero.bolt { bolt_width(bolt_h) + 5.0 } else { 0.0 };
-    let rx = if show_line1 {
-        hero_right_x.max(6.0 + bolt_w + val_w.ceil())
+    let unit_sz = if compact_for_badge {
+        if hb.hero.unit.len() > 6 { 15.0 } else { 18.0 }
+    } else if hb.hero.unit.len() > 6 {
+        17.0
     } else {
-        hero_right_x
+        21.0
+    };
+    let unit_w = if hb.hero.unit.is_empty() {
+        0.0
+    } else {
+        fonts.measure_text(&hb.hero.unit, FontStyle::Bold, unit_sz, 0.0)
+    };
+    let unit_gap = if hb.hero.unit.is_empty() { 0.0 } else { 6.0 };
+    let max_rx = (cv.w as f32 - 6.0 - unit_gap - unit_w).max(6.0 + bolt_w + val_w.ceil());
+    let rx = if show_line1 {
+        if !reserve_gear_slot {
+            // Center the full `[bolt][value] [unit]` hero group inside `below_speed`
+            // so wide units (`MPG`, `mi/kWh`, `L/100km`) never clip at the right edge.
+            let total_w = bolt_w + val_w + unit_gap + unit_w;
+            let centered_rx = ((cv.w as f32 - total_w) * 0.5 + bolt_w + val_w).round();
+            centered_rx.min(max_rx).max(6.0 + bolt_w + val_w.ceil())
+        } else {
+            hero_right_x.min(max_rx).max(6.0 + bolt_w + val_w.ceil())
+        }
+    } else {
+        hero_right_x.min(max_rx)
     };
     if show_line1 {
         if hb.hero.bolt {
             let bx = (rx - val_w - bolt_w).max(4.0).round();
-            draw_lightning_bolt(cv, bx, 13.0, hb.hero_col, bolt_h);
+            let by = if compact_for_badge { 10.0 } else { 13.0 };
+            draw_lightning_bolt(cv, bx, by, hb.hero_col, bolt_h);
         }
-        cv.text_outlined(fonts, &hb.hero.value, rx, 43.0, 44.0, hb.hero_col, FontStyle::Num, TextAlign::Right);
-        let unit_sz = if hb.hero.unit.len() > 6 { 17.0 } else { 21.0 };
-        cv.text_outlined(fonts, &hb.hero.unit, rx + 7.0, 39.0, unit_sz, hb.hero_unit_col, FontStyle::Bold, TextAlign::Left);
+        cv.text_outlined(fonts, &hb.hero.value, rx, hero_y, hero_sz, hb.hero_col, FontStyle::Num, TextAlign::Right);
+        let unit_y = if compact_for_badge { 31.0 } else { 39.0 };
+        if !hb.hero.unit.is_empty() {
+            cv.text_outlined(fonts, &hb.hero.unit, rx + unit_gap, unit_y, unit_sz, hb.hero_unit_col, FontStyle::Bold, TextAlign::Left);
+        }
     }
 
-    let line2_y = if show_line1 { 75.0 } else { 44.0 };
+    let line2_y = if compact_for_badge {
+        56.0
+    } else if show_line1 {
+        75.0
+    } else if badge.is_some() {
+        36.0
+    } else {
+        44.0
+    };
+    let sub_sizes: &[f32] = if compact_for_badge {
+        &[17.5, 16.0, 14.5, 13.5]
+    } else if reserve_gear_slot {
+        &[21.0, 19.0, 17.0, 15.0]
+    } else {
+        &[22.0, 20.0, 18.0, 16.0]
+    };
     if show_line2 {
-        let sub_bolt_h = 17.0f32;
+        let sub_bolt_h = if compact_for_badge { 14.0 } else { 17.0 };
         let sub_bolt_pad = if hb.sub_bolt { bolt_width(sub_bolt_h) + 4.0 } else { 0.0 };
         if reserve_gear_slot {
             let max_w = (rx + 16.0 - sub_bolt_pad).max(40.0);
-            let (fit, sz) = Canvas::fit_text_line(fonts, &hb.sub_text, max_w, &[21.0, 19.0, 17.0, 15.0], FontStyle::Bold);
+            let (fit, sz) = Canvas::fit_text_line(fonts, &hb.sub_text, max_w, sub_sizes, FontStyle::Bold);
             let sw = cv.text_outlined(fonts, &fit, rx + 22.0, line2_y, sz, hb.sub_col, FontStyle::Bold, TextAlign::Right);
             if hb.sub_bolt {
                 let bx = (rx + 22.0 - sw - sub_bolt_pad).max(2.0).round();
                 draw_lightning_bolt(cv, bx, line2_y - sub_bolt_h + 1.0, hb.sub_col, sub_bolt_h);
             }
             if !gear_str.is_empty() {
-                cv.text_outlined(fonts, gear_str, rx + 32.0, line2_y, 22.0, col::WHITE, FontStyle::Bold, TextAlign::Left);
+                let g_sz = if compact_for_badge { 18.5 } else { 22.0 };
+                cv.text_outlined(fonts, gear_str, rx + 32.0, line2_y, g_sz, col::WHITE, FontStyle::Bold, TextAlign::Left);
             }
         } else {
             let max_w = (cv.w as f32 - 12.0 - sub_bolt_pad).max(40.0);
-            let (fit, sz) = Canvas::fit_text_line(fonts, &hb.sub_text, max_w, &[22.0, 20.0, 18.0, 16.0], FontStyle::Bold);
+            let (fit, sz) = Canvas::fit_text_line(fonts, &hb.sub_text, max_w, sub_sizes, FontStyle::Bold);
             if hb.sub_bolt {
                 let tw = fonts.measure_text(&fit, FontStyle::Bold, sz, 0.0);
                 let total_w = sub_bolt_pad + tw;
@@ -694,7 +808,29 @@ pub fn paint_below_speed(
             }
         }
     } else if !gear_str.is_empty() {
-        cv.text_outlined(fonts, gear_str, (cv.w / 2) as f32, line2_y, 24.0, col::WHITE, FontStyle::Bold, TextAlign::Center);
+        let g_y = if badge.is_some() && !show_line1 { 36.0 } else { line2_y };
+        cv.text_outlined(fonts, gear_str, (cv.w / 2) as f32, g_y, 24.0, col::WHITE, FontStyle::Bold, TextAlign::Center);
+    }
+
+    if let Some((phase, label)) = badge {
+        let pill_y = if compact_for_badge {
+            63.0
+        } else if show_line1 {
+            56.0
+        } else if show_line2 || !gear_str.is_empty() {
+            49.0
+        } else {
+            32.0
+        };
+        draw_cluster_warmup_badge(
+            cv,
+            fonts,
+            phase,
+            label,
+            (cv.w / 2) as f32,
+            pill_y,
+            (cv.w as f32 - 8.0).max(60.0),
+        );
     }
 }
 

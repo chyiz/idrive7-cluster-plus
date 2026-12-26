@@ -1,6 +1,6 @@
 //! Phase N2 Domain Engines & Telemetry Runtime (`SignalHub`, `SleepGuard`, `VehicleProfile`,
 //! `EfficiencyTracker`, `MediaTracker`, `NavTracker`, `HudAlertTracker`, `HudLeftYieldTracker`,
-//! `Units`, `PerfSampler`).
+//! `WarmupTracker`, `Units`, `PerfSampler`).
 
 pub mod efficiency;
 pub mod hud_alerts;
@@ -12,6 +12,7 @@ pub mod signal_hub;
 pub mod sleep_guard;
 pub mod units;
 pub mod vehicle_profile;
+pub mod warmup;
 
 use std::env;
 use std::path::{Path, PathBuf};
@@ -41,11 +42,13 @@ impl DomainRuntime {
             .unwrap_or_else(|_| PathBuf::from(DEFAULT_MGU_CATALOG_PATH));
 
         let catalog = if catalog_path.exists() {
-            match SomeipCatalog::from_file(&catalog_path) {
+            match SomeipCatalog::from_file_for_manifest(&catalog_path) {
                 Ok(c) => {
                     logger.info(&format!(
-                        "loaded SOME/IP catalog from {}",
-                        catalog_path.display()
+                        "loaded SOME/IP catalog from {} ({} interfaces, {} datatypes)",
+                        catalog_path.display(),
+                        c.interfaces.len(),
+                        c.datatypes.len()
                     ));
                     Some(Arc::new(c))
                 }

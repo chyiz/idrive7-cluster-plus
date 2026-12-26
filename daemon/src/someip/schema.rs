@@ -1,13 +1,14 @@
 //! Runtime SOME/IP interface catalog loader for BMW MGU `/etc/oap/someip/someip-interfaces.json`
 //! (and host fixtures such as `design/resources/g30-someip-interfaces.json`).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fmt;
-use std::fs;
+use std::fs::File;
+use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 
-use serde::Deserialize;
-use serde_json::Value;
+use serde::de::{self, DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer};
 
 pub const DEFAULT_MGU_CATALOG_PATH: &str = "/etc/oap/someip/someip-interfaces.json";
 
@@ -186,16 +187,143 @@ pub struct SomeipCatalog {
     dispatch: HashMap<(u16, u16), DispatchTarget>,
 }
 
-// --- Raw JSON deserialization types ---
+// --- Streaming zero-DOM serde deserialization types ---
 
-#[derive(Deserialize)]
-struct RawCatalog {
-    #[serde(default)]
-    datatypes: HashMap<String, Value>,
-    #[serde(default)]
-    interfaces: HashMap<String, RawInterface>,
-    #[serde(default, rename = "instanceIDs")]
-    instance_ids: HashMap<String, HashMap<String, u16>>,
+fn is_primitive_type(name: &str) -> bool {
+    matches!(
+        name,
+        "Bool"
+            | "Boolean"
+            | "Int8"
+            | "UInt8"
+            | "Int16"
+            | "UInt16"
+            | "Int32"
+            | "UInt32"
+            | "Int64"
+            | "UInt64"
+            | "Float"
+            | "Double"
+            | "ByteBuffer"
+            | "Utf8D"
+            | "Utf8F"
+            | "Utf16D"
+            | "Utf16F"
+            | "String"
+    )
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn trim_allocator_heap() {
+    extern "C" {
+        fn malloc_trim(pad: libc::size_t) -> libc::c_int;
+    }
+    unsafe {
+        malloc_trim(0);
+    }
+}
+
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+fn trim_allocator_heap() {}
+
+struct LenientI64(Option<i64>);
+
+impl<'de> Deserialize<'de> for LenientI64 {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = LenientI64;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("integer enum value")
+            }
+            fn visit_i64<E>(self, v: i64) -> Result<Self::Value, E> {
+                Ok(LenientI64(Some(v)))
+            }
+            fn visit_u64<E>(self, v: u64) -> Result<Self::Value, E> {
+                Ok(LenientI64(Some(v as i64)))
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(LenientI64(None))
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(LenientI64(None))
+            }
+            fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(LenientI64(None))
+            }
+            fn visit_none<E>(self) -> Result<Self::Value, E> {
+                Ok(LenientI64(None))
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(LenientI64(None))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(LenientI64(None))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(LenientI64(None))
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+struct LenientU64(Option<u64>);
+
+impl<'de> Deserialize<'de> for LenientU64 {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = LenientU64;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("unsigned integer")
+            }
+            fn visit_u64<E>(self, v: u64) -> Result<Self::Value, E> {
+                Ok(LenientU64(Some(v)))
+            }
+            fn visit_i64<E>(self, v: i64) -> Result<Self::Value, E> {
+                Ok(LenientU64(u64::try_from(v).ok()))
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(LenientU64(None))
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(LenientU64(None))
+            }
+            fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(LenientU64(None))
+            }
+            fn visit_none<E>(self) -> Result<Self::Value, E> {
+                Ok(LenientU64(None))
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(LenientU64(None))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(LenientU64(None))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(LenientU64(None))
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+fn opt_u8(v: Option<LenientU64>) -> Option<u8> {
+    v.and_then(|x| x.0).and_then(|n| u8::try_from(n).ok())
+}
+
+fn opt_u16(v: Option<LenientU64>) -> Option<u16> {
+    v.and_then(|x| x.0).and_then(|n| u16::try_from(n).ok())
+}
+
+fn opt_u32(v: Option<LenientU64>) -> Option<u32> {
+    v.and_then(|x| x.0).and_then(|n| u32::try_from(n).ok())
 }
 
 #[derive(Deserialize)]
@@ -207,224 +335,1006 @@ struct RawVersion {
 }
 
 #[derive(Deserialize)]
-struct RawInterface {
+struct RawEndpoint {
     #[serde(default)]
-    name: String,
-    #[serde(rename = "serviceId")]
-    service_id: u16,
+    id: Option<LenientU64>,
     #[serde(default)]
-    version: Option<RawVersion>,
-    #[serde(default)]
-    fields: HashMap<String, Value>,
-    #[serde(default)]
-    methods: HashMap<String, Value>,
-    #[serde(default)]
-    events: HashMap<String, Value>,
+    reliable: Option<bool>,
 }
 
-fn parse_u8(v: Option<&Value>) -> Option<u8> {
-    v.and_then(Value::as_u64).and_then(|n| u8::try_from(n).ok())
-}
-
-fn parse_u16(v: Option<&Value>) -> Option<u16> {
-    v.and_then(Value::as_u64).and_then(|n| u16::try_from(n).ok())
-}
-
-fn parse_u32(v: Option<&Value>) -> Option<u32> {
-    v.and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok())
-}
-
-fn parse_attrs(obj: &serde_json::Map<String, Value>) -> WireAttrs {
-    WireAttrs {
-        dimension: parse_u8(obj.get("dimension")).unwrap_or(0),
-        array_length_width: parse_u8(obj.get("arrayLengthWidth")),
-        array_min_length: parse_u32(obj.get("arrayMinLength")),
-        array_max_length: parse_u32(obj.get("arrayMaxLength")),
-        string_encoding: obj
-            .get("stringEncoding")
-            .and_then(Value::as_str)
-            .map(ToOwned::to_owned),
-        string_length: parse_u32(obj.get("stringLength")),
-        string_length_width: parse_u8(obj.get("stringLengthWidth")),
-        bit_width: parse_u8(obj.get("bitWidth")),
-        alias: obj
-            .get("alias")
-            .and_then(Value::as_str)
-            .map(ToOwned::to_owned),
+impl RawEndpoint {
+    fn into_def(self) -> Option<EndpointDef> {
+        Some(EndpointDef {
+            id: opt_u16(self.id)?,
+            reliable: self.reliable,
+        })
     }
 }
 
-fn parse_params(arr: Option<&Value>) -> Vec<ParamDef> {
-    let Some(list) = arr.and_then(Value::as_array) else {
-        return Vec::new();
-    };
-    let mut out = Vec::with_capacity(list.len());
-    for item in list {
-        let Some(obj) = item.as_object() else {
-            continue;
-        };
-        let Some(data_ref) = obj.get("dataRef").and_then(Value::as_str) else {
-            continue;
-        };
-        let name = obj
-            .get("name")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        out.push(ParamDef {
-            name,
-            data_ref: data_ref.to_string(),
-            attrs: parse_attrs(obj),
-        });
-    }
-    out
+#[derive(Deserialize)]
+struct RawNotifier {
+    #[serde(default)]
+    id: Option<LenientU64>,
+    #[serde(default)]
+    reliable: Option<bool>,
+    #[serde(default)]
+    eventgroups: Vec<LenientU64>,
 }
 
-fn parse_datatype(full_name: &str, val: &Value) -> Option<DataTypeDef> {
-    let obj = val.as_object()?;
-    let ty = obj.get("type").and_then(Value::as_str)?;
-    let name = obj
-        .get("name")
-        .and_then(Value::as_str)
-        .unwrap_or(full_name)
-        .to_string();
-    let kind = match ty {
-        "struct" => {
-            let extends = obj
-                .get("extends")
-                .and_then(Value::as_str)
-                .map(ToOwned::to_owned);
-            let mut members = Vec::new();
-            if let Some(list) = obj.get("members").and_then(Value::as_array) {
-                for m in list {
-                    let Some(mo) = m.as_object() else {
-                        continue;
-                    };
-                    let Some(mname) = mo.get("name").and_then(Value::as_str) else {
-                        continue;
-                    };
-                    let Some(data_ref) = mo.get("dataRef").and_then(Value::as_str) else {
-                        continue;
-                    };
-                    members.push(StructMemberDef {
-                        name: mname.to_string(),
-                        data_ref: data_ref.to_string(),
-                        attrs: parse_attrs(mo),
-                    });
-                }
-            }
-            DataTypeKind::Struct { extends, members }
-        }
-        "enum" => {
-            let extends = obj
-                .get("extends")
-                .and_then(Value::as_str)
-                .map(ToOwned::to_owned);
-            let enum_width = parse_u8(obj.get("enumWidth"));
-            let bit_width = parse_u8(obj.get("bitWidth"));
-            let mut items = BTreeMap::new();
-            let mut by_value = HashMap::new();
-            if let Some(map) = obj.get("items").and_then(Value::as_object) {
-                for (k, v) in map {
-                    if let Some(num) = v.as_i64() {
-                        items.insert(k.clone(), num);
+impl RawNotifier {
+    fn into_def(self) -> Option<NotifierDef> {
+        Some(NotifierDef {
+            id: opt_u16(self.id)?,
+            eventgroups: self
+                .eventgroups
+                .into_iter()
+                .filter_map(|x| opt_u16(Some(x)))
+                .collect(),
+            reliable: self.reliable,
+        })
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawMember {
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    data_ref: Option<String>,
+    #[serde(default)]
+    dimension: Option<LenientU64>,
+    #[serde(default)]
+    array_length_width: Option<LenientU64>,
+    #[serde(default)]
+    array_min_length: Option<LenientU64>,
+    #[serde(default)]
+    array_max_length: Option<LenientU64>,
+    #[serde(default)]
+    string_encoding: Option<String>,
+    #[serde(default)]
+    string_length: Option<LenientU64>,
+    #[serde(default)]
+    string_length_width: Option<LenientU64>,
+    #[serde(default)]
+    bit_width: Option<LenientU64>,
+    #[serde(default)]
+    alias: Option<String>,
+}
+
+impl RawMember {
+    fn into_attrs(self) -> (Option<String>, Option<String>, WireAttrs) {
+        let attrs = WireAttrs {
+            dimension: opt_u8(self.dimension).unwrap_or(0),
+            array_length_width: opt_u8(self.array_length_width),
+            array_min_length: opt_u32(self.array_min_length),
+            array_max_length: opt_u32(self.array_max_length),
+            string_encoding: self.string_encoding,
+            string_length: opt_u32(self.string_length),
+            string_length_width: opt_u8(self.string_length_width),
+            bit_width: opt_u8(self.bit_width),
+            alias: self.alias,
+        };
+        (self.name, self.data_ref, attrs)
+    }
+
+    fn into_param(self) -> Option<ParamDef> {
+        let (name, data_ref, attrs) = self.into_attrs();
+        Some(ParamDef {
+            name: name.unwrap_or_default(),
+            data_ref: data_ref?,
+            attrs,
+        })
+    }
+
+    fn into_struct_member(self) -> Option<StructMemberDef> {
+        let (name, data_ref, attrs) = self.into_attrs();
+        Some(StructMemberDef {
+            name: name?,
+            data_ref: data_ref?,
+            attrs,
+        })
+    }
+
+    fn into_union_member(self) -> Option<UnionMemberDef> {
+        let (name, data_ref, attrs) = self.into_attrs();
+        Some(UnionMemberDef {
+            name: name?,
+            data_ref: data_ref?,
+            attrs,
+        })
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawField {
+    #[serde(default)]
+    data_ref: Option<String>,
+    #[serde(default)]
+    getter: Option<RawEndpoint>,
+    #[serde(default)]
+    setter: Option<RawEndpoint>,
+    #[serde(default)]
+    notifier: Option<RawNotifier>,
+    #[serde(default)]
+    dimension: Option<LenientU64>,
+    #[serde(default)]
+    array_length_width: Option<LenientU64>,
+    #[serde(default)]
+    array_min_length: Option<LenientU64>,
+    #[serde(default)]
+    array_max_length: Option<LenientU64>,
+    #[serde(default)]
+    string_encoding: Option<String>,
+    #[serde(default)]
+    string_length: Option<LenientU64>,
+    #[serde(default)]
+    string_length_width: Option<LenientU64>,
+    #[serde(default)]
+    bit_width: Option<LenientU64>,
+    #[serde(default)]
+    alias: Option<String>,
+}
+
+impl RawField {
+    fn into_def(self, fname: String) -> Option<FieldDef> {
+        let data_ref = self.data_ref?;
+        let attrs = WireAttrs {
+            dimension: opt_u8(self.dimension).unwrap_or(0),
+            array_length_width: opt_u8(self.array_length_width),
+            array_min_length: opt_u32(self.array_min_length),
+            array_max_length: opt_u32(self.array_max_length),
+            string_encoding: self.string_encoding,
+            string_length: opt_u32(self.string_length),
+            string_length_width: opt_u8(self.string_length_width),
+            bit_width: opt_u8(self.bit_width),
+            alias: self.alias,
+        };
+        Some(FieldDef {
+            name: fname,
+            data_ref,
+            attrs,
+            getter: self.getter.and_then(RawEndpoint::into_def),
+            setter: self.setter.and_then(RawEndpoint::into_def),
+            notifier: self.notifier.and_then(RawNotifier::into_def),
+        })
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawMethod {
+    #[serde(default)]
+    method_id: Option<LenientU64>,
+    #[serde(default)]
+    fire_and_forget: bool,
+    #[serde(default)]
+    reliable: Option<bool>,
+    #[serde(default)]
+    inputs: Vec<RawMember>,
+    #[serde(default)]
+    outputs: Vec<RawMember>,
+}
+
+impl RawMethod {
+    fn into_def(self, mname: String) -> Option<MethodDef> {
+        Some(MethodDef {
+            name: mname,
+            method_id: opt_u16(self.method_id)?,
+            fire_and_forget: self.fire_and_forget,
+            reliable: self.reliable,
+            inputs: self
+                .inputs
+                .into_iter()
+                .filter_map(RawMember::into_param)
+                .collect(),
+            outputs: self
+                .outputs
+                .into_iter()
+                .filter_map(RawMember::into_param)
+                .collect(),
+        })
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawEvent {
+    #[serde(default)]
+    event_id: Option<LenientU64>,
+    #[serde(default)]
+    eventgroups: Vec<LenientU64>,
+    #[serde(default)]
+    selective: bool,
+    #[serde(default)]
+    reliable: Option<bool>,
+    #[serde(default)]
+    outputs: Vec<RawMember>,
+}
+
+impl RawEvent {
+    fn into_def(self, ename: String) -> Option<EventDef> {
+        Some(EventDef {
+            name: ename,
+            event_id: opt_u16(self.event_id)?,
+            eventgroups: self
+                .eventgroups
+                .into_iter()
+                .filter_map(|x| opt_u16(Some(x)))
+                .collect(),
+            selective: self.selective,
+            reliable: self.reliable,
+            outputs: self
+                .outputs
+                .into_iter()
+                .filter_map(RawMember::into_param)
+                .collect(),
+        })
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawDataType {
+    #[serde(rename = "type", default)]
+    ty: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    extends: Option<String>,
+    #[serde(default)]
+    members: Vec<RawMember>,
+    #[serde(default)]
+    enum_width: Option<LenientU64>,
+    #[serde(default)]
+    bit_width: Option<LenientU64>,
+    #[serde(default)]
+    items: BTreeMap<String, LenientI64>,
+    #[serde(default)]
+    data_ref: Option<String>,
+    #[serde(default)]
+    key_data_ref: Option<String>,
+    #[serde(default)]
+    value_data_ref: Option<String>,
+    #[serde(default)]
+    union_length_width: Option<LenientU64>,
+    #[serde(default)]
+    union_type_width: Option<LenientU64>,
+    #[serde(default)]
+    dimension: Option<LenientU64>,
+    #[serde(default)]
+    array_length_width: Option<LenientU64>,
+    #[serde(default)]
+    array_min_length: Option<LenientU64>,
+    #[serde(default)]
+    array_max_length: Option<LenientU64>,
+    #[serde(default)]
+    string_encoding: Option<String>,
+    #[serde(default)]
+    string_length: Option<LenientU64>,
+    #[serde(default)]
+    string_length_width: Option<LenientU64>,
+    #[serde(default)]
+    alias: Option<String>,
+}
+
+impl RawDataType {
+    fn into_def(self, full_name: &str) -> Option<DataTypeDef> {
+        let ty = self.ty?;
+        let name = self
+            .name
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| full_name.to_string());
+        let attrs = WireAttrs {
+            dimension: opt_u8(self.dimension).unwrap_or(0),
+            array_length_width: opt_u8(self.array_length_width),
+            array_min_length: opt_u32(self.array_min_length),
+            array_max_length: opt_u32(self.array_max_length),
+            string_encoding: self.string_encoding,
+            string_length: opt_u32(self.string_length),
+            string_length_width: opt_u8(self.string_length_width),
+            bit_width: opt_u8(self.bit_width),
+            alias: self.alias,
+        };
+        let kind = match ty.as_str() {
+            "struct" => DataTypeKind::Struct {
+                extends: self.extends,
+                members: self
+                    .members
+                    .into_iter()
+                    .filter_map(RawMember::into_struct_member)
+                    .collect(),
+            },
+            "enum" => {
+                let mut items = BTreeMap::new();
+                let mut by_value = HashMap::with_capacity(self.items.len());
+                for (k, v) in self.items {
+                    if let Some(num) = v.0 {
                         by_value.entry(num).or_insert_with(|| k.clone());
-                    } else if let Some(u) = v.as_u64() {
-                        let num = u as i64;
-                        items.insert(k.clone(), num);
-                        by_value.entry(num).or_insert_with(|| k.clone());
+                        items.insert(k, num);
                     }
                 }
-            }
-            DataTypeKind::Enum {
-                extends,
-                enum_width,
-                bit_width,
-                items,
-                by_value,
-            }
-        }
-        "typedef" => {
-            let data_ref = obj.get("dataRef").and_then(Value::as_str)?.to_string();
-            DataTypeKind::Typedef {
-                data_ref,
-                attrs: parse_attrs(obj),
-            }
-        }
-        "array" => {
-            let data_ref = obj.get("dataRef").and_then(Value::as_str)?.to_string();
-            let mut attrs = parse_attrs(obj);
-            if attrs.dimension == 0 {
-                attrs.dimension = 1;
-            }
-            DataTypeKind::Array { data_ref, attrs }
-        }
-        "union" => {
-            let union_length_width = parse_u8(obj.get("unionLengthWidth"));
-            let union_type_width = parse_u8(obj.get("unionTypeWidth"));
-            let mut members = Vec::new();
-            if let Some(list) = obj.get("members").and_then(Value::as_array) {
-                for m in list {
-                    let Some(mo) = m.as_object() else {
-                        continue;
-                    };
-                    let Some(mname) = mo.get("name").and_then(Value::as_str) else {
-                        continue;
-                    };
-                    let Some(data_ref) = mo.get("dataRef").and_then(Value::as_str) else {
-                        continue;
-                    };
-                    members.push(UnionMemberDef {
-                        name: mname.to_string(),
-                        data_ref: data_ref.to_string(),
-                        attrs: parse_attrs(mo),
-                    });
+                DataTypeKind::Enum {
+                    extends: self.extends,
+                    enum_width: opt_u8(self.enum_width),
+                    bit_width: attrs.bit_width,
+                    items,
+                    by_value,
                 }
             }
-            DataTypeKind::Union {
-                members,
-                union_length_width,
-                union_type_width,
+            "typedef" => DataTypeKind::Typedef {
+                data_ref: self.data_ref?,
+                attrs,
+            },
+            "array" => {
+                let mut arr_attrs = attrs;
+                if arr_attrs.dimension == 0 {
+                    arr_attrs.dimension = 1;
+                }
+                DataTypeKind::Array {
+                    data_ref: self.data_ref?,
+                    attrs: arr_attrs,
+                }
             }
-        }
-        "map" => {
-            let key_data_ref = obj.get("keyDataRef").and_then(Value::as_str)?.to_string();
-            let value_data_ref = obj.get("valueDataRef").and_then(Value::as_str)?.to_string();
-            DataTypeKind::Map {
-                key_data_ref,
-                value_data_ref,
-            }
-        }
-        _ => return None,
-    };
-    Some(DataTypeDef { name, kind })
+            "union" => DataTypeKind::Union {
+                members: self
+                    .members
+                    .into_iter()
+                    .filter_map(RawMember::into_union_member)
+                    .collect(),
+                union_length_width: opt_u8(self.union_length_width),
+                union_type_width: opt_u8(self.union_type_width),
+            },
+            "map" => DataTypeKind::Map {
+                key_data_ref: self.key_data_ref?,
+                value_data_ref: self.value_data_ref?,
+            },
+            _ => return None,
+        };
+        Some(DataTypeDef { name, kind })
+    }
 }
 
-fn parse_endpoint(val: Option<&Value>) -> Option<EndpointDef> {
-    let obj = val?.as_object()?;
-    let id = parse_u16(obj.get("id"))?;
-    let reliable = obj.get("reliable").and_then(Value::as_bool);
-    Some(EndpointDef { id, reliable })
+/// Optional interface & member filter applied during streaming catalog load.
+struct MemberFilter<'a> {
+    fields: HashSet<&'a str>,
+    methods: HashSet<&'a str>,
+    events: HashSet<&'a str>,
 }
 
-fn parse_notifier(val: Option<&Value>) -> Option<NotifierDef> {
-    let obj = val?.as_object()?;
-    let id = parse_u16(obj.get("id"))?;
-    let reliable = obj.get("reliable").and_then(Value::as_bool);
-    let eventgroups = obj
-        .get("eventgroups")
-        .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|x| parse_u16(Some(x)))
-                .collect::<Vec<_>>()
+enum StreamFilter<'a> {
+    /// Keep all members of the listed interfaces.
+    Interfaces(&'a HashSet<&'a str>),
+    /// Keep only interfaces and specific fields/methods/events listed in the map.
+    Manifest(HashMap<&'a str, MemberFilter<'a>>),
+}
+
+impl<'a> StreamFilter<'a> {
+    fn from_manifest(specs: &'a [ClusterInterfaceSpec]) -> Self {
+        let mut map: HashMap<&'a str, MemberFilter<'a>> = HashMap::with_capacity(specs.len());
+        for spec in specs {
+            let entry = map
+                .entry(spec.interface)
+                .or_insert_with(|| MemberFilter {
+                    fields: HashSet::new(),
+                    methods: HashSet::new(),
+                    events: HashSet::new(),
+                });
+            entry.fields.extend(spec.fields.iter().copied());
+            entry.methods.extend(spec.methods.iter().copied());
+            entry.events.extend(spec.events.iter().copied());
+        }
+        StreamFilter::Manifest(map)
+    }
+
+    fn accepts_interface(&self, iface: &str) -> bool {
+        match self {
+            StreamFilter::Interfaces(set) => set.contains(iface),
+            StreamFilter::Manifest(map) => map.contains_key(iface),
+        }
+    }
+
+    fn member_filter(&self, iface: &str) -> Option<&MemberFilter<'a>> {
+        match self {
+            StreamFilter::Interfaces(_) => None,
+            StreamFilter::Manifest(map) => map.get(iface),
+        }
+    }
+}
+
+// --- Streaming DeserializeSeed helpers ---
+
+struct InstanceIdsSeed<'a> {
+    filter: Option<&'a StreamFilter<'a>>,
+}
+
+impl<'de, 'a> DeserializeSeed<'de> for InstanceIdsSeed<'a> {
+    type Value = HashMap<String, HashMap<String, u16>>;
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+        struct V<'a> {
+            filter: Option<&'a StreamFilter<'a>>,
+        }
+        impl<'de, 'a> Visitor<'de> for V<'a> {
+            type Value = HashMap<String, HashMap<String, u16>>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("instanceIDs map")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut out = HashMap::new();
+                while let Some(iface) = map.next_key::<String>()? {
+                    let keep = self
+                        .filter
+                        .map(|f| f.accepts_interface(&iface))
+                        .unwrap_or(true);
+                    if keep {
+                        let insts = map.next_value::<HashMap<String, u16>>()?;
+                        out.insert(iface, insts);
+                    } else {
+                        let _ = map.next_value::<IgnoredAny>()?;
+                    }
+                }
+                Ok(out)
+            }
+        }
+        deserializer.deserialize_map(V {
+            filter: self.filter,
         })
-        .unwrap_or_default();
-    Some(NotifierDef {
-        id,
-        eventgroups,
-        reliable,
-    })
+    }
+}
+
+struct FieldsMapSeed<'a> {
+    members: Option<&'a MemberFilter<'a>>,
+}
+
+impl<'de, 'a> DeserializeSeed<'de> for FieldsMapSeed<'a> {
+    type Value = HashMap<String, FieldDef>;
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+        struct V<'a> {
+            members: Option<&'a MemberFilter<'a>>,
+        }
+        impl<'de, 'a> Visitor<'de> for V<'a> {
+            type Value = HashMap<String, FieldDef>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("interface fields map")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut out = HashMap::new();
+                while let Some(fname) = map.next_key::<String>()? {
+                    let keep = self
+                        .members
+                        .map(|m| m.fields.contains(fname.as_str()))
+                        .unwrap_or(true);
+                    if keep {
+                        if let Some(raw) = map.next_value::<Option<RawField>>()? {
+                            if let Some(def) = raw.into_def(fname.clone()) {
+                                out.insert(fname, def);
+                            }
+                        }
+                    } else {
+                        let _ = map.next_value::<IgnoredAny>()?;
+                    }
+                }
+                Ok(out)
+            }
+        }
+        deserializer.deserialize_map(V {
+            members: self.members,
+        })
+    }
+}
+
+struct MethodsMapSeed<'a> {
+    members: Option<&'a MemberFilter<'a>>,
+}
+
+impl<'de, 'a> DeserializeSeed<'de> for MethodsMapSeed<'a> {
+    type Value = HashMap<String, MethodDef>;
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+        struct V<'a> {
+            members: Option<&'a MemberFilter<'a>>,
+        }
+        impl<'de, 'a> Visitor<'de> for V<'a> {
+            type Value = HashMap<String, MethodDef>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("interface methods map")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut out = HashMap::new();
+                while let Some(mname) = map.next_key::<String>()? {
+                    let keep = self
+                        .members
+                        .map(|m| m.methods.contains(mname.as_str()))
+                        .unwrap_or(true);
+                    if keep {
+                        if let Some(raw) = map.next_value::<Option<RawMethod>>()? {
+                            if let Some(def) = raw.into_def(mname.clone()) {
+                                out.insert(mname, def);
+                            }
+                        }
+                    } else {
+                        let _ = map.next_value::<IgnoredAny>()?;
+                    }
+                }
+                Ok(out)
+            }
+        }
+        deserializer.deserialize_map(V {
+            members: self.members,
+        })
+    }
+}
+
+struct EventsMapSeed<'a> {
+    members: Option<&'a MemberFilter<'a>>,
+}
+
+impl<'de, 'a> DeserializeSeed<'de> for EventsMapSeed<'a> {
+    type Value = HashMap<String, EventDef>;
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+        struct V<'a> {
+            members: Option<&'a MemberFilter<'a>>,
+        }
+        impl<'de, 'a> Visitor<'de> for V<'a> {
+            type Value = HashMap<String, EventDef>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("interface events map")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut out = HashMap::new();
+                while let Some(ename) = map.next_key::<String>()? {
+                    let keep = self
+                        .members
+                        .map(|m| m.events.contains(ename.as_str()))
+                        .unwrap_or(true);
+                    if keep {
+                        if let Some(raw) = map.next_value::<Option<RawEvent>>()? {
+                            if let Some(def) = raw.into_def(ename.clone()) {
+                                out.insert(ename, def);
+                            }
+                        }
+                    } else {
+                        let _ = map.next_value::<IgnoredAny>()?;
+                    }
+                }
+                Ok(out)
+            }
+        }
+        deserializer.deserialize_map(V {
+            members: self.members,
+        })
+    }
+}
+
+struct SingleInterfaceSeed<'a> {
+    if_name: String,
+    members: Option<&'a MemberFilter<'a>>,
+}
+
+impl<'de, 'a> DeserializeSeed<'de> for SingleInterfaceSeed<'a> {
+    type Value = InterfaceDef;
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+        struct V<'a> {
+            if_name: String,
+            members: Option<&'a MemberFilter<'a>>,
+        }
+        impl<'de, 'a> Visitor<'de> for V<'a> {
+            type Value = InterfaceDef;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("interface object")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut name = String::new();
+                let mut service_id: Option<u16> = None;
+                let mut version: Option<RawVersion> = None;
+                let mut fields = HashMap::new();
+                let mut methods = HashMap::new();
+                let mut events = HashMap::new();
+
+                while let Some(key) = map.next_key::<String>()? {
+                    match key.as_str() {
+                        "name" => name = map.next_value::<String>()?,
+                        "serviceId" => service_id = Some(map.next_value::<u16>()?),
+                        "version" => version = map.next_value::<Option<RawVersion>>()?,
+                        "fields" => {
+                            fields = map.next_value_seed(FieldsMapSeed {
+                                members: self.members,
+                            })?;
+                        }
+                        "methods" => {
+                            methods = map.next_value_seed(MethodsMapSeed {
+                                members: self.members,
+                            })?;
+                        }
+                        "events" => {
+                            events = map.next_value_seed(EventsMapSeed {
+                                members: self.members,
+                            })?;
+                        }
+                        _ => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+
+                let service_id =
+                    service_id.ok_or_else(|| de::Error::missing_field("serviceId"))?;
+                let (major_version, minor_version) = match version {
+                    Some(v) => (v.major, v.minor),
+                    None => (1, 0),
+                };
+                let iface_name = if name.is_empty() { self.if_name } else { name };
+                Ok(InterfaceDef {
+                    name: iface_name,
+                    service_id,
+                    major_version,
+                    minor_version,
+                    fields,
+                    methods,
+                    events,
+                })
+            }
+        }
+        deserializer.deserialize_map(V {
+            if_name: self.if_name,
+            members: self.members,
+        })
+    }
+}
+
+struct InterfacesMapSeed<'a> {
+    filter: Option<&'a StreamFilter<'a>>,
+}
+
+impl<'de, 'a> DeserializeSeed<'de> for InterfacesMapSeed<'a> {
+    type Value = HashMap<String, InterfaceDef>;
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+        struct V<'a> {
+            filter: Option<&'a StreamFilter<'a>>,
+        }
+        impl<'de, 'a> Visitor<'de> for V<'a> {
+            type Value = HashMap<String, InterfaceDef>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("interfaces map")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut out = HashMap::new();
+                while let Some(if_name) = map.next_key::<String>()? {
+                    let keep = self
+                        .filter
+                        .map(|f| f.accepts_interface(&if_name))
+                        .unwrap_or(true);
+                    if keep {
+                        let members = self.filter.and_then(|f| f.member_filter(&if_name));
+                        let def = map.next_value_seed(SingleInterfaceSeed {
+                            if_name: if_name.clone(),
+                            members,
+                        })?;
+                        out.insert(if_name, def);
+                    } else {
+                        let _ = map.next_value::<IgnoredAny>()?;
+                    }
+                }
+                Ok(out)
+            }
+        }
+        deserializer.deserialize_map(V {
+            filter: self.filter,
+        })
+    }
+}
+
+struct DatatypesMapSeed<'a> {
+    needed: Option<&'a HashSet<String>>,
+}
+
+impl<'de, 'a> DeserializeSeed<'de> for DatatypesMapSeed<'a> {
+    type Value = HashMap<String, DataTypeDef>;
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+        struct V<'a> {
+            needed: Option<&'a HashSet<String>>,
+        }
+        impl<'de, 'a> Visitor<'de> for V<'a> {
+            type Value = HashMap<String, DataTypeDef>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("datatypes map")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let cap = self.needed.map(HashSet::len).unwrap_or(0);
+                let mut out = HashMap::with_capacity(cap);
+                while let Some(dt_name) = map.next_key::<String>()? {
+                    let keep = self
+                        .needed
+                        .map(|set| set.contains(&dt_name))
+                        .unwrap_or(true);
+                    if keep {
+                        if let Some(raw) = map.next_value::<Option<RawDataType>>()? {
+                            if let Some(def) = raw.into_def(&dt_name) {
+                                out.insert(dt_name, def);
+                            }
+                        }
+                    } else {
+                        let _ = map.next_value::<IgnoredAny>()?;
+                    }
+                }
+                Ok(out)
+            }
+        }
+        deserializer.deserialize_map(V {
+            needed: self.needed,
+        })
+    }
+}
+
+/// Lightweight datatype reference extractor used in Pass 2a (skips `items`, `defaultValue`, etc.).
+struct RefOnlyMember(Option<String>);
+
+impl<'de> Deserialize<'de> for RefOnlyMember {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = RefOnlyMember;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("member with dataRef")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut data_ref = None;
+                while let Some(k) = map.next_key::<String>()? {
+                    if k == "dataRef" {
+                        data_ref = map.next_value::<Option<String>>()?;
+                    } else {
+                        let _ = map.next_value::<IgnoredAny>()?;
+                    }
+                }
+                Ok(RefOnlyMember(data_ref))
+            }
+        }
+        deserializer.deserialize_map(V)
+    }
+}
+
+struct DatatypeOutgoingRefs(Vec<String>);
+
+impl<'de> Deserialize<'de> for DatatypeOutgoingRefs {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = DatatypeOutgoingRefs;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("datatype object")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut refs = Vec::new();
+                while let Some(k) = map.next_key::<String>()? {
+                    match k.as_str() {
+                        "extends" | "dataRef" | "keyDataRef" | "valueDataRef" => {
+                            if let Some(r) = map.next_value::<Option<String>>()? {
+                                if !is_primitive_type(&r) {
+                                    refs.push(r);
+                                }
+                            }
+                        }
+                        "members" => {
+                            let ms = map.next_value::<Vec<RefOnlyMember>>()?;
+                            for m in ms {
+                                if let Some(r) = m.0 {
+                                    if !is_primitive_type(&r) {
+                                        refs.push(r);
+                                    }
+                                }
+                            }
+                        }
+                        _ => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(DatatypeOutgoingRefs(refs))
+            }
+        }
+        deserializer.deserialize_map(V)
+    }
+}
+
+struct DatatypeEdgesMapSeed;
+
+impl<'de> DeserializeSeed<'de> for DatatypeEdgesMapSeed {
+    type Value = HashMap<String, Vec<String>>;
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = HashMap<String, Vec<String>>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("datatypes edge map")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut edges = HashMap::new();
+                while let Some(dt_name) = map.next_key::<String>()? {
+                    let outgoing = map.next_value::<DatatypeOutgoingRefs>()?.0;
+                    if !outgoing.is_empty() {
+                        edges.insert(dt_name, outgoing);
+                    }
+                }
+                Ok(edges)
+            }
+        }
+        deserializer.deserialize_map(V)
+    }
+}
+
+/// Top-level single-pass streaming seed for unfiltered loads (zero `serde_json::Value` DOM).
+struct UnfilteredRootSeed;
+
+impl<'de> DeserializeSeed<'de> for UnfilteredRootSeed {
+    type Value = (
+        HashMap<String, DataTypeDef>,
+        HashMap<String, InterfaceDef>,
+        HashMap<String, HashMap<String, u16>>,
+    );
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = (
+                HashMap<String, DataTypeDef>,
+                HashMap<String, InterfaceDef>,
+                HashMap<String, HashMap<String, u16>>,
+            );
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("SOME/IP catalog root object")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut datatypes = HashMap::new();
+                let mut interfaces = HashMap::new();
+                let mut instance_ids = HashMap::new();
+                while let Some(key) = map.next_key::<String>()? {
+                    match key.as_str() {
+                        "datatypes" => {
+                            datatypes = map.next_value_seed(DatatypesMapSeed { needed: None })?;
+                        }
+                        "interfaces" => {
+                            interfaces = map.next_value_seed(InterfacesMapSeed { filter: None })?;
+                        }
+                        "instanceIDs" => {
+                            instance_ids = map.next_value_seed(InstanceIdsSeed { filter: None })?;
+                        }
+                        _ => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok((datatypes, interfaces, instance_ids))
+            }
+        }
+        deserializer.deserialize_map(V)
+    }
+}
+
+/// Pass 1 of filtered streaming load: skips `"datatypes"` completely (`IgnoredAny`),
+/// retaining only filtered `"interfaces"` and `"instanceIDs"`.
+struct FilteredPass1Seed<'a> {
+    filter: &'a StreamFilter<'a>,
+}
+
+impl<'de, 'a> DeserializeSeed<'de> for FilteredPass1Seed<'a> {
+    type Value = (
+        HashMap<String, InterfaceDef>,
+        HashMap<String, HashMap<String, u16>>,
+    );
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+        struct V<'a> {
+            filter: &'a StreamFilter<'a>,
+        }
+        impl<'de, 'a> Visitor<'de> for V<'a> {
+            type Value = (
+                HashMap<String, InterfaceDef>,
+                HashMap<String, HashMap<String, u16>>,
+            );
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("SOME/IP catalog root object")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut interfaces = HashMap::new();
+                let mut instance_ids = HashMap::new();
+                while let Some(key) = map.next_key::<String>()? {
+                    match key.as_str() {
+                        "interfaces" => {
+                            interfaces = map.next_value_seed(InterfacesMapSeed {
+                                filter: Some(self.filter),
+                            })?;
+                        }
+                        "instanceIDs" => {
+                            instance_ids = map.next_value_seed(InstanceIdsSeed {
+                                filter: Some(self.filter),
+                            })?;
+                        }
+                        _ => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok((interfaces, instance_ids))
+            }
+        }
+        deserializer.deserialize_map(V {
+            filter: self.filter,
+        })
+    }
+}
+
+/// Pass 2a of filtered streaming load: scans `"datatypes"` for dependency edges only.
+struct FilteredPass2EdgesSeed;
+
+impl<'de> DeserializeSeed<'de> for FilteredPass2EdgesSeed {
+    type Value = HashMap<String, Vec<String>>;
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = HashMap<String, Vec<String>>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("SOME/IP catalog root object")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut edges = HashMap::new();
+                while let Some(key) = map.next_key::<String>()? {
+                    if key == "datatypes" {
+                        edges = map.next_value_seed(DatatypeEdgesMapSeed)?;
+                    } else {
+                        let _ = map.next_value::<IgnoredAny>()?;
+                    }
+                }
+                Ok(edges)
+            }
+        }
+        deserializer.deserialize_map(V)
+    }
+}
+
+/// Pass 2b of filtered streaming load: materializes ONLY datatypes in `needed`.
+struct FilteredPass2DatatypesSeed<'a> {
+    needed: &'a HashSet<String>,
+}
+
+impl<'de, 'a> DeserializeSeed<'de> for FilteredPass2DatatypesSeed<'a> {
+    type Value = HashMap<String, DataTypeDef>;
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+        struct V<'a> {
+            needed: &'a HashSet<String>,
+        }
+        impl<'de, 'a> Visitor<'de> for V<'a> {
+            type Value = HashMap<String, DataTypeDef>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("SOME/IP catalog root object")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut datatypes = HashMap::new();
+                while let Some(key) = map.next_key::<String>()? {
+                    if key == "datatypes" {
+                        datatypes = map.next_value_seed(DatatypesMapSeed {
+                            needed: Some(self.needed),
+                        })?;
+                    } else {
+                        let _ = map.next_value::<IgnoredAny>()?;
+                    }
+                }
+                Ok(datatypes)
+            }
+        }
+        deserializer.deserialize_map(V {
+            needed: self.needed,
+        })
+    }
 }
 
 /// Strip UTF-8 BOM and any non-JSON preamble line (e.g. captured `ssh ...` command banner
@@ -445,188 +1355,302 @@ fn strip_json_preamble(raw: &str) -> Result<&str, SchemaError> {
     ))
 }
 
-impl SomeipCatalog {
-    /// Load and index a BMW MGU `someip-interfaces.json` catalog from disk.
-    pub fn from_file(path: &Path) -> Result<Self, SchemaError> {
-        let raw = fs::read_to_string(path)
-            .map_err(|e| SchemaError::Io(format!("{}: {e}", path.display())))?;
-        Self::from_str(&raw)
+/// Locate the byte offset of the root `{` in a catalog file without reading the whole file into RAM.
+fn locate_json_start(file: &mut File) -> Result<u64, SchemaError> {
+    file.seek(SeekFrom::Start(0))
+        .map_err(|e| SchemaError::Io(e.to_string()))?;
+    let mut probe = [0u8; 4096];
+    let n = file
+        .read(&mut probe)
+        .map_err(|e| SchemaError::Io(e.to_string()))?;
+    let buf = &probe[..n];
+    let mut start = if buf.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        3
+    } else {
+        0
+    };
+    while start < buf.len() && buf[start].is_ascii_whitespace() {
+        start += 1;
     }
+    if start < buf.len() && buf[start] == b'{' {
+        return Ok(start as u64);
+    }
+    if let Some(pos) = buf.windows(2).position(|w| w == b"\n{") {
+        return Ok((pos + 1) as u64);
+    }
+    if let Some(pos) = buf.iter().position(|&b| b == b'{') {
+        return Ok(pos as u64);
+    }
+    Err(SchemaError::Parse(
+        "no JSON object root '{' found in SOME/IP catalog".to_string(),
+    ))
+}
 
-    /// Parse and index a SOME/IP catalog from raw text (tolerating leading preamble lines).
-    #[allow(clippy::should_implement_trait)]
-    pub fn from_str(raw: &str) -> Result<Self, SchemaError> {
-        let json_slice = strip_json_preamble(raw)?;
-        let parsed: RawCatalog = serde_json::from_str(json_slice)
-            .map_err(|e| SchemaError::Parse(e.to_string()))?;
+fn run_file_pass<T, S>(
+    reader: &mut BufReader<File>,
+    json_start: u64,
+    seed: S,
+) -> Result<T, SchemaError>
+where
+    S: for<'de> DeserializeSeed<'de, Value = T>,
+{
+    reader
+        .seek(SeekFrom::Start(json_start))
+        .map_err(|e| SchemaError::Io(e.to_string()))?;
+    let mut de = serde_json::Deserializer::from_reader(reader);
+    let val = seed
+        .deserialize(&mut de)
+        .map_err(|e| SchemaError::Parse(e.to_string()))?;
+    de.end().map_err(|e| SchemaError::Parse(e.to_string()))?;
+    Ok(val)
+}
 
-        let mut datatypes = HashMap::with_capacity(parsed.datatypes.len());
-        for (k, v) in &parsed.datatypes {
-            if let Some(dt) = parse_datatype(k, v) {
-                datatypes.insert(k.clone(), dt);
+fn run_str_pass<T, S>(json_slice: &str, seed: S) -> Result<T, SchemaError>
+where
+    S: for<'de> DeserializeSeed<'de, Value = T>,
+{
+    let mut de = serde_json::Deserializer::from_str(json_slice);
+    let val = seed
+        .deserialize(&mut de)
+        .map_err(|e| SchemaError::Parse(e.to_string()))?;
+    de.end().map_err(|e| SchemaError::Parse(e.to_string()))?;
+    Ok(val)
+}
+
+fn collect_root_datatypes(interfaces: &HashMap<String, InterfaceDef>) -> HashSet<String> {
+    let mut roots = HashSet::new();
+    for iface in interfaces.values() {
+        for f in iface.fields.values() {
+            if !is_primitive_type(&f.data_ref) {
+                roots.insert(f.data_ref.clone());
             }
         }
-
-        let mut interfaces = HashMap::with_capacity(parsed.interfaces.len());
-        let mut by_service_id: HashMap<u16, Vec<String>> = HashMap::new();
-        let mut dispatch: HashMap<(u16, u16), DispatchTarget> = HashMap::new();
-
-        for (if_name, raw_if) in parsed.interfaces {
-            let service_id = raw_if.service_id;
-            let (major_version, minor_version) = match raw_if.version {
-                Some(v) => (v.major, v.minor),
-                None => (1, 0),
-            };
-            let mut fields = HashMap::with_capacity(raw_if.fields.len());
-            for (fname, fval) in &raw_if.fields {
-                let Some(fobj) = fval.as_object() else {
-                    continue;
-                };
-                let Some(data_ref) = fobj.get("dataRef").and_then(Value::as_str) else {
-                    continue;
-                };
-                let getter = parse_endpoint(fobj.get("getter"));
-                let setter = parse_endpoint(fobj.get("setter"));
-                let notifier = parse_notifier(fobj.get("notifier"));
-                if let Some(ref n) = notifier {
-                    dispatch.insert(
-                        (service_id, n.id),
-                        DispatchTarget::FieldNotifier {
-                            iface: if_name.clone(),
-                            field: fname.clone(),
-                        },
-                    );
+        for m in iface.methods.values() {
+            for p in m.inputs.iter().chain(m.outputs.iter()) {
+                if !is_primitive_type(&p.data_ref) {
+                    roots.insert(p.data_ref.clone());
                 }
-                if let Some(ref g) = getter {
-                    dispatch.insert(
-                        (service_id, g.id),
-                        DispatchTarget::FieldGetterReply {
-                            iface: if_name.clone(),
-                            field: fname.clone(),
-                        },
-                    );
+            }
+        }
+        for e in iface.events.values() {
+            for p in &e.outputs {
+                if !is_primitive_type(&p.data_ref) {
+                    roots.insert(p.data_ref.clone());
                 }
-                fields.insert(
-                    fname.clone(),
-                    FieldDef {
-                        name: fname.clone(),
-                        data_ref: data_ref.to_string(),
-                        attrs: parse_attrs(fobj),
-                        getter,
-                        setter,
-                        notifier,
-                    },
-                );
             }
+        }
+    }
+    roots
+}
 
-            let mut methods = HashMap::with_capacity(raw_if.methods.len());
-            for (mname, mval) in &raw_if.methods {
-                let Some(mobj) = mval.as_object() else {
-                    continue;
-                };
-                let Some(method_id) = parse_u16(mobj.get("methodId")) else {
-                    continue;
-                };
-                let fire_and_forget = mobj
-                    .get("fireAndForget")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false);
-                let reliable = mobj.get("reliable").and_then(Value::as_bool);
-                let inputs = parse_params(mobj.get("inputs"));
-                let outputs = parse_params(mobj.get("outputs"));
+fn compute_reachable_datatypes(
+    roots: HashSet<String>,
+    edges: &HashMap<String, Vec<String>>,
+) -> HashSet<String> {
+    let mut needed = HashSet::with_capacity(roots.len() * 4);
+    let mut queue = VecDeque::with_capacity(roots.len());
+    for r in roots {
+        if needed.insert(r.clone()) {
+            queue.push_back(r);
+        }
+    }
+    while let Some(cur) = queue.pop_front() {
+        if let Some(neighbors) = edges.get(&cur) {
+            for nxt in neighbors {
+                if needed.insert(nxt.clone()) {
+                    queue.push_back(nxt.clone());
+                }
+            }
+        }
+    }
+    needed
+}
+
+fn finalize_catalog(
+    mut datatypes: HashMap<String, DataTypeDef>,
+    mut interfaces: HashMap<String, InterfaceDef>,
+    mut instance_ids: HashMap<String, HashMap<String, u16>>,
+) -> SomeipCatalog {
+    let mut by_service_id: HashMap<u16, Vec<String>> = HashMap::with_capacity(interfaces.len());
+    let mut dispatch: HashMap<(u16, u16), DispatchTarget> = HashMap::new();
+
+    for (if_name, iface) in &interfaces {
+        let service_id = iface.service_id;
+        by_service_id
+            .entry(service_id)
+            .or_default()
+            .push(if_name.clone());
+        for (fname, fdef) in &iface.fields {
+            if let Some(ref n) = fdef.notifier {
                 dispatch.insert(
-                    (service_id, method_id),
-                    DispatchTarget::MethodReply {
+                    (service_id, n.id),
+                    DispatchTarget::FieldNotifier {
                         iface: if_name.clone(),
-                        method: mname.clone(),
-                    },
-                );
-                methods.insert(
-                    mname.clone(),
-                    MethodDef {
-                        name: mname.clone(),
-                        method_id,
-                        fire_and_forget,
-                        reliable,
-                        inputs,
-                        outputs,
+                        field: fname.clone(),
                     },
                 );
             }
-
-            let mut events = HashMap::with_capacity(raw_if.events.len());
-            for (ename, eval) in &raw_if.events {
-                let Some(eobj) = eval.as_object() else {
-                    continue;
-                };
-                let Some(event_id) = parse_u16(eobj.get("eventId")) else {
-                    continue;
-                };
-                let selective = eobj
-                    .get("selective")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false);
-                let reliable = eobj.get("reliable").and_then(Value::as_bool);
-                let eventgroups = eobj
-                    .get("eventgroups")
-                    .and_then(Value::as_array)
-                    .map(|arr| {
-                        arr.iter()
-                            .filter_map(|x| parse_u16(Some(x)))
-                            .collect::<Vec<_>>()
-                    })
-                    .unwrap_or_default();
-                let outputs = parse_params(eobj.get("outputs"));
+            if let Some(ref g) = fdef.getter {
                 dispatch.insert(
-                    (service_id, event_id),
-                    DispatchTarget::Event {
+                    (service_id, g.id),
+                    DispatchTarget::FieldGetterReply {
                         iface: if_name.clone(),
-                        event: ename.clone(),
-                    },
-                );
-                events.insert(
-                    ename.clone(),
-                    EventDef {
-                        name: ename.clone(),
-                        event_id,
-                        eventgroups,
-                        selective,
-                        reliable,
-                        outputs,
+                        field: fname.clone(),
                     },
                 );
             }
-
-            by_service_id
-                .entry(service_id)
-                .or_default()
-                .push(if_name.clone());
-            let iface_name = if raw_if.name.is_empty() {
-                if_name.clone()
-            } else {
-                raw_if.name
-            };
-            interfaces.insert(
-                if_name,
-                InterfaceDef {
-                    name: iface_name,
-                    service_id,
-                    major_version,
-                    minor_version,
-                    fields,
-                    methods,
-                    events,
+        }
+        for (mname, mdef) in &iface.methods {
+            dispatch.insert(
+                (service_id, mdef.method_id),
+                DispatchTarget::MethodReply {
+                    iface: if_name.clone(),
+                    method: mname.clone(),
                 },
             );
         }
+        for (ename, edef) in &iface.events {
+            dispatch.insert(
+                (service_id, edef.event_id),
+                DispatchTarget::Event {
+                    iface: if_name.clone(),
+                    event: ename.clone(),
+                },
+            );
+        }
+    }
 
-        Ok(Self {
-            datatypes,
-            interfaces,
-            instance_ids: parsed.instance_ids,
-            by_service_id,
-            dispatch,
-        })
+    datatypes.shrink_to_fit();
+    interfaces.shrink_to_fit();
+    instance_ids.shrink_to_fit();
+    by_service_id.shrink_to_fit();
+    dispatch.shrink_to_fit();
+
+    trim_allocator_heap();
+
+    SomeipCatalog {
+        datatypes,
+        interfaces,
+        instance_ids,
+        by_service_id,
+        dispatch,
+    }
+}
+
+impl SomeipCatalog {
+    /// Load and index the full BMW MGU `someip-interfaces.json` catalog via streaming parse.
+    pub fn from_file(path: &Path) -> Result<Self, SchemaError> {
+        Self::from_file_with_stream_filter(path, None)
+    }
+
+    /// Stream-load a catalog retaining only interfaces in `filter` (and their transitive datatypes),
+    /// or the full catalog when `filter` is `None`.
+    pub fn from_file_filtered(
+        path: &Path,
+        filter: Option<&HashSet<&str>>,
+    ) -> Result<Self, SchemaError> {
+        let sf = filter.map(StreamFilter::Interfaces);
+        Self::from_file_with_stream_filter(path, sf.as_ref())
+    }
+
+    /// Production low-RAM loader: streams the catalog retaining ONLY the 59 interfaces,
+    /// manifest fields/methods/events, and transitive datatypes required by `CLUSTER_PLUS_MANIFEST`.
+    pub fn from_file_for_manifest(path: &Path) -> Result<Self, SchemaError> {
+        let sf = StreamFilter::from_manifest(CLUSTER_PLUS_MANIFEST);
+        Self::from_file_with_stream_filter(path, Some(&sf))
+    }
+
+    fn from_file_with_stream_filter(
+        path: &Path,
+        filter: Option<&StreamFilter<'_>>,
+    ) -> Result<Self, SchemaError> {
+        let mut file = File::open(path)
+            .map_err(|e| SchemaError::Io(format!("{}: {e}", path.display())))?;
+        let json_start = locate_json_start(&mut file)?;
+        let mut reader = BufReader::with_capacity(64 * 1024, file);
+
+        match filter {
+            None => {
+                let (datatypes, interfaces, instance_ids) =
+                    run_file_pass(&mut reader, json_start, UnfilteredRootSeed)?;
+                drop(reader);
+                Ok(finalize_catalog(datatypes, interfaces, instance_ids))
+            }
+            Some(sf) => {
+                let (interfaces, instance_ids) =
+                    run_file_pass(&mut reader, json_start, FilteredPass1Seed { filter: sf })?;
+                let roots = collect_root_datatypes(&interfaces);
+                let datatypes = if roots.is_empty() {
+                    HashMap::new()
+                } else {
+                    let edges =
+                        run_file_pass(&mut reader, json_start, FilteredPass2EdgesSeed)?;
+                    let needed = compute_reachable_datatypes(roots, &edges);
+                    drop(edges);
+                    run_file_pass(
+                        &mut reader,
+                        json_start,
+                        FilteredPass2DatatypesSeed { needed: &needed },
+                    )?
+                };
+                drop(reader);
+                Ok(finalize_catalog(datatypes, interfaces, instance_ids))
+            }
+        }
+    }
+
+    /// Parse and index a full SOME/IP catalog from raw text (tolerating leading preamble lines).
+    #[allow(clippy::should_implement_trait)]
+    pub fn from_str(raw: &str) -> Result<Self, SchemaError> {
+        Self::from_str_with_stream_filter(raw, None)
+    }
+
+    /// Stream-parse a SOME/IP catalog from raw text retaining only interfaces in `filter`
+    /// (and their transitive datatypes), or the full catalog when `filter` is `None`.
+    pub fn from_str_filtered(
+        raw: &str,
+        filter: Option<&HashSet<&str>>,
+    ) -> Result<Self, SchemaError> {
+        let sf = filter.map(StreamFilter::Interfaces);
+        Self::from_str_with_stream_filter(raw, sf.as_ref())
+    }
+
+    /// Production low-RAM parser for raw text retaining ONLY `CLUSTER_PLUS_MANIFEST` interfaces,
+    /// members, and transitive datatypes.
+    pub fn from_str_for_manifest(raw: &str) -> Result<Self, SchemaError> {
+        let sf = StreamFilter::from_manifest(CLUSTER_PLUS_MANIFEST);
+        Self::from_str_with_stream_filter(raw, Some(&sf))
+    }
+
+    fn from_str_with_stream_filter(
+        raw: &str,
+        filter: Option<&StreamFilter<'_>>,
+    ) -> Result<Self, SchemaError> {
+        let json_slice = strip_json_preamble(raw)?;
+        match filter {
+            None => {
+                let (datatypes, interfaces, instance_ids) =
+                    run_str_pass(json_slice, UnfilteredRootSeed)?;
+                Ok(finalize_catalog(datatypes, interfaces, instance_ids))
+            }
+            Some(sf) => {
+                let (interfaces, instance_ids) =
+                    run_str_pass(json_slice, FilteredPass1Seed { filter: sf })?;
+                let roots = collect_root_datatypes(&interfaces);
+                let datatypes = if roots.is_empty() {
+                    HashMap::new()
+                } else {
+                    let edges = run_str_pass(json_slice, FilteredPass2EdgesSeed)?;
+                    let needed = compute_reachable_datatypes(roots, &edges);
+                    drop(edges);
+                    run_str_pass(
+                        json_slice,
+                        FilteredPass2DatatypesSeed { needed: &needed },
+                    )?
+                };
+                Ok(finalize_catalog(datatypes, interfaces, instance_ids))
+            }
+        }
     }
 
     pub fn interface(&self, name: &str) -> Result<&InterfaceDef, SchemaError> {
@@ -846,8 +1870,9 @@ pub struct ClusterInterfaceSpec {
     pub events: &'static [&'static str],
 }
 
-/// All 56 SOME/IP interfaces (120+ fields, plus methods & broadcasts) used by Cluster+
-/// (all 54 from `app.json` + `Lifecycle` sleep guard + `NavigationStatus` ETA + v9 HUD signals).
+/// All 59 SOME/IP interfaces (123+ fields, plus methods & broadcasts) used by Cluster+
+/// (all 54 from `app.json` + `Lifecycle` sleep guard + `NavigationStatus` ETA + v9 HUD signals
+/// + Section 5 car-return probe-only Positioning/LaneSlope interfaces).
 pub const CLUSTER_PLUS_MANIFEST: &[ClusterInterfaceSpec] = &[
     ClusterInterfaceSpec {
         interface: "de.bmw.infotainment.vehicle.CDS",
@@ -1003,6 +2028,27 @@ pub const CLUSTER_PLUS_MANIFEST: &[ClusterInterfaceSpec] = &[
         interface: "de.bmw.infotainment.navigation.navigationstatus.NavigationStatus",
         instance: "1",
         fields: &["guidingState", "nextDestinationInfo"],
+        methods: &[],
+        events: &[],
+    },
+    ClusterInterfaceSpec {
+        interface: "de.bmw.infotainment.navigation.PositioningCAN",
+        instance: "1",
+        fields: &["statusGpsPositionExtension"],
+        methods: &[],
+        events: &[],
+    },
+    ClusterInterfaceSpec {
+        interface: "de.bmw.infotainment.navigation.positioning.Positioning",
+        instance: "Main_Instance",
+        fields: &["rawPositionData"],
+        methods: &[],
+        events: &[],
+    },
+    ClusterInterfaceSpec {
+        interface: "de.bmw.chassis.VehicleModel",
+        instance: "1",
+        fields: &["LaneSlope"],
         methods: &[],
         events: &[],
     },

@@ -22,7 +22,7 @@ use cluster_plusd::render::image_decode::{
 use cluster_plusd::render::NativeRenderer;
 use cluster_plusd::types::{
     ChargingSnapshot, DomainAlert, GearboxSnapshot, MediaSnapshot, RenderSnapshot, ShiftInfo,
-    TireSnapshot, TpmsSnapshot,
+    TireSnapshot, TpmsSnapshot, WarmupCooldownSnapshot,
 };
 
 fn build_rich_phev_snapshot() -> RenderSnapshot {
@@ -448,6 +448,135 @@ fn font_and_cover_art_memory_bounds_are_strictly_enforced() {
         cache.cached_bytes() < 512 * 1024,
         "single-slot cover cache must stay bounded (<512KB), got {}",
         cache.cached_bytes()
+    );
+}
+
+#[test]
+fn warmup_and_cooldown_badges_zero_footprint_when_off_and_clear_all_keepouts() {
+    let logger = Arc::new(DaemonLogger::new(None, false));
+    let tmp = std::env::temp_dir();
+    let mut renderer = NativeRenderer::new_headless(&tmp, logger);
+    let settings = Settings::default();
+
+    let peripheral_keepouts: &[(&str, [i32; 4])] = &[
+        ("LANE_CENTERING", LANE_CENTERING),
+        ("BRAKE_ABS_DSC", BRAKE_ABS_DSC),
+        ("AUTO_HOLD_PARK", AUTO_HOLD_PARK),
+        ("STEERING_FAULT", STEERING_FAULT),
+        ("MIDDLE_RIGHT_ICONS", MIDDLE_RIGHT_ICONS),
+        ("SPEED_NEEDLE_FAN", SPEED_NEEDLE_FAN),
+        ("MAIN_SPEED_DIGITS", MAIN_SPEED_DIGITS),
+        ("TRAFFIC_LIGHT_SIGN", TRAFFIC_LIGHT_SIGN),
+        ("CENTER_MAP", CENTER_MAP),
+        ("BLACK_BOX", BLACK_BOX),
+        ("MASTER_WARN_TRIANGLE", MASTER_WARN_TRIANGLE),
+        ("BOTTOM_BRACKET_LINE", BOTTOM_BRACKET_LINE),
+        ("FUEL_GAUGE_LOWER_LEFT", FUEL_GAUGE_LOWER_LEFT),
+        ("FUEL_RANGE_CLOCK", FUEL_RANGE_CLOCK),
+        ("DRIVE_MODE_STOCK_D", DRIVE_MODE_STOCK_D),
+        ("GEAR_WIN", GEAR_WIN),
+        ("AMBIENT_TEMP", AMBIENT_TEMP),
+        ("EV_RANGE", EV_RANGE),
+    ];
+
+    // Baseline ICE cold snapshot with warmup OFF
+    let mut snap = build_rich_phev_snapshot();
+    snap.profile.vehicle_type = "ice".to_string();
+    snap.profile.is_ev = false;
+    snap.profile.engine_on = true;
+    snap.profile.is_cold = true;
+    snap.profile.cold_ceiling_rpm = Some(3500);
+    snap.telemetry.rpm = Some(1850.0);
+    snap.telemetry.oil_temp_c = Some(48.0);
+    snap.efficiency.fuel_l_per_100km = Some(9.6);
+    snap.telemetry.warmup = WarmupCooldownSnapshot::default();
+
+    renderer.render(&snap, &settings, 1000);
+    let (_, base_cv) = renderer.layer_snapshot("below_speed").unwrap();
+    let baseline_pixels = base_cv.data.clone();
+
+    // Non-empty label with phase == "off" must remain 100% invisible (zero footprint)
+    snap.telemetry.warmup.label = "WARM ~4m".to_string();
+    renderer.render(&snap, &settings, 1100);
+    let (_, still_off_cv) = renderer.layer_snapshot("below_speed").unwrap();
+    assert_eq!(
+        still_off_cv.data, baseline_pixels,
+        "phase=='off' must render zero badge footprint"
+    );
+
+    // Active WARM ~4m in standard 0x203 below_speed position
+    snap.telemetry.warmup = WarmupCooldownSnapshot {
+        phase: "warming".to_string(),
+        eta_sec: Some(240),
+        label: "WARM ~4m".to_string(),
+        oil_slope_c_per_min: Some(4.2),
+        target_oil_c: 75.0,
+        turbo_heat_pct: 5.0,
+    };
+    renderer.render(&snap, &settings, 1200);
+    let (warm_rect, warm_cv) = renderer.layer_snapshot("below_speed").unwrap();
+    assert_ne!(
+        warm_cv.data, baseline_pixels,
+        "WARM ~4m must repaint below_speed with micro-badge"
+    );
+    assert_pixels_clear_of("below_speed:warm", warm_rect, warm_cv, peripheral_keepouts, true);
+
+    // Active COOL 45s at idle
+    snap.profile.is_cold = false;
+    snap.profile.cold_ceiling_rpm = None;
+    snap.telemetry.speed_kmh = Some(0.0);
+    snap.telemetry.rpm = Some(750.0);
+    snap.telemetry.oil_temp_c = Some(102.0);
+    snap.telemetry.warmup = WarmupCooldownSnapshot {
+        phase: "cooldown".to_string(),
+        eta_sec: Some(45),
+        label: "COOL 45s".to_string(),
+        oil_slope_c_per_min: None,
+        target_oil_c: 75.0,
+        turbo_heat_pct: 68.0,
+    };
+    renderer.render(&snap, &settings, 1300);
+    let (cool_rect, cool_cv) = renderer.layer_snapshot("below_speed").unwrap();
+    assert_pixels_clear_of("below_speed:cool", cool_rect, cool_cv, peripheral_keepouts, true);
+
+    // Sport + ACC relocation with WARM <1m active
+    snap.telemetry.drive_mode = "sport".to_string();
+    snap.telemetry.acc_display_active = true;
+    snap.telemetry.speed_kmh = Some(88.0);
+    snap.telemetry.rpm = Some(2650.0);
+    snap.telemetry.warmup = WarmupCooldownSnapshot {
+        phase: "warming".to_string(),
+        eta_sec: Some(40),
+        label: "WARM <1m".to_string(),
+        oil_slope_c_per_min: Some(5.0),
+        target_oil_c: 75.0,
+        turbo_heat_pct: 12.0,
+    };
+    renderer.render(&snap, &settings, 1400);
+    let (sa_rect, sa_cv) = renderer.layer_snapshot("below_speed").unwrap();
+    assert_eq!(sa_rect, BELOW_SPEED_SPORT_ACC_BASE);
+    assert_pixels_clear_of(
+        "below_speed:sport_acc_warm",
+        sa_rect,
+        sa_cv,
+        peripheral_keepouts,
+        true,
+    );
+
+    // Return to baseline off state -> dirty key must repaint back to exact baseline
+    snap.telemetry.drive_mode = "comfort".to_string();
+    snap.telemetry.acc_display_active = false;
+    snap.profile.is_cold = true;
+    snap.profile.cold_ceiling_rpm = Some(3500);
+    snap.telemetry.speed_kmh = Some(98.0);
+    snap.telemetry.rpm = Some(1850.0);
+    snap.telemetry.oil_temp_c = Some(48.0);
+    snap.telemetry.warmup = WarmupCooldownSnapshot::default();
+    renderer.render(&snap, &settings, 1500);
+    let (_, restored_cv) = renderer.layer_snapshot("below_speed").unwrap();
+    assert_eq!(
+        restored_cv.data, baseline_pixels,
+        "clearing warmup back to off must repaint exact baseline pixels"
     );
 }
 

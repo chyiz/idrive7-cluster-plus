@@ -9,6 +9,7 @@
 
 use crate::config::Settings;
 use crate::render::canvas::{Canvas, Rgba, TextAlign};
+use crate::render::cluster::active_warmup_badge;
 use crate::render::font::{FontEngine, FontStyle};
 use crate::render::i18n::tr;
 use crate::render::units_fmt::{
@@ -184,6 +185,7 @@ pub struct HudRenderOutcome {
     pub left_bar_friction_segs: usize,
     pub left_bar_charge_segs: usize,
     pub right_bar_drive_segs: usize,
+    pub warmup_badge_drawn: bool,
 }
 
 /// Paint the Approved v9 Adaptive HUD onto a `560x280` canvas representing the G30 safe
@@ -202,6 +204,7 @@ pub fn paint_v9_hud(
     let left_yielded = resolve_left_yielded(&inp.settings.hud_left_yield, inp.hud_left_occupied);
     let nav = &inp.telemetry.nav;
     let has_nav = inp.show_nav && nav.maneuver.is_some();
+    let active_warmup = active_warmup_badge(&inp.telemetry.warmup);
 
     let state = if !has_nav {
         HudLayoutState::Cruising
@@ -211,10 +214,26 @@ pub fn paint_v9_hud(
         HudLayoutState::FullWidthNav
     };
 
-    // 1. TOP ROAD BANNER (x=128..676, y=100..138) when navigating with road/exit/shields
+    // 1. CONTEXTUAL WARM-UP / COOL-DOWN MICRO-PILL + TOP ROAD BANNER
+    //    - Navigating (States 2/3/4): tucks cleanly into top-left banner pocket (`x=128, y=107..128`),
+    //      strictly above the `y=138` hairline and clear of right-aligned road banner & left-yield zone.
+    //    - Cruising (State 1): floats right-aligned directly above the lower-right telemetry blade
+    //      (`right=674, y=262..283`), keeping forward sightline & left keepouts 100% untouched.
+    let mut banner_min_left_world = 132.0f32;
+    let mut warmup_badge_drawn = false;
+    if let Some((phase, label)) = active_warmup {
+        if has_nav {
+            let pw = draw_v9_warmup_pill(cv, fonts, phase, label, 128.0 - ox, 107.0 - oy, false);
+            banner_min_left_world = (128.0 + pw + 10.0).min(360.0);
+        } else {
+            let _ = draw_v9_warmup_pill(cv, fonts, phase, label, 674.0 - ox, 262.0 - oy, true);
+        }
+        warmup_badge_drawn = true;
+    }
+
     if let Some(ref man) = nav.maneuver {
         if has_nav {
-            draw_v9_road_banner(cv, fonts, man, ox, oy);
+            draw_v9_road_banner(cv, fonts, man, ox, oy, banner_min_left_world);
         }
     }
 
@@ -331,6 +350,7 @@ pub fn paint_v9_hud(
         left_bar_friction_segs: bar_counts.1,
         left_bar_charge_segs: bar_counts.2,
         right_bar_drive_segs: bar_counts.3,
+        warmup_badge_drawn,
     }
 }
 
@@ -561,7 +581,76 @@ fn draw_road_shield(cv: &mut Canvas, fonts: &mut FontEngine, sh: &ParsedShield, 
     bw
 }
 
-fn draw_v9_road_banner(cv: &mut Canvas, fonts: &mut FontEngine, man: &NavManeuver, ox: f32, oy: f32) {
+/// Contextual Warm-Up (`WARM ~4m`) / Turbo Cool-Down (`COOL 45s`) semantic micro-pill.
+/// Returns the rendered pill width so adjacent HUD elements (road banner) keep clean separation.
+fn draw_v9_warmup_pill(
+    cv: &mut Canvas,
+    fonts: &mut FontEngine,
+    phase: &str,
+    label: &str,
+    anchor_x: f32,
+    y0: f32,
+    right_align: bool,
+) -> f32 {
+    let is_cool = phase == "cooldown";
+    let (bg, rim, dot, txt) = if is_cool {
+        (
+            Rgba::new(34, 19, 8, 220),
+            Rgba::new(255, 179, 71, 232),
+            hud_col::BRAKE_AMBER,
+            Rgba::rgb(255, 218, 156),
+        )
+    } else {
+        (
+            Rgba::new(10, 22, 36, 218),
+            Rgba::new(91, 200, 255, 225),
+            Rgba::rgb(91, 200, 255),
+            Rgba::rgb(198, 236, 255),
+        )
+    };
+    let h = 21.0f32;
+    let dot_pad = 16.0f32;
+    let right_pad = 9.0f32;
+    let max_w = 128.0f32;
+    let (fit, sz) = Canvas::fit_text_line(
+        fonts,
+        label,
+        (max_w - dot_pad - right_pad).max(40.0),
+        &[12.5, 11.5, 10.5],
+        FontStyle::Bold,
+    );
+    let tw = fonts.measure_text(&fit, FontStyle::Bold, sz, 0.0);
+    let bw = (dot_pad + tw + right_pad).ceil().clamp(64.0, max_w);
+    let x0 = if right_align {
+        (anchor_x - bw).round()
+    } else {
+        anchor_x.round()
+    };
+    cv.round_rect(x0 - 1.0, y0 - 1.0, bw + 2.0, h + 2.0, 7.0, hud_col::OUTLINE);
+    cv.round_rect(x0, y0, bw, h, 6.0, bg);
+    cv.stroke_round_rect(x0 + 0.5, y0 + 0.5, bw - 1.0, h - 1.0, 5.5, 1.2, rim);
+    cv.circle(x0 + 8.5, y0 + h * 0.5, 2.7, dot);
+    cv.text(
+        fonts,
+        &fit,
+        x0 + dot_pad,
+        y0 + h - 5.5,
+        sz,
+        txt,
+        FontStyle::Bold,
+        TextAlign::Left,
+    );
+    bw
+}
+
+fn draw_v9_road_banner(
+    cv: &mut Canvas,
+    fonts: &mut FontEngine,
+    man: &NavManeuver,
+    ox: f32,
+    oy: f32,
+    min_left_world_x: f32,
+) {
     let badge = man.exit_badge.trim();
     let shields: Vec<ParsedShield> = man
         .shields
@@ -592,7 +681,8 @@ fn draw_v9_road_banner(cv: &mut Canvas, fonts: &mut FontEngine, man: &NavManeuve
         prefix_w += sw;
     }
     let text_gap = if prefix_w > 0.0 && !road.is_empty() { 10.0 } else { 0.0 };
-    let max_text_w = (540.0 - prefix_w - text_gap).max(80.0);
+    let avail_w = (674.0 - min_left_world_x).max(120.0);
+    let max_text_w = (avail_w - prefix_w - text_gap).max(70.0);
     let (r_fit, r_sz) = if !road.is_empty() {
         Canvas::fit_text_line(fonts, road, max_text_w, &[23.0, 21.0, 19.0], FontStyle::Bold)
     } else {
@@ -604,9 +694,9 @@ fn draw_v9_road_banner(cv: &mut Canvas, fonts: &mut FontEngine, man: &NavManeuve
         0.0
     };
     let tot_w = prefix_w + if !r_fit.is_empty() { text_gap + text_w } else { 0.0 };
-    // Right-balanced across the full HUD width matching hud_blueprint_states.png
+    // Right-balanced across the available HUD banner width matching hud_blueprint_states.png
     let right_anchor = 674.0 - ox;
-    let mut cur_x = (right_anchor - tot_w).max(132.0 - ox);
+    let mut cur_x = (right_anchor - tot_w).max(min_left_world_x - ox);
     let row_y = 104.0 - oy;
 
     if badge_w > 0.0 {
