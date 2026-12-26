@@ -9,7 +9,7 @@ pub mod render;
 pub mod someip;
 pub mod types;
 
-pub const DAEMON_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const DAEMON_VERSION: &str = env!("CLUSTER_PLUSD_VERSION");
 pub const IPC_API_VERSION: u32 = 1;
 pub const DEFAULT_DATA_DIR: &str = "/var/opt/cluster-plus/data";
 pub const DEFAULT_CONTROL_SOCK: &str = "/run/cluster-plus/control.sock";
@@ -352,5 +352,17 @@ const cluster_vsomeip_standin_api_t *cluster_vsomeip_standin_get(void) {
         assert_eq!(counts.last_len.load(Ordering::SeqCst), 4);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn daemon_version_matches_component_json() {
+        let comp_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("component.json");
+        let raw = fs::read_to_string(&comp_path).expect("read daemon/component.json");
+        let val: serde_json::Value =
+            serde_json::from_str(&raw).expect("parse daemon/component.json");
+        let expected = val["version"]
+            .as_str()
+            .expect("component.json top-level version string");
+        assert_eq!(crate::DAEMON_VERSION, expected);
     }
 }
