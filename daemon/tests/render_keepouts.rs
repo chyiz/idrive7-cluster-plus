@@ -152,8 +152,10 @@ fn kombi4_panel_keepout_clearance_across_scenarios_and_all_widgets() {
     let logger = Arc::new(DaemonLogger::new(None, false));
     let tmp = std::env::temp_dir();
     let mut renderer = NativeRenderer::new_headless(&tmp, logger);
-    let mut settings = Settings::default();
-    settings.gear_digit_x = 1461;
+    let settings = Settings {
+        gear_digit_x: 1461,
+        ..Settings::default()
+    };
 
     // 1. Standard EV Cruise + Blended Brake + All 4 Right-Wing Widgets
     let mut snap = build_rich_phev_snapshot();
@@ -320,8 +322,10 @@ fn map_only_0x100_preserves_310px_center_corridor() {
     let logger = Arc::new(DaemonLogger::new(None, false));
     let tmp = std::env::temp_dir();
     let mut renderer = NativeRenderer::new_headless(&tmp, logger);
-    let mut settings = Settings::default();
-    settings.cluster_slot_mode = "map_only".to_string();
+    let settings = Settings {
+        cluster_slot_mode: "map_only".to_string(),
+        ..Settings::default()
+    };
 
     let snap = build_rich_phev_snapshot();
     let sum = renderer.render(&snap, &settings, 1000);

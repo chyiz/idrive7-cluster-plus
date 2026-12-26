@@ -57,10 +57,19 @@ fn temp_dir(tag: &str) -> PathBuf {
     dir
 }
 
-fn g30_catalog() -> Arc<SomeipCatalog> {
+fn try_g30_catalog() -> Option<Arc<SomeipCatalog>> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../design/resources/g30-someip-interfaces.json");
-    Arc::new(SomeipCatalog::from_file(&path).expect("load g30 catalog"))
+    if !path.exists() {
+        eprintln!(
+            "skipping G30 catalog test: optional local fixture {} not present",
+            path.display()
+        );
+        return None;
+    }
+    Some(Arc::new(
+        SomeipCatalog::from_file(&path).expect("load g30 catalog"),
+    ))
 }
 
 fn sv_struct(pairs: &[(&str, SomeipValue)]) -> SomeipValue {
@@ -140,8 +149,10 @@ fn sleep_guard_60s_monotonic_hold_ignition_override_and_unfilled_grace() {
 
 #[test]
 fn demand_gating_unsubscribes_and_releases_disabled_services_immediately() {
+    let Some(cat) = try_g30_catalog() else {
+        return;
+    };
     let dir = temp_dir("demand");
-    let cat = g30_catalog();
     let mock = Arc::new(MockTransport::new());
     let logger = Arc::new(DaemonLogger::new(Some(dir.clone()), false));
 
@@ -201,13 +212,17 @@ fn demand_gating_unsubscribes_and_releases_disabled_services_immediately() {
 
 #[test]
 fn end_to_end_live_someip_feed_into_domain_runtime_snapshot() {
+    let Some(cat) = try_g30_catalog() else {
+        return;
+    };
     let dir = temp_dir("e2e");
-    let cat = g30_catalog();
     let mock = Arc::new(MockTransport::new());
     let logger = Arc::new(DaemonLogger::new(Some(dir.clone()), false));
 
-    let mut settings = Settings::default();
-    settings.demo = "auto".to_string();
+    let settings = Settings {
+        demo: "auto".to_string(),
+        ..Settings::default()
+    };
     let mut rt = DomainRuntime::with_transport(
         Some(Arc::clone(&cat)),
         Some(mock.clone()),
@@ -945,13 +960,17 @@ fn perf_sampler_parses_synthetic_linux_proc_and_counters() {
 
 #[test]
 fn traffic_alert_interfaces_subscribe_and_dispatch_real_g30_events() {
+    let Some(cat) = try_g30_catalog() else {
+        return;
+    };
     let dir = temp_dir("traffic_alerts");
-    let cat = g30_catalog();
     let mock = Arc::new(MockTransport::new());
     let logger = Arc::new(DaemonLogger::new(Some(dir.clone()), false));
 
-    let mut settings = Settings::default();
-    settings.demo = "off".to_string();
+    let mut settings = Settings {
+        demo: "off".to_string(),
+        ..Settings::default()
+    };
     let mut rt = DomainRuntime::with_transport(
         Some(Arc::clone(&cat)),
         Some(mock.clone()),
@@ -1026,13 +1045,17 @@ fn traffic_alert_interfaces_subscribe_and_dispatch_real_g30_events() {
 
 #[test]
 fn guidance_rendered_content_view_id_and_gel_ccp_wire_encoding() {
+    let Some(cat) = try_g30_catalog() else {
+        return;
+    };
     let dir = temp_dir("nav_rpc_wire");
-    let cat = g30_catalog();
     let mock = Arc::new(MockTransport::new());
     let logger = Arc::new(DaemonLogger::new(Some(dir.clone()), false));
 
-    let mut settings = Settings::default();
-    settings.demo = "off".to_string();
+    let settings = Settings {
+        demo: "off".to_string(),
+        ..Settings::default()
+    };
     let mut rt = DomainRuntime::with_transport(
         Some(Arc::clone(&cat)),
         Some(mock.clone()),
@@ -1249,13 +1272,17 @@ fn guidance_rendered_content_view_id_and_gel_ccp_wire_encoding() {
 
 #[test]
 fn clock_show_time_date_autotime_lead_ext_and_probe_jsonl_logging() {
+    let Some(cat) = try_g30_catalog() else {
+        return;
+    };
     let dir = temp_dir("clock_probe");
-    let cat = g30_catalog();
     let mock = Arc::new(MockTransport::new());
     let logger = Arc::new(DaemonLogger::new(Some(dir.clone()), false));
 
-    let mut settings = Settings::default();
-    settings.demo = "off".to_string();
+    let settings = Settings {
+        demo: "off".to_string(),
+        ..Settings::default()
+    };
     let mut rt = DomainRuntime::with_transport(
         Some(Arc::clone(&cat)),
         Some(mock.clone()),

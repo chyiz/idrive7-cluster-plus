@@ -61,26 +61,34 @@ abi-check:
 	@if [ -f "$(ABI_SCRIPT)" ] && [ -f "$(ABI_SYMS)" ]; then \
 		$(PYTHON) "$(ABI_SCRIPT)" check "$(BINARY_PATH)" "$(ABI_SYMS)"; \
 	else \
-		$(PYTHON) -c 'import re, subprocess, sys; \
-b = sys.argv[1]; \
-hdr = subprocess.check_output(["readelf", "-hlW", b], universal_newlines=True); \
-problems = []; \
-("X86-64" in hdr and "ELF64" in hdr) or problems.append("not ELF64 x86-64"); \
-interp = re.findall(r"Requesting program interpreter: ([^\]]+)\]", hdr); \
-(interp == ["/lib/ld-linux-x86-64.so.2"]) or problems.append("bad interpreter: %r" % (interp,)); \
-maxv = {"GLIBC": (2, 27), "GLIBCXX": (3, 4, 24), "CXXABI": (1, 3, 11)}; \
-undef = set(); \
-for line in subprocess.check_output(["readelf", "--dyn-syms", "-W", b], universal_newlines=True).splitlines(): \
-    p = line.split(); \
-    if len(p) < 8 or not p[0].endswith(":") or p[0] == "Num:": continue; \
-    name, ver = (p[7].split("@", 1) + [""])[:2]; ver = ver.lstrip("@"); \
-    if p[6] == "UND": undef.add(name); \
-    m = re.match(r"(GLIBC|GLIBCXX|CXXABI)_([0-9.]+)$", ver); \
-    if m and tuple(int(x) for x in m.group(2).split(".")) > maxv[m.group(1)]: problems.append("%s needs %s" % (name, ver)); \
-if "pthread_cond_timedwait" in undef and "pthread_condattr_setclock" not in undef: \
-    problems.append("pthread_cond_timedwait without pthread_condattr_setclock"); \
-print("\n".join(problems) if problems else "%s: abi ok" % b); \
-sys.exit(1 if problems else 0)' "$(BINARY_PATH)"; \
+		printf '%s\n' \
+			'import re, subprocess, sys' \
+			'b = sys.argv[1]' \
+			'hdr = subprocess.check_output(["readelf", "-hlW", b], universal_newlines=True)' \
+			'problems = []' \
+			'if not ("X86-64" in hdr and "ELF64" in hdr):' \
+			'    problems.append("not ELF64 x86-64")' \
+			'interp = re.findall(r"Requesting program interpreter: ([^\]]+)\]", hdr)' \
+			'if interp != ["/lib/ld-linux-x86-64.so.2"]:' \
+			'    problems.append("bad interpreter: %r" % (interp,))' \
+			'maxv = {"GLIBC": (2, 27), "GLIBCXX": (3, 4, 24), "CXXABI": (1, 3, 11)}' \
+			'undef = set()' \
+			'for line in subprocess.check_output(["readelf", "--dyn-syms", "-W", b], universal_newlines=True).splitlines():' \
+			'    p = line.split()' \
+			'    if len(p) < 8 or not p[0].endswith(":") or p[0] == "Num:":' \
+			'        continue' \
+			'    name, ver = (p[7].split("@", 1) + [""])[:2]' \
+			'    ver = ver.lstrip("@")' \
+			'    if p[6] == "UND":' \
+			'        undef.add(name)' \
+			'    m = re.match(r"(GLIBC|GLIBCXX|CXXABI)_([0-9.]+)$$", ver)' \
+			'    if m and tuple(int(x) for x in m.group(2).split(".")) > maxv[m.group(1)]:' \
+			'        problems.append("%s needs %s" % (name, ver))' \
+			'if "pthread_cond_timedwait" in undef and "pthread_condattr_setclock" not in undef:' \
+			'    problems.append("pthread_cond_timedwait without pthread_condattr_setclock")' \
+			'print("\n".join(problems) if problems else "%s: abi ok" % b)' \
+			'sys.exit(1 if problems else 0)' \
+			| $(PYTHON) - "$(BINARY_PATH)"; \
 	fi
 
 clean:

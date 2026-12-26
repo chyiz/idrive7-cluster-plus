@@ -26,7 +26,63 @@ static STANDIN_SEQ: AtomicU64 = AtomicU64::new(0);
 fn g30_catalog() -> SomeipCatalog {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../design/resources/g30-someip-interfaces.json");
-    SomeipCatalog::from_file(&path).expect("load g30 catalog")
+    if path.exists() {
+        return SomeipCatalog::from_file(&path).expect("load g30 catalog");
+    }
+    // Minimal synthetic InternalTasu catalog for clean CI checkouts where
+    // gitignored `design/resources/g30-someip-interfaces.json` is not present.
+    let synthetic = r#"{
+      "datatypes": {
+        "TasuErrorEnum": {
+          "type": "enum",
+          "enumWidth": 1,
+          "items": { "NO_ERROR": 0, "ERROR": 1 }
+        }
+      },
+      "instanceIDs": {
+        "com.harman.infotainment.systemfunctions.tasu.tasu.InternalTasu": {
+          "SystemFunctionsInternalTasuInst1": 1
+        }
+      },
+      "interfaces": {
+        "com.harman.infotainment.systemfunctions.tasu.tasu.InternalTasu": {
+          "serviceId": 46363,
+          "version": { "major": 1, "minor": 0 },
+          "fields": {},
+          "methods": {
+            "sendTasuRequest": {
+              "methodId": 1,
+              "reliable": true,
+              "inputs": [
+                { "name": "sourceAddress", "dataRef": "UInt8" },
+                { "name": "targetAddress", "dataRef": "UInt8" },
+                { "name": "serviceID", "dataRef": "UInt8" },
+                { "name": "subroutineID", "dataRef": "UInt8" },
+                { "name": "udsDataLength", "dataRef": "UInt16" },
+                { "name": "udsData", "dataRef": "ByteBuffer" },
+                { "name": "deadlockTime", "dataRef": "UInt32" }
+              ],
+              "outputs": [
+                { "name": "TasuErrorEnum", "dataRef": "TasuErrorEnum" }
+              ]
+            }
+          },
+          "events": {
+            "sendTasuResponse": {
+              "eventId": 32798,
+              "eventgroups": [1],
+              "selective": true,
+              "outputs": [
+                { "name": "udsResponse", "dataRef": "ByteBuffer" },
+                { "name": "udsResponseLength", "dataRef": "UInt16" },
+                { "name": "errorCode", "dataRef": "TasuErrorEnum" }
+              ]
+            }
+          }
+        }
+      }
+    }"#;
+    SomeipCatalog::from_str(synthetic).expect("load synthetic TASU catalog")
 }
 
 fn compile_standin_lib() -> (PathBuf, PathBuf) {

@@ -926,8 +926,10 @@ fn dump_hud_v9_visual_verification_boards_if_requested() {
     );
 
     // M4: Classic Amber — 12V ICE Braking + BER pulse (RPM + Boost kept!)
-    let mut settings_amber = Settings::default();
-    settings_amber.hud_color_theme = "amber".to_string();
+    let settings_amber = Settings {
+        hud_color_theme: "amber".to_string(),
+        ..Settings::default()
+    };
     let mut t_m4 = t_s4.clone();
     t_m4.drive_mode = "comfort".to_string();
     t_m4.rpm = Some(2180.0);

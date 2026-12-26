@@ -294,20 +294,20 @@ impl FastKw {
         };
         let x = [h.1, -h.2, 1.0];
         let mut px = [0.0; 3];
-        for r in 0..3 {
-            px[r] = self.p_mat[r][0] * x[0] + self.p_mat[r][1] * x[1] + self.p_mat[r][2] * x[2];
+        for (px_r, p_row) in px.iter_mut().zip(self.p_mat.iter()) {
+            *px_r = p_row[0] * x[0] + p_row[1] * x[1] + p_row[2] * x[2];
         }
         let forget = 0.97;
         let den = forget + x[0] * px[0] + x[1] * px[1] + x[2] * px[2];
         let k = [px[0] / den, px[1] / den, px[2] / den];
         let pred = self.theta[0] * x[0] + self.theta[1] * x[1] + self.theta[2] * x[2];
         let err = kw - pred;
-        for i in 0..3 {
-            self.theta[i] += k[i] * err;
+        for (th, ki) in self.theta.iter_mut().zip(k.iter()) {
+            *th += ki * err;
         }
-        for r in 0..3 {
-            for c in 0..3 {
-                self.p_mat[r][c] = (self.p_mat[r][c] - k[r] * px[c]) / forget;
+        for (p_row, &kr) in self.p_mat.iter_mut().zip(k.iter()) {
+            for (cell, &pxc) in p_row.iter_mut().zip(px.iter()) {
+                *cell = (*cell - kr * pxc) / forget;
             }
         }
         self.theta[0] = self.theta[0].max(0.05);

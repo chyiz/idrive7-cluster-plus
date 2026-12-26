@@ -1197,7 +1197,8 @@ pub fn paint_map_right(
     });
 
     if let Some(ref txt) = alert_txt {
-        if !(show_brake_rail && lit_count > 0) && !txt.is_empty() {
+        let brake_active = show_brake_rail && lit_count > 0;
+        if !brake_active && !txt.is_empty() {
             let a_col = if active_alert.is_some_and(|a| a.severity == "red") {
                 col::RED
             } else {
