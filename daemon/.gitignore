@@ -1,0 +1,5 @@
+/target
+/build
+*.tmp
+*.log
+*.sock

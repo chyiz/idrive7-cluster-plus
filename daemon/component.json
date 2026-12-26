@@ -1,0 +1,47 @@
+{
+  "id": "cluster-plusd",
+  "kind": "tool",
+  "version": "0.10.9",
+  "license": "GPL-3.0-only",
+  "title": "Cluster+ Background Service",
+  "description": "Runs Cluster+ instrument cluster and HUD telemetry overlays in the background. Controlled by the Cluster+ settings app.",
+  "mguHmi": ["ID7"],
+  "uninstallable": true,
+  "requires": {
+    "mgu-deploy": "0.8.35",
+    "cluster-render": "0.4.0"
+  },
+  "build": ["make", "target"],
+  "files": [
+    {
+      "path": "cluster-plusd",
+      "from": "build/target/cluster-plusd",
+      "mode": "0755"
+    },
+    {
+      "path": "THIRD_PARTY_NOTICES",
+      "from": "THIRD_PARTY_NOTICES",
+      "mode": "0644"
+    },
+    {
+      "path": "LICENSE",
+      "from": "../LICENSE",
+      "mode": "0644"
+    }
+  ],
+  "units": [
+    {
+      "name": "cluster-plusd.service",
+      "from": "systemd/cluster-plusd.service"
+    }
+  ],
+  "enable": [
+    {
+      "unit": "cluster-plusd.service",
+      "target": "multi-user.target"
+    }
+  ],
+  "recmgr": ["cluster-plusd"],
+  "crashNames": ["cluster-plusd"],
+  "restart": ["cluster-plusd.service"]
+}

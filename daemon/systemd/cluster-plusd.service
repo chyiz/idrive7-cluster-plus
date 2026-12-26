@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: GPL-3.0-only
+[Unit]
+Description=cluster-plusd: BMW iDrive 7 instrument cluster and HUD telemetry service
+RequiresMountsFor=/var/opt
+Wants=cluster-render.socket
+After=local-fs.target vsomeipd.service cluster-render.socket cluster-render.service
+
+[Service]
+# uid 5000 / gid 5000 (hmi_5000) matches the head unit's /etc/vsomeip policies
+# and includes mgu_someip in its supplementary groups; tm_oap_app allows the
+# daemon to share /run/cluster-plus/control.sock (0660) and log files (0640)
+# with the thin Cluster+ OAP settings app and LocalSend exporter.
+User=hmi_5000
+Group=hmi_5000
+SupplementaryGroups=tm_oap_app mgu_someip
+RuntimeDirectory=cluster-plus
+RuntimeDirectoryMode=0755
+# Create persistent state & log directory with setgid tm_oap_app so logs remain
+# readable by the OAP settings app (for LocalSend export) without running as root.
+ExecStartPre=-+/bin/sh -c 'mkdir -p /var/opt/cluster-plus/data && chown hmi_5000:tm_oap_app /var/opt/cluster-plus/data && chmod 2750 /var/opt/cluster-plus/data'
+ExecStart=/var/opt/cluster-plusd/current/cluster-plusd --data-dir /var/opt/cluster-plus/data --control-sock /run/cluster-plus/control.sock
+Slice=standard.slice
+MemoryLimit=64M
+TasksMax=32
+LimitCORE=1
+# Never delay BMW head unit sleep/shutdown (systemd default is 90s).
+TimeoutStopSec=3
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+Restart=on-failure
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
