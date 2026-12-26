@@ -14,6 +14,8 @@ const path = require('path');
 const defaultLocalSend = require('./lib/mgu_localsend_client');
 
 const LOG_CANDIDATES = [
+    'cluster_plus.log',
+    'cluster_plus.log.1',
     'cluster_metrics.log',
     'cluster_metrics.log.1',
     'hud-alerts.jsonl',
@@ -30,7 +32,8 @@ function formatBytes(bytes) {
 
 function collectLogFiles(dataDir) {
     const dir = dataDir ? String(dataDir) : '';
-    const primaryPath = dir ? path.join(dir, 'cluster_metrics.log') : 'cluster_metrics.log';
+    const defaultName = 'cluster_plus.log';
+    const primaryPath = dir ? path.join(dir, defaultName) : defaultName;
     const files = [];
     let totalBytes = 0;
     if (dir) {
@@ -53,9 +56,38 @@ function collectLogFiles(dataDir) {
     }
     return {
         dataDir: dir,
-        primaryPath,
+        primaryPath: files.length > 0 ? files[0].path : primaryPath,
         files,
         totalBytes,
+    };
+}
+
+function normalizeRemoteLogs(info, fallbackDir) {
+    if (!info || typeof info !== 'object') return collectLogFiles(fallbackDir);
+    const dataDir = typeof info.dataDir === 'string' ? info.dataDir : String(fallbackDir || '');
+    const rawFiles = Array.isArray(info.files) ? info.files : [];
+    const files = [];
+    let totalBytes = 0;
+    for (let i = 0; i < rawFiles.length; i++) {
+        const f = rawFiles[i];
+        if (!f || typeof f !== 'object' || !f.path) continue;
+        const size = Number(f.size) || 0;
+        files.push({
+            name: String(f.name || path.basename(String(f.path))),
+            path: String(f.path),
+            size,
+            mimeType: String(f.mimeType || 'text/plain'),
+        });
+        totalBytes += size;
+    }
+    const primaryPath = typeof info.primaryPath === 'string' && info.primaryPath
+        ? info.primaryPath
+        : (files.length > 0 ? files[0].path : (dataDir ? path.join(dataDir, 'cluster_plus.log') : 'cluster_plus.log'));
+    return {
+        dataDir,
+        primaryPath,
+        files,
+        totalBytes: typeof info.totalBytes === 'number' && info.totalBytes >= totalBytes ? info.totalBytes : totalBytes,
     };
 }
 
@@ -109,10 +141,12 @@ class LogExporter {
         this.localsend = o.localsend !== undefined ? o.localsend : defaultLocalSend;
         this.socketPath = o.socketPath || undefined;
         this.connectFn = typeof o.connectFn === 'function' ? o.connectFn : undefined;
+        this.fetchLogInfo = typeof o.fetchLogInfo === 'function' ? o.fetchLogInfo : null;
         this.onChange = typeof o.onChange === 'function' ? o.onChange : null;
 
         this._gen = 0;
         this._client = null;
+        this._remoteLogs = null;
         this._state = this._makeInitialState();
     }
 
@@ -144,13 +178,33 @@ class LogExporter {
         }
     }
 
-    _rescanFiles() {
-        const scanned = collectLogFiles(this.dataDir);
+    _applyScannedFiles(scanned) {
         this._state.dataDir = scanned.dataDir;
         this._state.primaryPath = scanned.primaryPath;
         this._state.files = scanned.files;
         this._state.totalBytes = scanned.totalBytes;
         return scanned;
+    }
+
+    _rescanFiles() {
+        const scanned = this._remoteLogs ? this._remoteLogs : collectLogFiles(this.dataDir);
+        return this._applyScannedFiles(scanned);
+    }
+
+    _refreshLogFilesAsync(gen) {
+        if (!this.fetchLogInfo) {
+            return Promise.resolve(this._rescanFiles());
+        }
+        return Promise.resolve().then(() => this.fetchLogInfo()).then((info) => {
+            if (gen !== this._gen || !this._state.open) return this._rescanFiles();
+            if (info && typeof info === 'object') {
+                this._remoteLogs = normalizeRemoteLogs(info, this.dataDir);
+                const applied = this._applyScannedFiles(this._remoteLogs);
+                this._emit();
+                return applied;
+            }
+            return this._rescanFiles();
+        }).catch(() => this._rescanFiles());
     }
 
     getState() {
@@ -207,18 +261,26 @@ class LogExporter {
         };
         this._emit();
 
+        const logsReady = this._refreshLogFilesAsync(gen);
+
         if (!this.localsend || typeof this.localsend.probeService !== 'function' || typeof this.localsend.LocalSendClient !== 'function') {
-            this._state.phase = 'unavailable';
-            this._state.available = false;
-            this._emit();
-            return Promise.resolve(this.getState());
+            return logsReady.then(() => {
+                if (gen !== this._gen || !this._state.open) return this.getState();
+                this._state.phase = 'unavailable';
+                this._state.available = false;
+                this._emit();
+                return this.getState();
+            });
         }
 
         const probeOpts = { minApi: 1, timeoutMs: 1800 };
         if (this.socketPath) probeOpts.socketPath = this.socketPath;
         if (this.connectFn) probeOpts.connectFn = this.connectFn;
 
-        return this.localsend.probeService(probeOpts).then((info) => {
+        const probeReady = this.localsend.probeService(probeOpts).catch(() => null);
+
+        return Promise.all([logsReady, probeReady]).then((results) => {
+            const info = results[1];
             if (gen !== this._gen || !this._state.open) return this.getState();
             if (!info || !info.available || !info.compatible) {
                 this._state.phase = 'unavailable';
@@ -359,6 +421,7 @@ class LogExporter {
             return this.open();
         }
         const gen = this._gen;
+        this._refreshLogFilesAsync(gen);
         this._state.errorCode = '';
         if (this._state.phase === 'error' || this._state.phase === 'sent') {
             this._state.phase = 'discovering';
@@ -471,6 +534,7 @@ module.exports = {
     LOG_CANDIDATES,
     LogExporter,
     collectLogFiles,
+    normalizeRemoteLogs,
     formatBytes,
     friendlyLocalSendError,
 };

@@ -9,7 +9,35 @@ permissions:
   contents: read
 
 jobs:
-  test:
+  rust-daemon:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.90.0
+          components: clippy
+
+      - name: Run Rust unit tests & clippy (-D warnings)
+        working-directory: daemon
+        run: |
+          cargo test --locked
+          cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Build host release binary
+        working-directory: daemon
+        run: |
+          cargo build --release --locked
+
+      - name: Build MGU target binary & verify glibc 2.27 ABI
+        working-directory: daemon
+        run: |
+          make target
+
+  oap-app-and-e2e:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository with mgu-kit submodule
@@ -22,10 +50,19 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Verify upstream provenance, build, and run full test suite
+      - name: Setup Rust toolchain (for cross-process IPC E2E)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.90.0
+
+      - name: Build host cluster-plusd for E2E
+        working-directory: daemon
         run: |
-          npm run upstream:verify
+          cargo build --release --locked
+
+      - name: Build OAP package, run thin-app + E2E tests, and verify Node 8.16.2 (ES2017) gate
+        run: |
           npm run build
-          npm test
+          CLUSTER_PLUSD_BIN="$PWD/daemon/target/release/cluster-plusd" npm test
           python3 scripts/mgu_build.py --omit-sdk cluster_metrics
-          node vendor/mgu-kit/tools/check_es2017.js apps/cluster_metrics/*.js apps/cluster_metrics/lib/*.js apps/cluster_metrics/lib/upstream/*.js dist/cluster_metrics/source/javascript/kit/*.js
+          node vendor/mgu-kit/tools/check_es2017.js apps/cluster_metrics/*.js apps/cluster_metrics/lib/*.js dist/cluster_metrics/source/javascript/kit/*.js

@@ -78,6 +78,11 @@ const ALLOWED_OPTIONS = Object.freeze({
         ice: Object.freeze(['auto', 'brake', 'temps', 'soc12', 'headway', 'gear', 'off']),
         bev: Object.freeze(['auto', 'brake', 'soc', 'soc12', 'headway', 'off']),
     }),
+    hudRightSlot: Object.freeze({
+        phev: Object.freeze(['auto', 'power', 'rpm_boost', 'rpm_torque', 'hv_soc', 'oil_coolant', 'off']),
+        ice: Object.freeze(['auto', 'power', 'rpm_boost', 'rpm_torque', 'oil_coolant', 'off']),
+        bev: Object.freeze(['auto', 'power', 'hv_soc', 'off']),
+    }),
 });
 
 /**
@@ -148,6 +153,9 @@ function resolveEffectiveOption(key, val, vt) {
         if (val === 'soc_oil') return v === 'ice' ? 'temps' : 'soc';
         return 'auto';
     }
+    if (key === 'hudRightSlot') {
+        return 'auto';
+    }
     return val;
 }
 
@@ -213,6 +221,11 @@ function optionLabelForVehicle(key, val, fallbackLabel, vt, lang, trFn, trRhmiFn
     if (key === 'hudLine3' && val === 'auto') {
         if (v === 'ice') return tr(lang, 'cid.opt.autoOff', 'Auto (Off)');
         return tr(lang, 'cid.opt.autoBrake', 'Auto (Friction brake bar)');
+    }
+    if (key === 'hudRightSlot' && val === 'auto') {
+        if (v === 'ice') return tr(lang, 'cid.opt.autoRpmBoost', 'Auto (RPM & Boost)');
+        if (v === 'bev') return tr(lang, 'cid.opt.autoEvPower', 'Auto (Electric power)');
+        return tr(lang, 'cid.opt.autoAdaptive', 'Auto (Adaptive)');
     }
     return fallbackLabel !== undefined ? fallbackLabel : trRhmi(lang, String(val == null ? '' : val));
 }

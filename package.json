@@ -6,6 +6,8 @@
   "scripts": {
     "build": "python3 scripts/mgu_build.py --stub-sdk cluster_metrics",
     "test": "node test/run_tests.js",
+    "check:es2017": "node vendor/mgu-kit/tools/check_es2017.js apps/cluster_metrics/*.js apps/cluster_metrics/lib/*.js dist/cluster_metrics/source/javascript/kit/*.js",
+    "pack:tool": "node scripts/pack_tool.js",
     "upstream:check": "python3 scripts/upstream.py check",
     "upstream:verify": "python3 scripts/upstream.py verify"
   }

@@ -1,11 +1,10 @@
 {
   "id": "cluster_metrics",
   "title": "Cluster+",
-  "description": "Stock+ instrument cluster & HUD overlay for BMW iDrive 7: live efficiency & power, active gear, cabin & powertrain temps, HV battery %, hydraulic brake & charging bars, Media/Efficiency/Performance/Health widgets, and HUD navigation",
+  "description": "Stock+ instrument cluster & HUD overlay settings and live diagnostics for BMW iDrive 7",
   "version": "0.10.9",
-  "autostart": true,
-  "priority": "PRIO_MEDIUM",
-  "backgroundPriority": 150,
+  "startType": "manually",
+  "priority": "PRIO_LOW",
   "license": "GPL-3.0-only",
   "vendor": "chyiz",
   "bundleNotices": [
@@ -13,10 +12,9 @@
     "Copyright (c) 2026 chyiz (https://github.com/chyiz)",
     "",
     "Bundled runtime dependencies retain their upstream licenses:",
-    "- kit/* (chyiz/mgu-kit & cauliflowermossgrape/idrive7-apps) and lib/upstream/{redline_hud_nav,redline_nav}.js: MIT License",
+    "- kit/* (chyiz/mgu-kit & cauliflowermossgrape/idrive7-apps): MIT License",
     "- lib/mgu_localsend_client.js (chyiz/mgu-localsend): MIT License",
-    "- lib/upstream/cluster_render_client.js & mgu-render/1 protocol: MPL-2.0, Copyright (C) 2026 Robert Nisipeanu",
-    "- lib/upstream/jpeg_decoder.js (jpeg-js 0.4.4): BSD-3-Clause (Copyright (c) 2014 Eugene Ware)",
+    "- mgu-render/1 protocol client: MPL-2.0, Copyright (C) 2026 Robert Nisipeanu",
     "- latin_auto.pack & cjk_gothic.pack: Noto Sans & Noto Sans CJK (SC/JP/TC/KR), SIL Open Font License 1.1"
   ],
   "repoTitle": "GitHub Repository",
@@ -24,339 +22,12 @@
   "loggingId": "OA7E",
   "iconGlyph": "cluster_metrics",
   "mguHmi": ["ID7"],
-  "kitModules": ["readonly-diag", "dids", "condition"],
+  "kitModules": [],
   "requires": {
-    "cluster-render": "0.4.0"
+    "cluster-render": "0.4.0",
+    "cluster-plusd": "0.10.9"
   },
-  "signals": {
-    "de.bmw.infotainment.vehicle.CDS": {
-      "statusEngineSpeed2": "rs",
-      "statusEngineTemperature": "rs",
-      "statusBattery2": "rs"
-    },
-    "de.bmw.infotainment.vehicle.CDS2": {
-      "_optional": "g-force, fuel injection rate and alternate engine oil temp",
-      "statusLongitudinalAccelerationMassCenter": "rs",
-      "statusLateralAccelerationMassCenter": "rs",
-      "statusInjectionVolume": "rs"
-    },
-    "de.bmw.infotainment.vehicle.Vehicle": {
-      "_optional": "BMW display unit configuration and plug-in charging time/current prognosis",
-      "statusNewCurrentUnitsStatusExt": "rs",
-      "chargingStatus2": "rs",
-      "displayChargingCurrentLimit2": "rs",
-      "lastStateCallCharging": "s"
-    },
-    "de.bmw.infotainment.vehicle.Charging": {
-      "_optional": "plug-in charging cable state, target SoC, and charging session status",
-      "statusChargingCable": "rs",
-      "displayChargingStatus": "s",
-      "lastStateCallCharging": "s"
-    },
-    "de.bmw.infotainment.vehicle.Vehicle2": {
-      "statusCarSpeed2": "rs",
-      "highVoltageStorageInfoToExternal": "s",
-      "statusMaxCapacityHVBattery": "rs",
-      "statusVehiclePartType": "rs",
-      "statusVehicleMass": "rs"
-    },
-    "de.bmw.chassis.VehicleStabilizationManagement": {
-      "_optional": "driver braking switch and ABS intervention for friction-brake blend",
-      "StabilizationManagement": "s"
-    },
-    "de.bmw.powertrain.AcceleratorPedal": {
-      "_optional": "pedal angle to gate regen vs active acceleration",
-      "AngleAcceleratorPedal": "s"
-    },
-    "de.bmw.powertrain.Powertrain": {
-      "_optional": "ZF 8HP positive clutch engagement (lockup / shift / decoupled), rear-axle shaft RPM, and BMW own gear display state",
-      "WheelMomentDrive4": "s",
-      "dataDisplayGearboxSecure": "s"
-    },
-    "de.bmw.infotainment.drivingexcitement.FES": {
-      "_optional": "drive mode, live turbo boost pressure, crankshaft torque, and combined EV/ICE powertrain torque & e-motor RPM",
-      "statusFESVehicleDynamicSwitchHMI": "rs",
-      "statusSwitchDriveDynamicSport2": "rs",
-      "statusActualValueTorque2": "rs",
-      "displaySportPowertrain": "s"
-    },
-    "de.bmw.infotainment.drivingexcitement.Efficiencytainment": {
-      "_optional": "PHEV combustion engine start reason and transmission sailing (decoupled coasting) state",
-      "statusReasonPowerUpCombustionEngine": "rs",
-      "statusPowerTrainSailing": "rs"
-    },
-    "de.bmw.infotainment.drivingexcitement.Efficiencytainment2": {
-      "_optional": "PHEV high-voltage battery temperature, charge state, operating mode, and real-time eDRIVE / regen needle %",
-      "statusBatteryTemperature": "rs",
-      "statusPowerRelativHybrid": "rs",
-      "statusChargeOfBatteryHybrid": "rs",
-      "statusOperatingModeHybrid": "rs"
-    },
-    "de.bmw.infotainment.lsc.LSCDataSink": {
-      "_optional": "PHEV high-voltage battery pack voltage",
-      "statusHighVoltageStorage": "s"
-    },
-    "de.bmw.infrastructure.VehicleCondition": {
-      "_optional": "pause UDS polling when car is locked & asleep",
-      "VehicleCondition": "s",
-      "vehicleConditionNoCrc": "s"
-    },
-    "de.bmw.infotainment.navigation.guiding.Guidance": {
-      "_optional": "read BMW navigation route state, turns, lanes, traffic & intersection state for HUD navigation",
-      "_instances": "Main_Instance",
-      "guidanceState": "rs",
-      "guidingProvider": "rs",
-      "conclusiveDart": "rs",
-      "currentLaneGuiding": "rs",
-      "nextIntersection": "rs",
-      "currentTrafficSituation": "rs",
-      "nextDestinationInfo": "rs"
-    },
-    "de.bmw.infotainment.navigation.guiding.GuidanceEventList": {
-      "_optional": "read turn-by-turn maneuvers for HUD navigation re-rendering",
-      "_instances": "Main_Instance",
-      "_methods": [
-        "queryContent"
-      ]
-    },
-    "de.bmw.infotainment.navigation.guiding.GuidanceRenderedContent": {
-      "_optional": "first-party HUD intersection mini-map / 3D junction view state (HIGH_GUIDING / JUNCTION_VIEW / CITY_HIGHWAY_MAP)",
-      "_instances": "Main_Instance",
-      "registeredViews": "rs",
-      "_methods": [
-        "getViewConfig",
-        "getViewContent"
-      ],
-      "_broadcasts": [
-        "viewContentChanged"
-      ]
-    },
-    "de.bmw.infotainment.navigation.projectedmodeguiding.ProjectedModeGuiding": {
-      "_optional": "detect CarPlay / Android Auto lane guidance",
-      "_instances": "Main_Instance",
-      "currentLaneGuiding": "rs"
-    },
-    "de.bmw.infotainment.a4a.carplay.CarPlayManager": {
-      "_optional": "detect active Apple Maps / CarPlay route guidance",
-      "_instances": "CarPlayManagerInst1",
-      "projectedGuidanceActive": "rs"
-    },
-    "de.bmw.infotainment.sdi.aap.androidautoprojectedmanager.AndroidAutoProjectedManager": {
-      "_optional": "detect active Google Maps / Android Auto route guidance",
-      "_instances": "AndroidAutoProjectedManagerInst1",
-      "projectedGuidanceActive": "rs"
-    },
-    "de.bmw.infrastructure.VehicleInformation": {
-      "_optional": "current gear 1-8 in D, selector stage (P/R/N/D), and chassis type",
-      "statusGearboxDrive": "s",
-      "DataPowerTrain2": "s",
-      "VehicleType": "s"
-    },
-    "de.bmw.infotainment.misc.MDrive": {
-      "_optional": "S/M gearbox program detection",
-      "dataDisplayGearbox": "s"
-    },
-    "de.bmw.infrastructure.analytics.BasicDataSet": {
-      "_optional": "ZF8 transmission oil temperature and xDrive front/rear torque split",
-      "basicDataSet": "s"
-    },
-    "de.bmw.infrastructure.EnvironmentalInformation": {
-      "ExteriorTemperature": "s",
-      "UnitBN2020": "rs"
-    },
-    "de.bmw.infotainment.KombiIF": {
-      "_optional": "trip consumption, fuel & electric range, BC selection, local clock, and electrical power distribution",
-      "statusRangeTankStatus": "rs",
-      "displayRangeElectricVehicle": "rs",
-      "statusBordcomputerAverage": "rs",
-      "statusBordcomputerTravelData": "rs",
-      "statusBordcomputerElectricData": "rs",
-      "statusConsumptionAverageElectricVehicle": "rs",
-      "statusKombiSelection": "rs",
-      "statusDisplayElectricalPowerDistribution": "rs",
-      "statusShowTimeDate": "rs",
-      "timeDateUTC": "rs",
-      "statusActiveCCMessage": "rs",
-      "configurationHUD": "rs",
-      "configurationHUD2": "rs",
-      "statusHUDSelection": "rs"
-    },
-    "de.bmw.infotainment.resetlogic.ResetLogic3": {
-      "_optional": "Car Status trip range selection (start of trip, last charge, last refuel, individual, factory) and fuel/electric consumption averages",
-      "bcDataAll": "rs"
-    },
-    "de.bmw.infotainment.resetlogic.ResetLogic": {
-      "_optional": "Fallback onboard computer trip range selection and consumption averages",
-      "bcDataAll": "rs",
-      "averageConsumption": "rs"
-    },
-    "de.bmw.infotainment.ConsumptionHistory3": {
-      "_optional": "Active Trip Data Values Since selection (start of trip, last charge, last refuel, individual, factory)",
-      "resetOption": "rs"
-    },
-    "com.harman.infotainment.systeminfrastructure.autotime.autotime.AutoTime": {
-      "_optional": "head-unit local clock and timezone offset for charging finish time",
-      "_instances": "Inst1",
-      "current": "rs"
-    },
-    "de.bmw.infotainment.hmi.hmicontext.HMIContext": {
-      "_optional": "active CID HMI display language and timezone enum",
-      "_instances": "HMI_CID",
-      "currentTimeZone": "rs",
-      "currentDisplayLanguage": "rs"
-    },
-    "de.bmw.infotainment.hmi.hmicontext2.HMIContext2": {
-      "_optional": "secondary HMI context display language enum",
-      "_instances": "1",
-      "currentDisplayLanguage": "rs"
-    },
-    "de.bmw.infotainment.hmi.hmimediastate.HmiMediaState": {
-      "_optional": "active media title, artist, playback position, active source menu, and JPEG/PNG album art across CarPlay/Bluetooth/USB/Radio",
-      "_instances": "HMI_CID",
-      "menu": "rs",
-      "playerMetadata": "rs",
-      "mainMenuMetadata": "rs",
-      "trackProgress": "rs",
-      "coverArt": "rs"
-    },
-    "de.bmw.infotainment.entertainment.mediasource.MediaSource": {
-      "_optional": "active media source and MediaPlayer instance routing (CarPlay, Bluetooth, USB, Android Auto, Spotify, Radio)",
-      "_instances": "1",
-      "activeSourceId": "rs",
-      "sources": "rs"
-    },
-    "de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer": {
-      "_optional": "CarPlay, Bluetooth, USB, Android Auto, and built-in media metadata, artwork file, play/pause state and timing",
-      "_instances": "*",
-      "currentItemMetadata": "rs",
-      "currentItemTime": "rs",
-      "playerState": "rs"
-    },
-    "de.bmw.infotainment.tuner.fmamdab.tunerfmamdab.TunerFmAmDab": {
-      "_optional": "FM/AM/DAB/HD radio station logos and slideshow artwork (stationIconPicture, albumCoverPicture, pictureSlideShow)",
-      "_instances": "*",
-      "currentStationFmDabAm": "rs",
-      "currentStationFmDab": "rs"
-    },
-    "de.bmw.infotainment.tuner.sdars.tunersdars.TunerSdars": {
-      "_optional": "SiriusXM satellite radio station logos and album artwork (stationIconPicture, albumCoverPicture)",
-      "_instances": "*",
-      "currentStationSdars": "rs"
-    },
-    "de.bmw.body.Light": {
-      "_optional": "left steering-column stalk BC button click detection",
-      "IndicatorSteeringColumn": "s",
-      "IndicatorSteeringColumnComplete": "s",
-      "StatusFunctionsIndicators": "s"
-    },
-    "de.bmw.infotainment.vehicle.TPMS": {
-      "_optional": "tire pressures, temperatures and targets for smart alerts",
-      "statusTyreTemperature": "rs",
-      "statusTyrePressure": "rs",
-      "statusTargetTyrePressure": "rs"
-    },
-    "de.bmw.infotainment.climate.Climate2": {
-      "_optional": "interior cabin temperature and HVAC cooling/heating/fan state",
-      "statusTemperatureInside": "rs",
-      "statusACFront": "rs",
-      "statusACFrontFunctions": "rs",
-      "statusAirConditionDRStatus": "rs",
-      "statusActualValuePowerACCompressor": "rs"
-    },
-    "de.bmw.infotainment.climate.climatemaster.ClimateMaster": {
-      "_optional": "HVAC system on/off, A/C button, and target temperature setpoint",
-      "statusClimateSystemOn": "rs",
-      "statusAirCondAC": "rs",
-      "statusAirCondMaxAC": "rs",
-      "statusTemperature": "rs"
-    },
-    "de.bmw.dass.GapVehicleAhead": {
-      "_optional": "radar/camera lead vehicle distance, headway, and relative speed",
-      "GapVehicleDrivingAhead": "s",
-      "DataFrontVehicle": "s",
-      "DataFrontVehicleExtended": "s"
-    },
-    "de.bmw.dass.DisplayForesight": {
-      "_optional": "road hazard foresight events (bumps, crossings, stop/yield signs) and takeover requests",
-      "displayForesight": "s"
-    },
-    "de.bmw.dass.driverassistanceapplications.TrafficSignDisplayControl": {
-      "_optional": "driver assistance foresight road hazard events, takeover requests, and longitudinal ACC/cruise status",
-      "displayForesight": "s",
-      "displayDriverAssistanceLongitudinal": "s"
-    },
-    "de.bmw.dass.driverassistanceapplications.DisplayDriverAssistanceLateralCoordinated": {
-      "_optional": "steering-assist icon display state for Sport + ACC layout relocation",
-      "displaySteeringWheel": "s"
-    },
-    "de.bmw.dass.driverassistanceapplications.StatusDisplayXADAndSpeed": {
-      "_optional": "assisted driving gap display state for Sport + ACC layout relocation",
-      "statusDisplayXAD": "s"
-    },
-    "de.bmw.infotainment.navigation.traffic2.TrafficInformation2": {
-      "_optional": "BMW traffic and road hazard warning pop-ups for HUD alerts and auto-yield",
-      "_instances": "Main_Instance",
-      "_broadcasts": [
-        "warningPopup"
-      ]
-    },
-    "de.bmw.infotainment.navigation.traffic.TrafficInformation": {
-      "_optional": "BMW legacy traffic warning pop-ups for HUD alerts and auto-yield",
-      "_instances": "Main_Instance",
-      "_broadcasts": [
-        "tiDisplayPopup"
-      ]
-    },
-    "de.bmw.infotainment.navigation.trafficits.ITSTraffic": {
-      "_optional": "ITS traffic pop-up notifications for HUD auto-yield",
-      "_instances": "Main_Instance",
-      "_broadcasts": [
-        "popupMessage"
-      ]
-    },
-    "de.bmw.infotainment.navigation.trafficwidget.TrafficWidget": {
-      "_optional": "per-section route traffic flow spans for proportional HUD traffic ribbon",
-      "_instances": "Main_Instance",
-      "trafficLineForActiveGuidedRoute": "rs",
-      "trafficWidgetPanel": "rs"
-    },
-    "de.bmw.infotainment.navigation.foresight.connected.ConnectedForesight": {
-      "_optional": "connected road condition hazard broadcasts for HUD auto-yield and logging",
-      "_broadcasts": [
-        "backendDataRoadCondition"
-      ]
-    },
-    "de.bmw.infotainment.displaydata.DisplayDataServer2": {
-      "_optional": "active collision and pedestrian warning status so the HUD yields immediately",
-      "functionalLibraryData": "rs"
-    },
-    "de.bmw.infotainment.displaydataserver.DisplayDataServer": {
-      "_optional": "legacy active collision warning status fallback so the HUD yields immediately",
-      "functionalLibraryData": "rs"
-    },
-    "de.bmw.infotainment.connectivity.telephony.ConnectivityAggregator": {
-      "_optional": "call state so the HUD and optional cluster call-yield release cleanly for BMW's call card",
-      "aggregatedCallState": "rs"
-    },
-    "de.bmw.infotainment.personalization.SessionManager": {
-      "_optional": "active BMW driver profile (key fob) ID for per-driver settings persistence",
-      "_instances": "*",
-      "currentUserAccountReference": "r",
-      "_broadcasts": [
-        "currentUserOnChange"
-      ]
-    },
-    "com.harman.infotainment.systemfunctions.tasu.tasu.InternalTasu": {
-      "_optional": "read-only UDS telemetry (HV battery kW/SoC, DME fuel rate, 12V battery, IAT)",
-      "_instances": "SystemFunctionsInternalTasuInst1",
-      "_methods": [
-        "sendTasuRequest"
-      ],
-      "_broadcasts": [
-        "sendTasuResponse"
-      ]
-    }
-  },
+  "signals": {},
   "screens": [
     {
       "name": "MAIN",
@@ -615,15 +286,15 @@
         ],
         "hudNavMode",
         "hudNavAlerts",
+        "hudLeftYield",
         "hudHeadway",
         [
           "header",
-          "HDR_HUD_LINES",
-          "HUD Metric Lines"
+          "HDR_HUD_DISPLAY",
+          "Display & Theme"
         ],
-        "hudLine1",
-        "hudLine2",
-        "hudLine3",
+        "hudRightSlot",
+        "hudColorTheme",
         [
           "header",
           "HDR_HUD_POS",
@@ -834,12 +505,6 @@
         ],
         [
           "tworow",
-          "CRED_JPEG_JS",
-          "jpeg-js 0.4.4 (BSD-3-Clause)",
-          "Album artwork JPEG decoder · Copyright (c) 2014 Eugene Ware"
-        ],
-        [
-          "tworow",
           "CRED_NOTO_FONTS",
           "Noto Sans & Noto Sans CJK (SIL OFL 1.1)",
           "Bundled Latin & CJK font packs · Google"
@@ -1041,26 +706,11 @@
       "type": "choice",
       "default": "auto",
       "options": [
-        [
-          "auto",
-          "Auto (follow iDrive)"
-        ],
-        [
-          "en",
-          "English"
-        ],
-        [
-          "es",
-          "Español"
-        ],
-        [
-          "zh-CN",
-          "简体中文"
-        ],
-        [
-          "ru",
-          "Русский"
-        ]
+        ["auto", "Auto (follow iDrive)"],
+        ["en", "English"],
+        ["es", "Español"],
+        ["zh-CN", "简体中文"],
+        ["ru", "Русский"]
       ]
     },
     {
@@ -1070,18 +720,9 @@
       "default": "panel_only",
       "reset": 3,
       "options": [
-        [
-          "panel_only",
-          "Full Cluster (all overlays + right widgets)"
-        ],
-        [
-          "map_only",
-          "Center Map Area Only (keeps stock BC widgets)"
-        ],
-        [
-          "off",
-          "Off (stock BMW cluster)"
-        ]
+        ["panel_only", "Full Cluster (all overlays + right widgets)"],
+        ["map_only", "Center Map Area Only (keeps stock BC widgets)"],
+        ["off", "Off (stock BMW cluster)"]
       ]
     },
     {
@@ -1090,14 +731,8 @@
       "type": "choice",
       "default": "on",
       "options": [
-        [
-          "on",
-          "On"
-        ],
-        [
-          "off",
-          "Off (stock BMW HUD)"
-        ]
+        ["on", "On"],
+        ["off", "Off (stock BMW HUD)"]
       ]
     },
     {
@@ -1124,18 +759,9 @@
       "type": "choice",
       "default": "auto",
       "options": [
-        [
-          "auto",
-          "Automatic (detect M cluster)"
-        ],
-        [
-          "standard",
-          "Standard BMW cluster"
-        ],
-        [
-          "m_compat",
-          "M Sport / M cluster"
-        ]
+        ["auto", "Automatic (detect M cluster)"],
+        ["standard", "Standard BMW cluster"],
+        ["m_compat", "M Sport / M cluster"]
       ]
     },
     {
@@ -1175,19 +801,19 @@
       "default": true
     },
     {
+      "key": "widgetOrder",
+      "type": "string",
+      "hidden": true,
+      "default": "media,efficiency,performance,health"
+    },
+    {
       "key": "widgetStartupMode",
       "label": "Startup right widget",
       "type": "choice",
       "default": "last_used",
       "options": [
-        [
-          "last_used",
-          "Last used widget"
-        ],
-        [
-          "first",
-          "Always start with first widget"
-        ]
+        ["last_used", "Last used widget"],
+        ["first", "Always start with first widget"]
       ]
     },
     {
@@ -1203,22 +829,10 @@
       "default": "own_nav_minimap",
       "reset": 2,
       "options": [
-        [
-          "own_nav_keep",
-          "Always use Cluster+ HUD"
-        ],
-        [
-          "own_nav_minimap",
-          "Hide Cluster+ HUD for intersection mini-map"
-        ],
-        [
-          "yield_lanes",
-          "Hide Cluster+ HUD for lane guidance"
-        ],
-        [
-          "yield_route",
-          "Hide Cluster+ HUD for all active routes"
-        ]
+        ["own_nav_keep", "Always use Cluster+ HUD"],
+        ["own_nav_minimap", "Hide Cluster+ HUD for intersection mini-map"],
+        ["yield_lanes", "Hide Cluster+ HUD for lane guidance"],
+        ["yield_route", "Hide Cluster+ HUD for all active routes"]
       ]
     },
     {
@@ -1230,18 +844,20 @@
         "off": "always_show"
       },
       "options": [
-        [
-          "always_show",
-          "Always show Cluster+ HUD"
-        ],
-        [
-          "show_and_yield",
-          "Hide Cluster+ HUD only for immediate alerts"
-        ],
-        [
-          "yield_only",
-          "Hide Cluster+ HUD for all road & hazard alerts"
-        ]
+        ["always_show", "Always show Cluster+ HUD"],
+        ["show_and_yield", "Hide Cluster+ HUD only for immediate alerts"],
+        ["yield_only", "Hide Cluster+ HUD for all road & hazard alerts"]
+      ]
+    },
+    {
+      "key": "hudLeftYield",
+      "label": "Left-side layout",
+      "type": "choice",
+      "default": "auto",
+      "options": [
+        ["auto", "Auto"],
+        ["always_yield", "Always yield left"],
+        ["always_full", "Always full width"]
       ]
     },
     {
@@ -1250,153 +866,94 @@
       "type": "choice",
       "default": "full",
       "options": [
-        [
-          "full",
-          "Time + distance + closing speed"
-        ],
-        [
-          "compact",
-          "Time only (1 line)"
-        ],
-        [
-          "off",
-          "Off"
-        ]
+        ["full", "Time + distance + closing speed"],
+        ["compact", "Time only (1 line)"],
+        ["off", "Off"]
+      ]
+    },
+    {
+      "key": "hudRightSlot",
+      "label": "Right telemetry slot",
+      "type": "choice",
+      "default": "auto",
+      "options": [
+        ["auto", "Auto (Adaptive)"],
+        ["power", "Power Only"],
+        ["rpm_boost", "RPM + Boost"],
+        ["rpm_torque", "RPM + Torque"],
+        ["hv_soc", "HV Battery %"],
+        ["oil_coolant", "Oil / Coolant"],
+        ["off", "Off"]
+      ]
+    },
+    {
+      "key": "hudColorTheme",
+      "label": "HUD accent color",
+      "type": "choice",
+      "default": "auto",
+      "options": [
+        ["auto", "Auto (Follow Driving Mode)"],
+        ["platinum", "Platinum Neutral"],
+        ["cyan", "Electric Cyan"],
+        ["amber", "Classic BMW Amber"],
+        ["crimson", "Racing Crimson"]
       ]
     },
     {
       "key": "hudLine1",
       "label": "HUD Line 1 (top)",
       "type": "choice",
+      "hidden": true,
       "default": "efficiency_gear",
       "reset": 2,
       "options": [
-        [
-          "efficiency_gear",
-          "Efficiency + Gear"
-        ],
-        [
-          "efficiency",
-          "Efficiency (mi/kWh or MPG)"
-        ],
-        [
-          "power_gear",
-          "Power / Boost + Gear"
-        ],
-        [
-          "gear",
-          "Current gear (D1-D8)"
-        ],
-        [
-          "soc",
-          "HV Battery %"
-        ],
-        [
-          "soc12",
-          "12V Battery %"
-        ],
-        [
-          "headway",
-          "Lead-car headway"
-        ],
-        [
-          "temps",
-          "Oil + Coolant temp"
-        ],
-        [
-          "off",
-          "Off"
-        ]
+        ["efficiency_gear", "Efficiency + Gear"],
+        ["efficiency", "Efficiency (mi/kWh or MPG)"],
+        ["power_gear", "Power / Boost + Gear"],
+        ["gear", "Current gear (D1-D8)"],
+        ["soc", "HV Battery %"],
+        ["soc12", "12V Battery %"],
+        ["headway", "Lead-car headway"],
+        ["temps", "Oil + Coolant temp"],
+        ["off", "Off"]
       ]
     },
     {
       "key": "hudLine2",
       "label": "HUD Line 2 (middle)",
       "type": "choice",
+      "hidden": true,
       "default": "power",
       "reset": 2,
       "options": [
-        [
-          "power",
-          "Power / RPM & Boost"
-        ],
-        [
-          "power_gear",
-          "Power / Boost + Gear"
-        ],
-        [
-          "gear",
-          "Current gear (D1-D8)"
-        ],
-        [
-          "soc",
-          "HV Battery %"
-        ],
-        [
-          "soc12",
-          "12V Battery %"
-        ],
-        [
-          "soc_oil",
-          "HV Battery % + Oil temp"
-        ],
-        [
-          "headway",
-          "Lead-car headway"
-        ],
-        [
-          "temps",
-          "Oil + Coolant temp"
-        ],
-        [
-          "off",
-          "Off"
-        ]
+        ["power", "Power / RPM & Boost"],
+        ["power_gear", "Power / Boost + Gear"],
+        ["gear", "Current gear (D1-D8)"],
+        ["soc", "HV Battery %"],
+        ["soc12", "12V Battery %"],
+        ["soc_oil", "HV Battery % + Oil temp"],
+        ["headway", "Lead-car headway"],
+        ["temps", "Oil + Coolant temp"],
+        ["off", "Off"]
       ]
     },
     {
       "key": "hudLine3",
       "label": "HUD Line 3 (bottom)",
       "type": "choice",
+      "hidden": true,
       "default": "auto",
       "reset": 2,
       "options": [
-        [
-          "auto",
-          "Auto (Brake on EV / Hybrid)"
-        ],
-        [
-          "brake",
-          "Friction brake bar"
-        ],
-        [
-          "soc",
-          "HV Battery %"
-        ],
-        [
-          "temps",
-          "Oil + Coolant temp"
-        ],
-        [
-          "soc_oil",
-          "HV Battery % + Oil temp"
-        ],
-        [
-          "soc12",
-          "12V Battery %"
-        ],
-        [
-          "headway",
-          "Lead-car headway"
-        ],
-        [
-          "gear",
-          "Current gear (D1-D8)"
-        ],
-        [
-          "off",
-          "Off"
-        ]
+        ["auto", "Auto (Brake on EV / Hybrid)"],
+        ["brake", "Friction brake bar"],
+        ["soc", "HV Battery %"],
+        ["temps", "Oil + Coolant temp"],
+        ["soc_oil", "HV Battery % + Oil temp"],
+        ["soc12", "12V Battery %"],
+        ["headway", "Lead-car headway"],
+        ["gear", "Current gear (D1-D8)"],
+        ["off", "Off"]
       ]
     },
     {
@@ -1417,26 +974,11 @@
       "type": "choice",
       "default": "auto",
       "options": [
-        [
-          "auto",
-          "Auto (by vehicle)"
-        ],
-        [
-          "coolant",
-          "Coolant temp"
-        ],
-        [
-          "oil",
-          "Engine oil temp"
-        ],
-        [
-          "batt",
-          "HV battery temp"
-        ],
-        [
-          "off",
-          "Off"
-        ]
+        ["auto", "Auto (by vehicle)"],
+        ["coolant", "Coolant temp"],
+        ["oil", "Engine oil temp"],
+        ["batt", "HV battery temp"],
+        ["off", "Off"]
       ]
     },
     {
@@ -1446,46 +988,16 @@
       "default": "auto",
       "reset": 2,
       "options": [
-        [
-          "auto",
-          "Auto (by vehicle)"
-        ],
-        [
-          "soc12",
-          "12V battery %"
-        ],
-        [
-          "batt",
-          "HV battery temp"
-        ],
-        [
-          "hv_volts",
-          "HV pack voltage"
-        ],
-        [
-          "oil",
-          "Engine oil temp"
-        ],
-        [
-          "gbx",
-          "Gearbox oil temp"
-        ],
-        [
-          "v12",
-          "12V battery voltage"
-        ],
-        [
-          "iat",
-          "Intake air temp"
-        ],
-        [
-          "soc",
-          "HV battery % (bottom corner)"
-        ],
-        [
-          "off",
-          "Off"
-        ]
+        ["auto", "Auto (by vehicle)"],
+        ["soc12", "12V battery %"],
+        ["batt", "HV battery temp"],
+        ["hv_volts", "HV pack voltage"],
+        ["oil", "Engine oil temp"],
+        ["gbx", "Gearbox oil temp"],
+        ["v12", "12V battery voltage"],
+        ["iat", "Intake air temp"],
+        ["soc", "HV battery % (bottom corner)"],
+        ["off", "Off"]
       ]
     },
     {
@@ -1495,30 +1007,12 @@
       "default": "auto",
       "reset": 2,
       "options": [
-        [
-          "auto",
-          "Auto (by vehicle)"
-        ],
-        [
-          "oil_cool",
-          "Oil + Coolant"
-        ],
-        [
-          "oil_gbx",
-          "Oil + Gearbox oil"
-        ],
-        [
-          "oil",
-          "Engine oil only"
-        ],
-        [
-          "soc12",
-          "12V battery %"
-        ],
-        [
-          "off",
-          "Off"
-        ]
+        ["auto", "Auto (by vehicle)"],
+        ["oil_cool", "Oil + Coolant"],
+        ["oil_gbx", "Oil + Gearbox oil"],
+        ["oil", "Engine oil only"],
+        ["soc12", "12V battery %"],
+        ["off", "Off"]
       ]
     },
     {
@@ -1527,14 +1021,8 @@
       "type": "choice",
       "default": "efficiency",
       "options": [
-        [
-          "efficiency",
-          "Efficiency / Charging kW"
-        ],
-        [
-          "off",
-          "Off"
-        ]
+        ["efficiency", "Efficiency / Charging kW"],
+        ["off", "Off"]
       ]
     },
     {
@@ -1543,14 +1031,8 @@
       "type": "choice",
       "default": "power",
       "options": [
-        [
-          "power",
-          "Power / RPM & Boost"
-        ],
-        [
-          "off",
-          "Off"
-        ]
+        ["power", "Power / RPM & Boost"],
+        ["off", "Off"]
       ]
     },
     {
@@ -1559,18 +1041,9 @@
       "type": "choice",
       "default": "next_to_d",
       "options": [
-        [
-          "next_to_d",
-          "Next to D (bottom bar)"
-        ],
-        [
-          "below_speed",
-          "Below speed"
-        ],
-        [
-          "off",
-          "Off"
-        ]
+        ["next_to_d", "Next to D (bottom bar)"],
+        ["below_speed", "Below speed"],
+        ["off", "Off"]
       ]
     },
     {
@@ -1580,22 +1053,10 @@
       "default": "auto",
       "reset": 2,
       "options": [
-        [
-          "auto",
-          "Auto (by vehicle)"
-        ],
-        [
-          "bar_num",
-          "Bar + Force"
-        ],
-        [
-          "bar_only",
-          "Bar only"
-        ],
-        [
-          "off",
-          "Off"
-        ]
+        ["auto", "Auto (by vehicle)"],
+        ["bar_num", "Bar + Force"],
+        ["bar_only", "Bar only"],
+        ["off", "Off"]
       ]
     },
     {
@@ -1640,22 +1101,10 @@
       "type": "choice",
       "default": "auto",
       "options": [
-        [
-          "auto",
-          "Auto (follow car)"
-        ],
-        [
-          "us",
-          "US (mph, MPG, mi/kWh, degF, psi)"
-        ],
-        [
-          "metric",
-          "Metric (km/h, L/100km, kWh/100km, degC, bar)"
-        ],
-        [
-          "uk",
-          "UK (mph, MPG UK, mi/kWh, degC, psi)"
-        ]
+        ["auto", "Auto (follow car)"],
+        ["us", "US (mph, MPG, mi/kWh, degF, psi)"],
+        ["metric", "Metric (km/h, L/100km, kWh/100km, degC, bar)"],
+        ["uk", "UK (mph, MPG UK, mi/kWh, degC, psi)"]
       ]
     },
     {
@@ -1664,18 +1113,9 @@
       "type": "choice",
       "default": "auto",
       "options": [
-        [
-          "auto",
-          "Auto"
-        ],
-        [
-          "F",
-          "Fahrenheit"
-        ],
-        [
-          "C",
-          "Celsius"
-        ]
+        ["auto", "Auto"],
+        ["F", "Fahrenheit"],
+        ["C", "Celsius"]
       ]
     },
     {
@@ -1684,22 +1124,10 @@
       "type": "choice",
       "default": "auto",
       "options": [
-        [
-          "auto",
-          "Auto"
-        ],
-        [
-          "mi_kwh",
-          "mi/kWh"
-        ],
-        [
-          "kwh_100km",
-          "kWh/100km"
-        ],
-        [
-          "wh_mi",
-          "Wh/mi"
-        ]
+        ["auto", "Auto"],
+        ["mi_kwh", "mi/kWh"],
+        ["kwh_100km", "kWh/100km"],
+        ["wh_mi", "Wh/mi"]
       ]
     },
     {
@@ -1708,26 +1136,11 @@
       "type": "choice",
       "default": "auto",
       "options": [
-        [
-          "auto",
-          "Auto"
-        ],
-        [
-          "mpg_us",
-          "MPG (US)"
-        ],
-        [
-          "mpg_uk",
-          "MPG (UK)"
-        ],
-        [
-          "l_100km",
-          "L/100km"
-        ],
-        [
-          "km_l",
-          "km/L"
-        ]
+        ["auto", "Auto"],
+        ["mpg_us", "MPG (US)"],
+        ["mpg_uk", "MPG (UK)"],
+        ["l_100km", "L/100km"],
+        ["km_l", "km/L"]
       ]
     },
     {
@@ -1736,18 +1149,9 @@
       "type": "choice",
       "default": "auto",
       "options": [
-        [
-          "auto",
-          "Auto"
-        ],
-        [
-          "psi",
-          "psi"
-        ],
-        [
-          "bar",
-          "bar"
-        ]
+        ["auto", "Auto"],
+        ["psi", "psi"],
+        ["bar", "bar"]
       ]
     },
     {
@@ -1756,22 +1160,10 @@
       "type": "choice",
       "default": "auto",
       "options": [
-        [
-          "auto",
-          "Auto (detect automatically)"
-        ],
-        [
-          "phev",
-          "Plug-in Hybrid (530e / 330e / 45e)"
-        ],
-        [
-          "ice",
-          "Gas / Diesel"
-        ],
-        [
-          "bev",
-          "Pure Electric (iX3)"
-        ]
+        ["auto", "Auto (detect automatically)"],
+        ["phev", "Plug-in Hybrid (530e / 330e / 45e)"],
+        ["ice", "Gas / Diesel"],
+        ["bev", "Pure Electric (iX3)"]
       ]
     },
     {
@@ -1780,13 +1172,7 @@
       "type": "number",
       "unit": "degC",
       "default": 75,
-      "steps": [
-        65,
-        70,
-        75,
-        80,
-        85
-      ]
+      "steps": [65, 70, 75, 80, 85]
     },
     {
       "key": "oilWarnC",
@@ -1794,16 +1180,7 @@
       "type": "number",
       "unit": "degC",
       "default": 118,
-      "steps": [
-        105,
-        110,
-        115,
-        118,
-        120,
-        125,
-        130,
-        135
-      ]
+      "steps": [105, 110, 115, 118, 120, 125, 130, 135]
     },
     {
       "key": "coolantWarnC",
@@ -1811,15 +1188,7 @@
       "type": "number",
       "unit": "degC",
       "default": 108,
-      "steps": [
-        95,
-        100,
-        105,
-        108,
-        110,
-        115,
-        120
-      ]
+      "steps": [95, 100, 105, 108, 110, 115, 120]
     },
     {
       "key": "gearboxWarnC",
@@ -1827,16 +1196,7 @@
       "type": "number",
       "unit": "degC",
       "default": 105,
-      "steps": [
-        90,
-        95,
-        100,
-        105,
-        110,
-        115,
-        120,
-        125
-      ]
+      "steps": [90, 95, 100, 105, 110, 115, 120, 125]
     },
     {
       "key": "hudNudgeX",
@@ -1844,17 +1204,7 @@
       "type": "number",
       "unit": "px",
       "default": 0,
-      "steps": [
-        -40,
-        -30,
-        -20,
-        -10,
-        0,
-        10,
-        20,
-        30,
-        40
-      ]
+      "steps": [-40, -30, -20, -10, 0, 10, 20, 30, 40]
     },
     {
       "key": "hudNudgeY",
@@ -1862,17 +1212,7 @@
       "type": "number",
       "unit": "px",
       "default": 0,
-      "steps": [
-        -40,
-        -30,
-        -20,
-        -10,
-        0,
-        10,
-        20,
-        30,
-        40
-      ]
+      "steps": [-40, -30, -20, -10, 0, 10, 20, 30, 40]
     },
     {
       "key": "clusterNudgeX",
@@ -1880,15 +1220,7 @@
       "type": "number",
       "unit": "px",
       "default": 0,
-      "steps": [
-        -12,
-        -8,
-        -4,
-        0,
-        4,
-        8,
-        12
-      ]
+      "steps": [-12, -8, -4, 0, 4, 8, 12]
     },
     {
       "key": "clusterNudgeY",
@@ -1896,15 +1228,7 @@
       "type": "number",
       "unit": "px",
       "default": 0,
-      "steps": [
-        -12,
-        -8,
-        -4,
-        0,
-        4,
-        8,
-        12
-      ]
+      "steps": [-12, -8, -4, 0, 4, 8, 12]
     },
     {
       "key": "mapLeftDisplay",
@@ -1914,38 +1238,14 @@
       "default": "auto",
       "reset": 2,
       "options": [
-        [
-          "auto",
-          "Auto (by vehicle)"
-        ],
-        [
-          "oil_cool",
-          "Oil + Coolant"
-        ],
-        [
-          "oil_gbx",
-          "Oil + Gearbox oil"
-        ],
-        [
-          "oil",
-          "Engine oil only"
-        ],
-        [
-          "soc12",
-          "12V battery %"
-        ],
-        [
-          "eff_power",
-          "Efficiency + Power"
-        ],
-        [
-          "hv_temp",
-          "HV Battery % + Temp"
-        ],
-        [
-          "off",
-          "Off"
-        ]
+        ["auto", "Auto (by vehicle)"],
+        ["oil_cool", "Oil + Coolant"],
+        ["oil_gbx", "Oil + Gearbox oil"],
+        ["oil", "Engine oil only"],
+        ["soc12", "12V battery %"],
+        ["eff_power", "Efficiency + Power"],
+        ["hv_temp", "HV Battery % + Temp"],
+        ["off", "Off"]
       ]
     },
     {
@@ -1955,50 +1255,17 @@
       "hidden": true,
       "default": "auto",
       "options": [
-        [
-          "auto",
-          "Auto (by vehicle)"
-        ],
-        [
-          "soc12",
-          "12V battery %"
-        ],
-        [
-          "batt",
-          "HV battery temp"
-        ],
-        [
-          "hv_volts",
-          "HV pack voltage"
-        ],
-        [
-          "oil",
-          "Engine oil temp"
-        ],
-        [
-          "gbx",
-          "Gearbox oil temp"
-        ],
-        [
-          "v12",
-          "12V battery voltage"
-        ],
-        [
-          "iat",
-          "Intake air temp"
-        ],
-        [
-          "soc",
-          "HV battery %"
-        ],
-        [
-          "cabin",
-          "Cabin temperature"
-        ],
-        [
-          "off",
-          "Off"
-        ]
+        ["auto", "Auto (by vehicle)"],
+        ["soc12", "12V battery %"],
+        ["batt", "HV battery temp"],
+        ["hv_volts", "HV pack voltage"],
+        ["oil", "Engine oil temp"],
+        ["gbx", "Gearbox oil temp"],
+        ["v12", "12V battery voltage"],
+        ["iat", "Intake air temp"],
+        ["soc", "HV battery %"],
+        ["cabin", "Cabin temperature"],
+        ["off", "Off"]
       ]
     },
     {
@@ -2016,22 +1283,10 @@
       "default": "auto",
       "reset": 2,
       "options": [
-        [
-          "auto",
-          "Auto (by vehicle)"
-        ],
-        [
-          "bar_num",
-          "Bar + Force"
-        ],
-        [
-          "bar_only",
-          "Bar only"
-        ],
-        [
-          "off",
-          "Off"
-        ]
+        ["auto", "Auto (by vehicle)"],
+        ["bar_num", "Bar + Force"],
+        ["bar_only", "Bar only"],
+        ["off", "Off"]
       ]
     },
     {
@@ -2041,33 +1296,7 @@
       "hidden": true,
       "unit": "px",
       "default": 0,
-      "steps": [
-        -48,
-        -44,
-        -40,
-        -36,
-        -32,
-        -28,
-        -24,
-        -20,
-        -16,
-        -12,
-        -8,
-        -4,
-        0,
-        4,
-        8,
-        12,
-        16,
-        20,
-        24,
-        28,
-        32,
-        36,
-        40,
-        44,
-        48
-      ]
+      "steps": [-48, -44, -40, -36, -32, -28, -24, -20, -16, -12, -8, -4, 0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48]
     },
     {
       "key": "mapLeftY",
@@ -2076,33 +1305,7 @@
       "hidden": true,
       "unit": "px",
       "default": 0,
-      "steps": [
-        -48,
-        -44,
-        -40,
-        -36,
-        -32,
-        -28,
-        -24,
-        -20,
-        -16,
-        -12,
-        -8,
-        -4,
-        0,
-        4,
-        8,
-        12,
-        16,
-        20,
-        24,
-        28,
-        32,
-        36,
-        40,
-        44,
-        48
-      ]
+      "steps": [-48, -44, -40, -36, -32, -28, -24, -20, -16, -12, -8, -4, 0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48]
     },
     {
       "key": "mapRightX",
@@ -2111,33 +1314,7 @@
       "hidden": true,
       "unit": "px",
       "default": 0,
-      "steps": [
-        -48,
-        -44,
-        -40,
-        -36,
-        -32,
-        -28,
-        -24,
-        -20,
-        -16,
-        -12,
-        -8,
-        -4,
-        0,
-        4,
-        8,
-        12,
-        16,
-        20,
-        24,
-        28,
-        32,
-        36,
-        40,
-        44,
-        48
-      ]
+      "steps": [-48, -44, -40, -36, -32, -28, -24, -20, -16, -12, -8, -4, 0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48]
     },
     {
       "key": "mapRightY",
@@ -2146,33 +1323,7 @@
       "hidden": true,
       "unit": "px",
       "default": 0,
-      "steps": [
-        -48,
-        -44,
-        -40,
-        -36,
-        -32,
-        -28,
-        -24,
-        -20,
-        -16,
-        -12,
-        -8,
-        -4,
-        0,
-        4,
-        8,
-        12,
-        16,
-        20,
-        24,
-        28,
-        32,
-        36,
-        40,
-        44,
-        48
-      ]
+      "steps": [-48, -44, -40, -36, -32, -28, -24, -20, -16, -12, -8, -4, 0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48]
     },
     {
       "key": "gearDigitX",
@@ -2200,275 +1351,13 @@
       "type": "choice",
       "default": "auto",
       "options": [
-        [
-          "auto",
-          "Auto (when off car)"
-        ],
-        [
-          "phev",
-          "Demo PHEV (530e)"
-        ],
-        [
-          "charging",
-          "Demo PHEV Charging"
-        ],
-        [
-          "ice",
-          "Demo Gas / Diesel (B48 / B58)"
-        ],
-        [
-          "bev",
-          "Demo Pure Electric (iX3)"
-        ],
-        [
-          "off",
-          "Off"
-        ]
+        ["auto", "Auto (when off car)"],
+        ["phev", "Demo PHEV (530e)"],
+        ["charging", "Demo PHEV Charging"],
+        ["ice", "Demo Gas / Diesel (B48 / B58)"],
+        ["bev", "Demo Pure Electric (iX3)"],
+        ["off", "Off"]
       ]
     }
-  ],
-  "config": {
-    "scaling": {
-      "rpm": {
-        "factor": 0.25,
-        "offset": 0,
-        "invalid": 65535
-      },
-      "speed": {
-        "factor": 0.015625,
-        "offset": 0,
-        "invalid": 65535
-      },
-      "accel": {
-        "factor": 0.002,
-        "offset": -65,
-        "invalid": 65535
-      },
-      "temp": {
-        "factor": 1,
-        "offset": -48,
-        "invalid": 255
-      },
-      "boost": {
-        "factor": 0.01,
-        "offset": 0,
-        "invalid": 255
-      },
-      "batteryTemp": {
-        "factor": 1,
-        "offset": -50,
-        "invalid": 255
-      },
-      "ambient": {
-        "factor": 0.5,
-        "offset": -40,
-        "invalid": 255
-      },
-      "cabin": {
-        "factor": 0.5,
-        "offset": -40,
-        "invalid": 255
-      },
-      "pedal": {
-        "factor": 0.025,
-        "offset": 0,
-        "invalid": 65535
-      },
-      "torque": {
-        "factor": 0.5,
-        "offset": -1023.5,
-        "invalidFrom": 4095
-      }
-    },
-    "dids": {
-      "powerSign": -1,
-      "sme": {
-        "ecu": 7,
-        "hvV": [
-          {
-            "did": "DDB4",
-            "bytes": 2,
-            "at": 0,
-            "factor": 0.01,
-            "min": 150,
-            "max": 500,
-            "timeoutMs": 800
-          },
-          {
-            "did": "DD68",
-            "bytes": 2,
-            "at": 0,
-            "factor": 0.01,
-            "min": 150,
-            "max": 500,
-            "timeoutMs": 800
-          },
-          {
-            "did": "DD66",
-            "bytes": 2,
-            "at": 0,
-            "factor": 0.01,
-            "min": 150,
-            "max": 500,
-            "timeoutMs": 800
-          },
-          {
-            "did": "DDEF",
-            "bytes": 2,
-            "at": 0,
-            "factor": 1,
-            "min": 150,
-            "max": 500,
-            "timeoutMs": 800
-          }
-        ],
-        "hvI": [
-          {
-            "did": "DD69",
-            "bytes": 4,
-            "at": 0,
-            "factor": 0.01,
-            "signed": true,
-            "min": -800,
-            "max": 800,
-            "timeoutMs": 800
-          }
-        ],
-        "soc": [
-          {
-            "did": "DDBC",
-            "bytes": 2,
-            "at": 0,
-            "factor": 0.1,
-            "min": 0,
-            "max": 100,
-            "timeoutMs": 1200
-          }
-        ],
-        "cellT": [
-          {
-            "did": "DDC0",
-            "at": 4,
-            "bytes": 2,
-            "factor": 0.01,
-            "signed": true,
-            "min": -40,
-            "max": 80,
-            "timeoutMs": 1200
-          }
-        ]
-      },
-      "dme": {
-        "ecu": 18,
-        "fuelRate": [
-          {
-            "did": "5656",
-            "bytes": 2,
-            "at": 0,
-            "factor": 0.00429153,
-            "min": 0,
-            "max": 150,
-            "timeoutMs": 900
-          },
-          {
-            "obd": "5E",
-            "bytes": 2,
-            "at": 0,
-            "factor": 0.05,
-            "min": 0,
-            "max": 150,
-            "timeoutMs": 900
-          },
-          {
-            "did": "4521",
-            "bytes": 2,
-            "at": 0,
-            "factor": 0.134228,
-            "min": 0,
-            "max": 150,
-            "timeoutMs": 900
-          }
-        ],
-        "v12": [
-          {
-            "did": "F442",
-            "bytes": 2,
-            "at": 0,
-            "factor": 0.001,
-            "min": 5,
-            "max": 18,
-            "timeoutMs": 1000
-          },
-          {
-            "ecu": 7,
-            "did": "F442",
-            "bytes": 2,
-            "at": 0,
-            "factor": 0.001,
-            "min": 5,
-            "max": 18,
-            "timeoutMs": 1000
-          },
-          {
-            "obd": "42",
-            "bytes": 2,
-            "at": 0,
-            "factor": 0.001,
-            "min": 5,
-            "max": 18,
-            "timeoutMs": 1000
-          }
-        ],
-        "iat": [
-          {
-            "did": "F40F",
-            "bytes": 1,
-            "at": 0,
-            "factor": 1,
-            "offset": -40,
-            "min": -40,
-            "max": 150,
-            "timeoutMs": 1000
-          },
-          {
-            "obd": "0F",
-            "bytes": 1,
-            "at": 0,
-            "factor": 1,
-            "offset": -40,
-            "min": -40,
-            "max": 150,
-            "timeoutMs": 1000
-          }
-        ],
-        "oil": [
-          {
-            "obd": "5C",
-            "bytes": 1,
-            "at": 0,
-            "factor": 1,
-            "offset": -40,
-            "min": -40,
-            "max": 170,
-            "timeoutMs": 1000
-          }
-        ]
-      },
-      "egs": {
-        "ecu": 24,
-        "gearboxOil": [
-          {
-            "did": "6000",
-            "bytes": 1,
-            "at": 0,
-            "factor": 1,
-            "offset": -40,
-            "min": -40,
-            "max": 160,
-            "timeoutMs": 1000
-          }
-        ]
-      }
-    }
-  }
+  ]
 }

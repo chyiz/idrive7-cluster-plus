@@ -1,21 +1,48 @@
 {
   "schema": 1,
-  "apps": {
-    "path": "apps/*",
-    "manifest": "app.json",
-    "icon": "icon.png",
-    "mguHmi": ["ID7"],
-    "requires": {
-      "cluster-render": "0.4.0"
+  "components": [
+    {
+      "id": "cluster-plusd",
+      "kind": "tool",
+      "path": "daemon",
+      "manifest": "component.json",
+      "title": "Cluster+ Background Service",
+      "description": "Runs Cluster+ instrument cluster and Head-Up Display telemetry overlays in the background. Controlled by the Cluster+ settings app.",
+      "uninstallable": true,
+      "mguHmi": ["ID7"],
+      "requires": {
+        "mgu-deploy": "0.8.35",
+        "cluster-render": "0.4.0"
+      },
+      "build": {
+        "node": "scripts/pack_tool.js",
+        "args": [],
+        "output": "dist/{id}@{version}.tgz"
+      }
     },
-    "build": {
-      "python": "scripts/mgu_build.py",
-      "args": ["--omit-sdk", "{id}"],
-      "output": "dist/{id}@{version}.tgz",
-      "shared": [
-        "vendor/mgu-kit",
-        "LICENSE"
-      ]
+    {
+      "id": "cluster_metrics",
+      "kind": "app",
+      "path": "apps/cluster_metrics",
+      "manifest": "app.json",
+      "icon": "icon.png",
+      "mguHmi": ["ID7"],
+      "requires": {
+        "cluster-render": "0.4.0",
+        "cluster-plusd": "0.10.9"
+      },
+      "uninstallable": true,
+      "title": "Cluster+",
+      "description": "Stock+ instrument cluster & HUD overlay settings and live diagnostics for BMW iDrive 7",
+      "build": {
+        "python": "scripts/mgu_build.py",
+        "args": ["--omit-sdk", "{id}"],
+        "output": "dist/{id}@{version}.tgz",
+        "shared": [
+          "vendor/mgu-kit",
+          "LICENSE"
+        ]
+      }
     }
-  }
+  ]
 }

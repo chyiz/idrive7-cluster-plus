@@ -265,7 +265,23 @@
     "Export Logs": "导出日志",
     "Startup right widget": "启动时右侧卡片",
     "Last used widget": "上次使用的卡片",
-    "Always start with first widget": "始终显示首个卡片"
+    "Always start with first widget": "始终显示首个卡片",
+    "Display & Theme": "显示与主题",
+    "Right telemetry slot": "右侧数据栏",
+    "Auto (Adaptive)": "自动 (自适应)",
+    "Power Only": "仅功率",
+    "RPM + Boost": "转速与涡轮压力",
+    "RPM + Torque": "转速与扭矩",
+    "Oil / Coolant": "机油 / 冷却液",
+    "HUD accent color": "抬头显示强调色",
+    "Auto (Follow Driving Mode)": "自动 (跟随驾驶模式)",
+    "Platinum Neutral": "铂银中性",
+    "Electric Cyan": "电感青蓝",
+    "Classic BMW Amber": "经典宝马琥珀橙",
+    "Racing Crimson": "运动竞速红",
+    "Left-side layout": "左侧空间布局",
+    "Always yield left": "始终避让左侧",
+    "Always full width": "始终全宽显示"
   },
   "runtime": {
     "langName.en": "英语",
@@ -895,6 +911,19 @@
     "cid.log.errVerify": "传输校验失败，请刷新设备后重试。",
     "cid.log.errDisk": "接收设备存储空间不足。",
     "cid.log.errUnavailable": "LocalSend 服务不可用，请检查服务或使用 SSH 获取。",
-    "cid.log.errGeneric": "发送日志失败，请确保设备已打开 LocalSend 后重试。"
+    "cid.log.errGeneric": "发送日志失败，请确保设备已打开 LocalSend 后重试。",
+    "cid.hdr.hudDisplay": "显示与主题",
+    "cid.desc.hudRightSlot": "选择抬头显示底部状态栏右侧展示的实时数据。",
+    "cid.desc.hudColorTheme": "设置抬头显示分隔条、转向倒计时与动力条的强调色，安全与告警颜色保持不变。",
+    "cid.desc.hudLeftYield": "当宝马辅助驾驶或 M 视图启用时，自动为抬头显示左侧留出空间。",
+    "cid.opt.autoAdaptive": "自动 (自适应)",
+    "cid.opt.autoRpmBoost": "自动 (转速与涡轮压力)",
+    "cid.opt.autoEvPower": "自动 (电机功率)",
+    "cid.svc.startingTitle": "Cluster+ 服务正在启动...",
+    "cid.svc.startingSub": "正在连接显示服务，您的设置将很快加载完成。",
+    "cid.svc.unavailableTitle": "Cluster+ 后台服务未运行",
+    "cid.svc.unavailableSub": "请确认已在 MGU Store 安装 Cluster+ 后台服务，或重启 iDrive。",
+    "cid.svc.retry": "重试",
+    "cid.svc.unavailableToast": "Cluster+ 后台服务未运行"
   }
 }

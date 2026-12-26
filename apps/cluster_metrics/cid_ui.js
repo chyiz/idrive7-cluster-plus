@@ -32,7 +32,7 @@ const {
     DEFAULT_WIDGET_ORDER,
     normalizeWidgetOrder,
     moveWidgetInOrder,
-} = require('./media_tracker');
+} = require('./lib/widget_order');
 const { formatBytes, friendlyLocalSendError } = require('./log_exporter');
 
 const W = 1796;
@@ -134,12 +134,6 @@ const OPEN_SOURCE_CREDITS = [
         subEn: 'Cluster/HUD overlay & CID display engine · Robert Nisipeanu / mgu-store',
     },
     {
-        name: 'jpeg-js 0.4.4',
-        license: 'BSD-3-Clause',
-        titleEn: 'jpeg-js 0.4.4 (BSD-3-Clause)',
-        subEn: 'Album artwork JPEG decoder · Copyright (c) 2014 Eugene Ware',
-    },
-    {
         name: 'Noto Sans & Noto Sans CJK',
         license: 'SIL OFL 1.1',
         titleEn: 'Noto Sans & Noto Sans CJK (SIL OFL 1.1)',
@@ -198,6 +192,7 @@ class CidUi {
         this.getLang = opts.getLang || (() => 'en');
         this.getDiagGroups = opts.getDiagGroups || (() => []);
         this.getCalState = opts.getCalState || (() => ({ curve: 'outer', pointIdx: 0, step: 5, saved: false, x: 1445, y: 108, count: 8, bottomY: 620, path: '' }));
+        this.getServiceStatus = typeof opts.getServiceStatus === 'function' ? opts.getServiceStatus : (() => 'connected');
         this.actions = opts.actions || {};
         this.appVersion = (this.spec && this.spec.version) || opts.version || '0.0.0';
 
@@ -505,6 +500,23 @@ class CidUi {
         this.requestRedraw(true);
     }
 
+    onServiceStatusChanged() {
+        if (!this.shown) return;
+        this.requestRedraw(true);
+    }
+
+    currentUiMode() {
+        if (this.view === 'diag') return 'diag';
+        if (this.view === 'cluster' && this.clusterSub === 'cal') return 'cal';
+        return 'hub';
+    }
+
+    _notifyUiMode() {
+        if (this.shown && this.actions && typeof this.actions.onUiModeChange === 'function') {
+            try { this.actions.onUiModeChange(this.currentUiMode()); } catch (e) { /* ignore */ }
+        }
+    }
+
     _syncVisibility() {
         const frontOk = this.mode === 'embed' ? true : this.frontAllowed;
         if (!this.hostVisible || this.closedByOutsideTouch || !frontOk || !this.mode || !this._gpuReady) {
@@ -526,7 +538,7 @@ class CidUi {
             }
             this._lastTxMs = Date.now();
             this._startTimers();
-            if (!wasShown && this.actions.onCidVisibility) this.actions.onCidVisibility(true, this.view === 'diag');
+            if (!wasShown && this.actions.onCidVisibility) this.actions.onCidVisibility(true, this.view === 'diag', this.currentUiMode());
         }
     }
 
@@ -555,7 +567,7 @@ class CidUi {
             this.gpu.show(false);
         }
         if (wasShown && this.actions.onCidVisibility) {
-            this.actions.onCidVisibility(false, false);
+            this.actions.onCidVisibility(false, false, 'off');
         }
     }
 
@@ -732,6 +744,7 @@ class CidUi {
             if (prevDiag && this.actions.onDiagVisible) {
                 this.actions.onDiagVisible(false);
             }
+            this._notifyUiMode();
             if (changed) this.requestRedraw();
             this._syncVisibility();
             return changed;
@@ -776,6 +789,7 @@ class CidUi {
         if (prevDiag !== nowDiag && this.actions.onDiagVisible) {
             this.actions.onDiagVisible(nowDiag);
         }
+        this._notifyUiMode();
         this._syncHostDepth(false);
         this.requestRedraw();
     }
@@ -799,6 +813,7 @@ class CidUi {
         if (wasCal !== (sub === 'cal') && this.actions.setCalActive) {
             this.actions.setCalActive(sub === 'cal');
         }
+        this._notifyUiMode();
         this.requestRedraw();
     }
 
@@ -1850,6 +1865,72 @@ class CidUi {
         return c;
     }
 
+    _setSettingsBatch(map) {
+        if (!map || typeof map !== 'object') return;
+        const keys = Object.keys(map);
+        if (!keys.length) return;
+        for (let i = 0; i < keys.length; i++) {
+            this._clearCommitTimer(keys[i]);
+            delete this._pendingSettings[keys[i]];
+        }
+        if (this.actions && typeof this.actions.setSettings === 'function') {
+            this.actions.setSettings(map);
+            this.requestRedraw();
+            return;
+        }
+        for (let i = 0; i < keys.length; i++) {
+            this._setSetting(keys[i], map[keys[i]], { noRedraw: true });
+        }
+        this.requestRedraw();
+    }
+
+    _serviceBannerState() {
+        const st = this.getServiceStatus ? this.getServiceStatus() : 'connected';
+        if (st === 'connecting' || st === 'unavailable') return st;
+        return null;
+    }
+
+    _renderServiceBanner(c, x, y, w, h, status, lang, accent) {
+        const isStarting = status === 'connecting';
+        const barCol = isStarting ? '#60a5fa' : COL.amber;
+        const fillCol = isStarting ? [56, 152, 240, 26] : [245, 158, 11, 26];
+        const borderCol = isStarting ? [96, 165, 250, 120] : [245, 158, 11, 145];
+
+        c.fillRect(x, y, w, h, fillCol);
+        c.strokeRect(x, y, w, h, 1, borderCol);
+        c.fillRect(x, y, 4, h, barCol);
+
+        const title = isStarting
+            ? tr(lang, 'cid.svc.startingTitle', 'Cluster+ service is starting...')
+            : tr(lang, 'cid.svc.unavailableTitle', 'Cluster+ background service is not running');
+        const sub = isStarting
+            ? tr(lang, 'cid.svc.startingSub', 'Connecting to display service. Your settings will appear shortly.')
+            : tr(lang, 'cid.svc.unavailableSub', 'Check that Cluster+ Background Service is installed in MGU Store, or restart iDrive.');
+
+        const btnW = isStarting ? 0 : 148;
+        const textW = w - (btnW ? (btnW + 46) : 34);
+        c.textClipped(title, x + 20, y + Math.round(h * 0.44), 23, '#ffffff', textW, { font: 'bold' });
+        c.textClipped(sub, x + 20, y + Math.round(h * 0.82), 19, COL.textSec, textW, { font: 'label' });
+
+        if (!isStarting) {
+            const bx = x + w - btnW - 14;
+            const by = y + Math.round((h - 40) / 2);
+            c.fillRect(bx, by, btnW, 40, accent.fill);
+            c.strokeRect(bx, by, btnW, 40, 1, accent.hex);
+            c.textClipped(tr(lang, 'cid.svc.retry', 'Retry'), bx + btnW / 2, by + 27, 21, '#ffffff', btnW - 14, { font: 'bold', align: 'center' });
+            this._addHit(bx, by, btnW, 40, () => {
+                if (this.actions && typeof this.actions.retryService === 'function') {
+                    this.actions.retryService();
+                }
+                this.requestRedraw();
+            });
+        }
+    }
+
+    _detailBottomPad() {
+        return this._serviceBannerState() ? 76 : 14;
+    }
+
     // ==================== LEVEL 1: HOME HUB (NO LEFT SIDEBAR) ====================
 
     _renderHomeHub(c, model, lang, accent, s, modes) {
@@ -1882,8 +1963,8 @@ class CidUi {
                 : tr(lang, 'cid.home.clOffSub', 'Overlays disabled · Showing stock BMW instrument cluster'));
 
         const hudSub = hudOn
-            ? (this._settingOptionLabel('hudLine1', s.hudLine1 || 'efficiency_gear', lang, vt) + ' · ' +
-                this._settingOptionLabel('hudLine2', s.hudLine2 || 'power', lang, vt))
+            ? (this._settingOptionLabel('hudRightSlot', s.hudRightSlot || 'auto', lang, vt) + ' · ' +
+                this._settingOptionLabel('hudColorTheme', s.hudColorTheme || 'auto', lang, vt))
             : tr(lang, 'cid.home.hudOffSub', 'Overlays disabled · Showing stock BMW Head-Up Display');
 
         const pa = model && model.alertPreviewRemSec > 0
@@ -1902,8 +1983,17 @@ class CidUi {
                         savedAlertCount, totalAlertCount)))
             : tr(lang, 'cid.home.alOffSub', 'All alerts paused · {0} monitor preferences saved', savedAlertCount);
 
+        // Optional calm service banner when Cluster+ background service is starting or stopped
+        const svcBanner = this._serviceBannerState();
+        const padX = 28, gap = 20;
+        let topY = 20;
+        let botH = 174;
+        if (svcBanner) {
+            this._renderServiceBanner(c, padX, 14, this.w - padX * 2, 62, svcBanner, lang, accent);
+            topY = 88;
+            botH = 152;
+        }
         // Top Row: 3 uniform BMW panels when HUD is equipped, or 2 full-width balanced panels when car has no HUD
-        const padX = 28, topY = 20, gap = 20, botH = 174;
         const cardH = this.h - topY - gap - botH - 20;
         const allCards = [
             {
@@ -2121,6 +2211,11 @@ class CidUi {
         else if (this.view === 'alerts') this._renderAlertsDetail(c, rx, rw, model, lang, accent, s, modes);
         else if (this.view === 'system') this._renderSystemDetail(c, rx, rw, model, lang, accent, s);
         else if (this.view === 'diag') this._renderDiagDetail(c, rx, rw, model, lang, accent, s);
+
+        const svcBanner = this._serviceBannerState();
+        if (svcBanner) {
+            this._renderServiceBanner(c, rx, this.h - 68, rw, 58, svcBanner, lang, accent);
+        }
     }
 
     _beginDetailScroll(c, x, y, w, h) {
@@ -2195,17 +2290,14 @@ class CidUi {
             const uw = Math.min(rw - 12, tw);
             c.fillRect(x + w - uw, topY + 42, uw, 1, [255, 255, 255, 110]);
             this._addHit(x + w - rw, topY + 2, rw, 50, () => {
-                this._setSetting('mapLeftX', 0, { noRedraw: true });
-                this._setSetting('mapLeftY', 0, { noRedraw: true });
-                this._setSetting('mapRightX', 0, { noRedraw: true });
-                this._setSetting('mapRightY', 0, { noRedraw: true });
+                this._setSettingsBatch({ mapLeftX: 0, mapLeftY: 0, mapRightX: 0, mapRightY: 0 });
                 this.showToast(tr(lang, 'cid.toast.mapReset', 'Map left & right positions reset to 0 px'));
             });
         }
         c.fillRect(x, 84, w, 1, COL.hairlineStrong);
 
         const bodyY = 94;
-        const bodyH = this.h - bodyY - 14;
+        const bodyH = this.h - bodyY - this._detailBottomPad();
 
         if (modes.clusterMode === 'off') {
             this._renderPausedPane(
@@ -2283,7 +2375,11 @@ class CidUi {
                 tr(lang, 'cid.hdr.rightWidgets', 'Right Widgets · BC Stalk Cycle Order'),
                 trRhmi(lang, 'Reset to Default Order'),
                 () => {
-                    this._setSetting('widgetOrder', DEFAULT_WIDGET_ORDER.join(','));
+                    if (this.actions && typeof this.actions.resetWidgetOrder === 'function') {
+                        this.actions.resetWidgetOrder();
+                    } else {
+                        this._setSetting('widgetOrder', DEFAULT_WIDGET_ORDER.join(','));
+                    }
                     this.showToast(tr(lang, 'cid.toast.orderReset', 'Restored default widget order'));
                 },
                 clip
@@ -2450,8 +2546,7 @@ class CidUi {
 
             let y2 = bodyY - this.detailScroll;
             y2 = this._drawSectionHeader(c, col2X, y2, colW, trRhmi(lang, 'Position'), tr(lang, 'cid.act.resetZero', 'Reset 0 px'), () => {
-                this._setSetting('clusterNudgeX', 0, { noRedraw: true });
-                this._setSetting('clusterNudgeY', 0, { noRedraw: true });
+                this._setSettingsBatch({ clusterNudgeX: 0, clusterNudgeY: 0 });
                 this.showToast(tr(lang, 'cid.toast.clReset', 'Cluster offsets reset to 0 px'));
             }, clip);
             y2 = this._drawSliderRow(c, col2X, y2, colW, trRhmi(lang, 'Cluster readout X offset'), 'clusterNudgeX', -12, 12, 4, fmtSignedPx(s.clusterNudgeX), accent, clip);
@@ -2584,7 +2679,7 @@ class CidUi {
             if (this.actions.calDel) this.actions.calDel();
             this.requestRedraw();
         });
-        c.textClipped(cal.path || '', x, py + 404, 20, COL.textMute, colW, { font: 'label' });
+        c.textClipped(cal.path || '', x, py + 386, 20, COL.textMute, colW, { font: 'label' });
 
         // Right: Tactile directional nudge pad
         const padW = 256, padH = 98;
@@ -2630,15 +2725,14 @@ class CidUi {
             const uw = Math.min(rw - 12, tw);
             c.fillRect(x + w - uw, topY + 42, uw, 1, [255, 255, 255, 110]);
             this._addHit(x + w - rw, topY + 2, rw, 50, () => {
-                this._setSetting('hudNudgeX', 0, { noRedraw: true });
-                this._setSetting('hudNudgeY', 0, { noRedraw: true });
+                this._setSettingsBatch({ hudNudgeX: 0, hudNudgeY: 0 });
                 this.showToast(tr(lang, 'cid.toast.hudReset', 'HUD position centered'));
             });
         }
         c.fillRect(x, 84, w, 1, COL.hairlineStrong);
 
         const bodyY = 94;
-        const bodyH = this.h - bodyY - 14;
+        const bodyH = this.h - bodyY - this._detailBottomPad();
         if (!modes.wantHud) {
             this._renderPausedPane(
                 c, x, bodyY, w, bodyH,
@@ -2671,20 +2765,32 @@ class CidUi {
                 trRhmi(lang, 'Road & hazard alerts'),
                 tr(lang, 'cid.desc.hudNavAlerts', 'Collision warnings, takeover requests, and calls always use BMW HUD. Immediate alerts also include urgent BMW warnings; road hazards stay on Cluster+ HUD.')
             ), clip);
+        y1 = this._drawPickerRow(c, x, y1, colW, trRhmi(lang, 'Left-side layout'),
+            this._settingOptionLabel('hudLeftYield', s.hudLeftYield || 'auto', lang, vt),
+            () => this.openPicker(
+                'hudLeftYield',
+                trRhmi(lang, 'Left-side layout'),
+                tr(lang, 'cid.desc.hudLeftYield', 'Automatically leaves space on the left side of the HUD when BMW Assisted Driving or M View is active.')
+            ), clip);
         y1 = this._drawSectionHeader(c, x, y1 + 10, colW, trRhmi(lang, 'Lead-car headway'), null, null, clip);
         y1 = this._drawHeadwayPreviewCards(c, x, y1 + 10, colW, s.hudHeadway || 'full', units, lang, accent, clip);
 
         let y2 = bodyY - this.detailScroll;
-        y2 = this._drawSectionHeader(c, col2X, y2, colW, trRhmi(lang, 'HUD Metric Lines'), null, null, clip);
-        y2 = this._drawPickerRow(c, col2X, y2, colW, tr(lang, 'cid.hud.line1', 'Line 1 (top)'),
-            this._settingOptionLabel('hudLine1', s.hudLine1 || 'efficiency_gear', lang, vt),
-            () => this.openPicker('hudLine1', trRhmi(lang, 'HUD Line 1 (top)')), clip);
-        y2 = this._drawPickerRow(c, col2X, y2, colW, tr(lang, 'cid.hud.line2', 'Line 2 (middle)'),
-            this._settingOptionLabel('hudLine2', s.hudLine2 || 'power', lang, vt),
-            () => this.openPicker('hudLine2', trRhmi(lang, 'HUD Line 2 (middle)')), clip);
-        y2 = this._drawPickerRow(c, col2X, y2, colW, tr(lang, 'cid.hud.line3', 'Line 3 (bottom)'),
-            this._settingOptionLabel('hudLine3', s.hudLine3 || 'auto', lang, vt),
-            () => this.openPicker('hudLine3', trRhmi(lang, 'HUD Line 3 (bottom)')), clip);
+        y2 = this._drawSectionHeader(c, col2X, y2, colW, tr(lang, 'cid.hdr.hudDisplay', 'Display & Theme'), null, null, clip);
+        y2 = this._drawPickerRow(c, col2X, y2, colW, trRhmi(lang, 'Right telemetry slot'),
+            this._settingOptionLabel('hudRightSlot', s.hudRightSlot || 'auto', lang, vt),
+            () => this.openPicker(
+                'hudRightSlot',
+                trRhmi(lang, 'Right telemetry slot'),
+                tr(lang, 'cid.desc.hudRightSlot', 'Choose the live readout shown on the right side of the lower HUD bar.')
+            ), clip);
+        y2 = this._drawPickerRow(c, col2X, y2, colW, trRhmi(lang, 'HUD accent color'),
+            this._settingOptionLabel('hudColorTheme', s.hudColorTheme || 'auto', lang, vt),
+            () => this.openPicker(
+                'hudColorTheme',
+                trRhmi(lang, 'HUD accent color'),
+                tr(lang, 'cid.desc.hudColorTheme', 'Sets the accent tint for the HUD horizon bar, turn countdown, and power gauge while keeping warnings and safety indicators unchanged.')
+            ), clip);
         y2 = this._drawSectionHeader(c, col2X, y2 + 8, colW, trRhmi(lang, 'Position'), null, null, clip);
         y2 = this._drawSliderRow(c, col2X, y2, colW, tr(lang, 'cid.hud.offsetX', 'Horizontal offset'), 'hudNudgeX', -40, 40, 10, fmtSignedPx(s.hudNudgeX), accent, clip);
         y2 = this._drawSliderRow(c, col2X, y2, colW, tr(lang, 'cid.hud.offsetY', 'Vertical offset'), 'hudNudgeY', -40, 40, 10, fmtSignedPx(s.hudNudgeY), accent, clip);
@@ -2808,7 +2914,7 @@ class CidUi {
         c.fillRect(x, 84, w, 1, COL.hairlineStrong);
 
         const bodyY = 94;
-        const bodyH = this.h - bodyY - 14;
+        const bodyH = this.h - bodyY - this._detailBottomPad();
         const vt = this._vehicleType(model, s);
         const vehOpts = this._vehicleOpts(model, s);
         if (!modes.alertsEnabled) {
@@ -2971,7 +3077,7 @@ class CidUi {
 
     _renderSystemDetail(c, x, w, model, lang, accent, s) {
         const bodyY = 18;
-        const bodyH = this.h - bodyY - 14;
+        const bodyH = this.h - bodyY - this._detailBottomPad();
         const clip = this._beginDetailScroll(c, x, bodyY, w, bodyH);
         const colGap = 40;
         const colW = Math.floor((w - colGap) / 2);
@@ -3141,7 +3247,7 @@ class CidUi {
 
         // Scrollable 2-column grouped diagnostic rows
         const bodyY = 92;
-        const bodyH = this.h - bodyY - 14;
+        const bodyH = this.h - bodyY - this._detailBottomPad();
         const clip = this._beginDetailScroll(c, x, bodyY, w, bodyH);
         const groups = this.getDiagGroups(model, lang) || [];
         const colGap = 36;
@@ -3330,7 +3436,7 @@ class CidUi {
             available: false,
             files: [],
             totalBytes: 0,
-            primaryPath: '/var/opt/public/oap/oap_<uid>/data/cluster_metrics.log',
+            primaryPath: '/var/opt/cluster-plus/data/cluster_plus.log',
             peers: [],
             alias: '',
             transfer: null,

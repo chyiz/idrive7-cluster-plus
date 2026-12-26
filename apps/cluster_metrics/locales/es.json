@@ -265,7 +265,23 @@
     "Export Logs": "Exportar registros",
     "Startup right widget": "Widget derecho al iniciar",
     "Last used widget": "Último widget usado",
-    "Always start with first widget": "Empezar siempre con el primer widget"
+    "Always start with first widget": "Empezar siempre con el primer widget",
+    "Display & Theme": "Pantalla y tema",
+    "Right telemetry slot": "Lectura derecha del HUD",
+    "Auto (Adaptive)": "Auto (adaptativo)",
+    "Power Only": "Solo potencia",
+    "RPM + Boost": "RPM y turbo",
+    "RPM + Torque": "RPM y par motor",
+    "Oil / Coolant": "Aceite / Refrigerante",
+    "HUD accent color": "Color de acento del HUD",
+    "Auto (Follow Driving Mode)": "Auto (según modo de conducción)",
+    "Platinum Neutral": "Platino neutro",
+    "Electric Cyan": "Cian eléctrico",
+    "Classic BMW Amber": "Ámbar clásico BMW",
+    "Racing Crimson": "Rojo deportivo",
+    "Left-side layout": "Diseño del lado izquierdo",
+    "Always yield left": "Ceder siempre el lado izquierdo",
+    "Always full width": "Usar siempre todo el ancho"
   },
   "runtime": {
     "langName.en": "English",
@@ -895,6 +911,19 @@
     "cid.log.errVerify": "Error de verificación. Actualiza los dispositivos e inténtalo de nuevo.",
     "cid.log.errDisk": "No hay suficiente espacio disponible en el dispositivo receptor.",
     "cid.log.errUnavailable": "LocalSend dejó de estar disponible. Comprueba el servicio o usa SSH.",
-    "cid.log.errGeneric": "No se pudieron enviar los registros. Abre LocalSend en tu dispositivo y reintenta."
+    "cid.log.errGeneric": "No se pudieron enviar los registros. Abre LocalSend en tu dispositivo y reintenta.",
+    "cid.hdr.hudDisplay": "Pantalla y tema",
+    "cid.desc.hudRightSlot": "Elige la lectura en vivo que se muestra en el lado derecho de la barra inferior del HUD.",
+    "cid.desc.hudColorTheme": "Define el color de acento para la barra del HUD, la cuenta regresiva y el medidor de potencia sin cambiar los colores de alerta.",
+    "cid.desc.hudLeftYield": "Deja espacio automáticamente en el lado izquierdo del HUD cuando están activos la conducción asistida o la vista M de BMW.",
+    "cid.opt.autoAdaptive": "Automático (adaptativo)",
+    "cid.opt.autoRpmBoost": "Automático (RPM y turbo)",
+    "cid.opt.autoEvPower": "Automático (Potencia eléctrica)",
+    "cid.svc.startingTitle": "Iniciando servicio de Cluster+...",
+    "cid.svc.startingSub": "Conectando con el servicio de pantalla. Tus ajustes aparecerán en breve.",
+    "cid.svc.unavailableTitle": "El servicio en segundo plano de Cluster+ no está en ejecución",
+    "cid.svc.unavailableSub": "Comprueba que Cluster+ Background Service esté instalado en MGU Store o reinicia iDrive.",
+    "cid.svc.retry": "Reintentar",
+    "cid.svc.unavailableToast": "El servicio en segundo plano de Cluster+ no está en ejecución"
   }
 }

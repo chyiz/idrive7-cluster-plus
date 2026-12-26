@@ -6,62 +6,12 @@
       "branch": "main",
       "lastReviewedCommit": "aea1a9a1365811e80caa5298071a274818948999"
     },
-    "jpeg-js": {
-      "repo": "jpeg-js/jpeg-js",
-      "branch": "master",
-      "lastReviewedCommit": "v0.4.4"
-    },
     "idrive-apps": {
       "repo": "robertnisipeanu/idrive-apps",
       "branch": "main",
       "lastReviewedCommit": "373a40f47a091f2464833cbb32519ea19b19bd39"
     }
   },
-  "vendored": [
-    {
-      "source": "idrive-apps",
-      "upstreamPath": "native/cluster-render/js/cluster_render_client.js",
-      "localPath": "apps/cluster_metrics/lib/upstream/cluster_render_client.js",
-      "commit": "373a40f47a091f2464833cbb32519ea19b19bd39",
-      "upstreamSha256": "6f309c8df93dd926f5d060f0bdbf6f5b90cdf87e4deff3d5338a4e52396b82dd",
-      "sha256": "66b0110f0f92f7620c5e759d07fa2befc47fdd52fad9576d6a0446d4deb3b617",
-      "license": "MPL-2.0",
-      "localNotes": "Single-buffer frameMessage wire allocation (no per-row slice/concat), imageStats counters & quarantine _pump guard"
-    },
-    {
-      "source": "idrive7-apps",
-      "upstreamPath": "apps/redline/nav.js",
-      "localPath": "apps/cluster_metrics/lib/upstream/redline_nav.js",
-      "commit": "aea1a9a1365811e80caa5298071a274818948999",
-      "upstreamSha256": "1982c27307900b90857d157edeb61c5b78b6e61fa7d19898905e3749edcf8a45",
-      "sha256": "1982c27307900b90857d157edeb61c5b78b6e61fa7d19898905e3749edcf8a45",
-      "license": "MIT"
-    },
-    {
-      "source": "idrive7-apps",
-      "upstreamPath": "apps/redline/hud-nav.js",
-      "localPath": "apps/cluster_metrics/lib/upstream/redline_hud_nav.js",
-      "commit": "aea1a9a1365811e80caa5298071a274818948999",
-      "upstreamSha256": "966f28154a05082d783fe5825f636808f5ed4bcc435c86d6e80047996d0a1c92",
-      "sha256": "5a77103b91718963ffc5bcfacdd4c555e2265d3b77dbda293e06e230eb4064fe",
-      "license": "MIT",
-      "rewrites": [
-        {
-          "from": "require('./kit/canvas')",
-          "to": "require('../canvas')"
-        }
-      ]
-    },
-    {
-      "source": "jpeg-js",
-      "upstreamPath": "lib/decoder.js",
-      "localPath": "apps/cluster_metrics/lib/upstream/jpeg_decoder.js",
-      "commit": "v0.4.4",
-      "upstreamSha256": "a3f175fd6f62d142aad94d3bd90f3a30be4e076baf9b6a6fa31c8e84d9d4aa9f",
-      "sha256": "236070ca85962d24ce6debe74b32c622c79cb00be3ec5bee267f1f4524f1cf74",
-      "license": "BSD-3-Clause",
-      "localNotes": "Flat per-component ArrayBuffer plane, early component.blocks release, Uint8Array passthrough, thumbEdge RGB(A) scaling & ES2017 Object.assign"
-    }
-  ],
+  "vendored": [],
   "watched": []
 }

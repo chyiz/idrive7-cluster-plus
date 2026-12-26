@@ -265,7 +265,23 @@
     "Export Logs": "Экспорт журналов",
     "Startup right widget": "Правый виджет при запуске",
     "Last used widget": "Последний выбранный",
-    "Always start with first widget": "Всегда начинать с первого"
+    "Always start with first widget": "Всегда начинать с первого",
+    "Display & Theme": "Отображение и тема",
+    "Right telemetry slot": "Правый показатель HUD",
+    "Auto (Adaptive)": "Авто (адаптивно)",
+    "Power Only": "Только мощность",
+    "RPM + Boost": "Обороты и наддув",
+    "RPM + Torque": "Обороты и момент",
+    "Oil / Coolant": "Масло / ОЖ",
+    "HUD accent color": "Цвет акцента HUD",
+    "Auto (Follow Driving Mode)": "Авто (по режиму вождения)",
+    "Platinum Neutral": "Нейтральная платина",
+    "Electric Cyan": "Электрический голубой",
+    "Classic BMW Amber": "Классический янтарный BMW",
+    "Racing Crimson": "Спортивный красный",
+    "Left-side layout": "Компоновка слева",
+    "Always yield left": "Всегда уступать слева",
+    "Always full width": "Всегда на всю ширину"
   },
   "runtime": {
     "langName.en": "Английский",
@@ -895,6 +911,19 @@
     "cid.log.errVerify": "Ошибка проверки передачи. Обновите список устройств и повторите.",
     "cid.log.errDisk": "Недостаточно свободного места на принимающем устройстве.",
     "cid.log.errUnavailable": "Служба LocalSend стала недоступна. Проверьте её работу или используйте SSH.",
-    "cid.log.errGeneric": "Не удалось отправить журналы. Откройте LocalSend на устройстве и повторите."
+    "cid.log.errGeneric": "Не удалось отправить журналы. Откройте LocalSend на устройстве и повторите.",
+    "cid.hdr.hudDisplay": "Отображение и тема",
+    "cid.desc.hudRightSlot": "Выберите параметр, отображаемый справа в нижней строке HUD.",
+    "cid.desc.hudColorTheme": "Задаёт цвет акцента для линии HUD, шкалы поворота и индикатора мощности, не меняя цвета предупреждений.",
+    "cid.desc.hudLeftYield": "Автоматически освобождает левую часть HUD при активных ассистентах вождения BMW или M-режиме.",
+    "cid.opt.autoAdaptive": "Авто (адаптивно)",
+    "cid.opt.autoRpmBoost": "Авто (обороты и наддув)",
+    "cid.opt.autoEvPower": "Авто (мощность электромотора)",
+    "cid.svc.startingTitle": "Запуск службы Cluster+...",
+    "cid.svc.startingSub": "Подключение к службе отображения. Настройки появятся через мгновение.",
+    "cid.svc.unavailableTitle": "Фоновая служба Cluster+ не запущена",
+    "cid.svc.unavailableSub": "Проверьте установку Cluster+ Background Service в MGU Store или перезапустите iDrive.",
+    "cid.svc.retry": "Повторить",
+    "cid.svc.unavailableToast": "Фоновая служба Cluster+ не запущена"
   }
 }
